@@ -497,3 +497,66 @@ fn schema_failure_reports_the_field_and_rolls_back_every_patch() -> Result<()> {
     assert_eq!(a.ui.answer("title"), Some(Answer::Text("Keep".into())));
     Ok(())
 }
+
+#[test]
+fn choice_labels_keep_room_inside_a_narrow_nested_group() -> Result<()> {
+    use folio_components::{Answer, Target};
+    let mut a = app();
+    a.patch(
+        r#"@layer options {
+      @create panel#options in #workspace {
+        title:"New event";
+        form#plan {
+          submit:draft;
+          input#title {name:title; label:"Event name";}
+          row#details {
+            column#category {
+              basis:80;
+              choice#group {name:group; label:"Calendar";options:[work,personal,studio];}
+            }
+            button#review {basis:180;label:"Review event";action:submit;}
+          }
+        }
+      }
+    }"#,
+    )?;
+    let mut c = Canvas::default();
+    for w in [640., 360.] {
+        c.clear();
+        a.draw(&mut c, w, 844.);
+        let tree = c
+            .access
+            .tree("Calendar", folio_ui::rect(0., 0., w, 844.), 1.);
+        let mut options = vec![];
+        for &(b, act) in &a.hits {
+            if let Action::Control(Target::Option(_, i)) = act {
+                let name = ["work", "personal", "studio"][i];
+                assert!(b.width() >= 44. && b.height() == 36.);
+                assert!(tree.nodes.iter().any(
+                    |(_, n)| n.label() == Some(name) && n.bounds() == Some(folio_ui::bounds(b))
+                ));
+                options.push(b);
+            }
+        }
+        assert_eq!(options.len(), 3);
+        let button = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some("Review event"))
+            .unwrap()
+            .1
+            .bounds()
+            .unwrap();
+        if w == 360. {
+            assert!(button.y0 > options[2].y1);
+        } else {
+            assert!(button.x0 > options[2].x1);
+        }
+        a.input(Input::Click(options[1].center()));
+        assert_eq!(
+            a.ui.answer("group"),
+            Some(Answer::Choice("personal".into()))
+        );
+    }
+    Ok(())
+}

@@ -9,6 +9,7 @@ use std::{collections::BTreeSet, time::Duration};
 
 const CONTROLS: &str = r#"Use one panel#info in #workspace. Give each descendant a unique ID.
 You can nest row and column (optional gap 0..24), text, metric, list, button, and form.
+Rows wrap automatically. Direct children of a row may set basis (preferred width 80..640) and grow (share of extra width 1..12, default 1).
 $items denotes the current visible collection. Here is an interactive search example:
 @layer assistant {
   @component Submit(caption) {

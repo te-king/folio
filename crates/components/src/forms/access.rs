@@ -58,7 +58,6 @@ impl FormState {
         access: &mut Accessibility,
         c: &Control<I>,
         layout: ControlLayout,
-        viewport: Rect,
     ) {
         let id = *self
             .access
@@ -66,7 +65,7 @@ impl FormState {
             .entry(c.key.clone())
             .or_insert_with(node_id);
         let focused = self.focused(c);
-        let visible = layout.0.intersect(viewport);
+        let visible = layout.visible;
         let on_screen = visible.area() > 0.;
         let mut node = match &c.kind {
             Kind::Button { .. } => Node::new(Role::Button),
@@ -111,8 +110,7 @@ impl FormState {
                         option.set_toggled((name == &current).into());
                         option.add_action(Request::Focus);
                         option.add_action(Request::Click);
-                        let b = layout.option(j, opts.len()).intersect(viewport);
-                        if b.area() > 0. {
+                        if let Some(b) = layout.visible_option(j, opts.len()) {
                             option.set_bounds(bounds(b));
                         }
                         access.child(

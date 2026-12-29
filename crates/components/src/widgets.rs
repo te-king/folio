@@ -8,16 +8,23 @@ use std::collections::BTreeMap;
 pub struct Panel<F, I> {
     pub owner: String,
     pub title: String,
-    pub(crate) children: Vec<Widget<F>>,
+    pub(crate) children: Vec<Element<F>>,
     pub(crate) controls: Vec<Control<I>>,
     pub(crate) forms: Vec<I>,
 }
+#[derive(Debug, PartialEq)]
+pub(crate) struct Element<F> {
+    pub widget: Widget<F>,
+    pub basis: Option<u16>,
+    pub grow: u8,
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) enum Widget<F> {
     Group {
         row: bool,
         gap: u32,
-        children: Vec<Self>,
+        children: Vec<Element<F>>,
     },
     Text {
         value: String,
@@ -132,14 +139,18 @@ fn feed<S: Schema>(s: &str) -> Result<S::Feed> {
 impl<F: Copy, I: Copy> Panel<F, I> {
     pub fn is_flow(&self) -> bool {
         use Widget::*;
-        !matches!(
-            self.children.as_slice(),
-            [] | [Metric { .. }] | [List { .. }] | [Metric { .. }, List { .. }]
-        )
+        let mut items = self.children.iter().map(|e| &e.widget).peekable();
+        if matches!(items.peek(), Some(Metric { .. })) {
+            items.next();
+        }
+        if matches!(items.peek(), Some(List { .. })) {
+            items.next();
+        }
+        items.next().is_some()
     }
     pub fn metric(&self) -> Option<(&str, F)> {
-        self.children.iter().find_map(|w| {
-            if let Widget::Metric { label, feed, .. } = w {
+        self.children.iter().find_map(|e| {
+            if let Widget::Metric { label, feed, .. } = &e.widget {
                 Some((label.as_str(), *feed))
             } else {
                 None
@@ -147,8 +158,8 @@ impl<F: Copy, I: Copy> Panel<F, I> {
         })
     }
     pub fn singular(&self) -> Option<&str> {
-        self.children.iter().find_map(|w| {
-            if let Widget::Metric { singular, .. } = w {
+        self.children.iter().find_map(|e| {
+            if let Widget::Metric { singular, .. } = &e.widget {
                 singular.as_deref()
             } else {
                 None
@@ -156,8 +167,8 @@ impl<F: Copy, I: Copy> Panel<F, I> {
         })
     }
     pub fn list(&self) -> Option<(usize, F)> {
-        self.children.iter().find_map(|w| {
-            if let Widget::List { limit, feed } = w {
+        self.children.iter().find_map(|e| {
+            if let Widget::List { limit, feed } = &e.widget {
                 Some((*limit, *feed))
             } else {
                 None
@@ -185,7 +196,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
         parent: &Node,
         form: Option<usize>,
         depth: usize,
-    ) -> Result<Vec<Widget<F>>> {
+    ) -> Result<Vec<Element<F>>> {
         ensure!(
             depth <= MAX_DEPTH,
             "layout nesting exceeds {MAX_DEPTH} levels"
@@ -200,9 +211,28 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                 );
                 Ok(()) as Result<()>
             };
+            // Only direct children of a row participate in horizontal flex sizing.
+            let sizing: &[&str] = if parent.kind == "row" {
+                &["basis", "grow"]
+            } else {
+                &[]
+            };
+            let check = |required: &[&str], optional: &[&str]| {
+                crate::schema::check_properties(n, required, optional, sizing)
+            };
+            let basis = match n.props.get("basis") {
+                None => None,
+                Some(Value::Number(v @ 80..=640)) => Some(*v as u16),
+                _ => bail!(SchemaError::invalid(n, "basis", "80 to 640")),
+            };
+            let grow = match n.props.get("grow") {
+                None => 1,
+                Some(Value::Number(v @ 1..=12)) => *v as u8,
+                _ => bail!(SchemaError::invalid(n, "grow", "1 to 12")),
+            };
             let widget = match n.kind.as_str() {
                 "row" | "column" => {
-                    properties(n, &[], &["gap"])?;
+                    check(&[], &["gap"])?;
                     Widget::Group {
                         row: n.kind == "row",
                         gap: gap(n)?,
@@ -211,7 +241,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                 }
                 "form" => {
                     ensure!(form.is_none(), "forms cannot be nested");
-                    properties(n, &["submit"], &["gap"])?;
+                    check(&["submit"], &["gap"])?;
                     let index = self.forms.len();
                     let start = self.controls.len();
                     let children = self.group::<S>(tree, n, Some(index), depth + 1)?;
@@ -241,7 +271,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                 }
                 "text" => {
                     leaf()?;
-                    properties(n, &["value"], &["heading"])?;
+                    check(&["value"], &["heading"])?;
                     Widget::Text {
                         value: label(n, "value")?,
                         heading: flag(n, "heading")?,
@@ -249,7 +279,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                 }
                 "metric" => {
                     leaf()?;
-                    properties(n, &["label", "value"], &["singular"])?;
+                    check(&["label", "value"], &["singular"])?;
                     let Value::Count(s) = &n.props["value"] else {
                         bail!("expected count binding")
                     };
@@ -266,7 +296,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                 }
                 "list" => {
                     leaf()?;
-                    properties(n, &["items", "limit"], &[])?;
+                    check(&["items", "limit"], &[])?;
                     let Value::Number(limit @ 1..=10) = n.props["limit"] else {
                         bail!(SchemaError::invalid(n, "limit", "1 to 10"))
                     };
@@ -279,7 +309,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                     leaf()?;
                     let kind = match n.kind.as_str() {
                         "button" => {
-                            properties(n, &["label", "action"], &["primary"])?;
+                            check(&["label", "action"], &["primary"])?;
                             let action = match name(n, "action")? {
                                 "submit" if form.is_some() => Action::Submit,
                                 "reset" if form.is_some() => Action::Reset,
@@ -295,11 +325,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                             ensure!(form.is_some(), "field outside form");
                             let field = match n.kind.as_str() {
                                 "input" => {
-                                    properties(
-                                        n,
-                                        &["name", "label"],
-                                        &["required", "placeholder"],
-                                    )?;
+                                    check(&["name", "label"], &["required", "placeholder"])?;
                                     let placeholder = if n.props.contains_key("placeholder") {
                                         label(n, "placeholder")?
                                     } else {
@@ -311,7 +337,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                                     }
                                 }
                                 "choice" => {
-                                    properties(n, &["name", "label", "options"], &[])?;
+                                    check(&["name", "label", "options"], &[])?;
                                     let options = names(n, "options", |s| Ok(s.to_owned()))?;
                                     ensure!(
                                         (2..=4).contains(&options.len()),
@@ -320,7 +346,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                                     Field::Choice(options)
                                 }
                                 _ => {
-                                    properties(n, &["name", "label"], &["checked"])?;
+                                    check(&["name", "label"], &["checked"])?;
                                     Field::Toggle(flag(n, "checked")?)
                                 }
                             };
@@ -347,7 +373,11 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                     Widget::Control(index)
                 }
             };
-            nodes.push(widget)
+            nodes.push(Element {
+                widget,
+                basis,
+                grow,
+            })
         }
         Ok(nodes)
     }

@@ -69,6 +69,14 @@ pub struct Layout<S: Schema> {
 /// Enforce an exact set of required and optional properties. Optional
 /// properties still have to pass the app's type/binding checks when present.
 pub fn properties(n: &Node, required: &[&str], optional: &[&str]) -> Result<()> {
+    check_properties(n, required, optional, &[])
+}
+pub(crate) fn check_properties(
+    n: &Node,
+    required: &[&str],
+    optional: &[&str],
+    layout: &[&str],
+) -> Result<()> {
     for &k in required {
         ensure!(
             n.props.contains_key(k),
@@ -80,7 +88,9 @@ pub fn properties(n: &Node, required: &[&str], optional: &[&str]) -> Result<()> 
     }
     for k in n.props.keys() {
         ensure!(
-            required.contains(&k.as_str()) || optional.contains(&k.as_str()),
+            required.contains(&k.as_str())
+                || optional.contains(&k.as_str())
+                || layout.contains(&k.as_str()),
             SchemaError::UnknownProperty {
                 node: n.id.clone(),
                 property: k.clone()

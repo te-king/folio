@@ -1,183 +1,109 @@
 //! Measure a tree once, then clip both painting and hit testing to the panel.
 //! A control can be focused before its first paint (e.g. streamed forms).
-use super::*;
+use super::{
+    layout::{Item, Mode},
+    *,
+};
 use crate::{
     Answer, Panel, Target,
     forms::ControlLayout,
-    widgets::{Field, Kind, Widget},
+    widgets::{Control, Field, Kind},
 };
 
-enum Item<'a, A> {
-    Control(usize),
-    Text(&'a str, bool),
-    Metric(&'a str, usize),
-    Entry(&'a str, &'a str, &'static str, A),
-}
-struct Placed<'a, A> {
-    area: Rect,
-    item: Item<'a, A>,
+// Summary panels have at most one metric followed by uniform list rows.
+// Keep the metric fixed and move the visible slice as a single block.
+// Fall back to scrolling if a wrapped metric leaves too little space.
+fn paginate<A: Copy>(
+    u: &mut Ui<A>,
+    viewport: Rect,
+    layout: &mut Measured<Item<'_, A>>,
+    state: &mut PanelControls<A>,
+) -> bool {
+    if layout.height <= viewport.height() {
+        *state.page = 0;
+        return true;
+    }
+    let items = &mut layout.leaves;
+    let Some(first) = items.iter().position(|p| matches!(p.item, Item::Entry(..))) else {
+        return false;
+    };
+    let row = items[first].area;
+    let y = row.y0;
+    let space = viewport.y1 - y - 22.;
+    if space < 24. {
+        return false;
+    }
+    let capacity = (space / row.height()).floor().max(1.) as usize;
+    let last = (items.len() - first - 1) / capacity;
+    let page = (*state.page).min(last);
+    *state.page = page;
+    if page > 0 {
+        u.icon(
+            "Previous page",
+            rect(viewport.x1 - 58., y, 30., 21.),
+            BACK,
+            15.,
+            INK,
+            (state.turn)(-1),
+        );
+    }
+    if page < last {
+        u.icon(
+            "Next page",
+            rect(viewport.x1 - 27., y, 30., 21.),
+            NEXT,
+            15.,
+            INK,
+            (state.turn)(1),
+        );
+    }
+    u.text(
+        rect(viewport.x0, y, 88., 21.),
+        &format!("{} / {}", page + 1, last + 1),
+        12,
+        false,
+        SOFT,
+    );
+    let skip = page * capacity;
+    items.truncate(first + skip + capacity);
+    items.drain(first..first + skip);
+    for item in &mut items[first..] {
+        item.area =
+            (item.area + Vec2::new(0., 22. - skip as f64 * row.height())).intersect(viewport);
+    }
+    true
 }
 
-fn requests<F: Copy + Eq>(nodes: &[Widget<F>], out: &mut Vec<(F, usize)>) {
-    for node in nodes {
-        let (feed, limit) = match node {
-            Widget::Group { children, .. } => {
-                requests(children, out);
-                continue;
-            }
-            Widget::List { feed, limit } => (*feed, *limit),
-            Widget::Metric { feed, .. } => (*feed, 0),
-            _ => continue,
-        };
-        if let Some((_, n)) = out.iter_mut().find(|(f, _)| *f == feed) {
-            *n = (*n).max(limit)
-        } else {
-            out.push((feed, limit))
-        }
-    }
-}
-
-struct Flow<'a, F, I, A> {
-    panel: &'a Panel<F, I>,
-    feeds: &'a [(F, FeedData<A>)],
-    placed: Vec<Placed<'a, A>>,
-}
-impl<'a, F: Copy + Eq, I, A: Copy> Flow<'a, F, I, A> {
-    fn stack(&mut self, nodes: &'a [Widget<F>], r: Rect, row: bool, gap: f64) -> f64 {
-        if nodes.is_empty() {
-            return 0.;
-        }
-        let count = nodes.len() as f64;
-        let width = (r.width() - gap * (count - 1.)) / count;
-        let row = row
-            && nodes.iter().all(|n| {
-                width
-                    >= match n {
-                        Widget::Control(i)
-                            if matches!(self.panel.controls[*i].kind, Kind::Button { .. }) =>
-                        {
-                            78.
-                        }
-                        Widget::Text { .. } | Widget::Metric { .. } => 95.,
-                        _ => 180.,
-                    }
-            });
-        let mut height: f64 = 0.;
-        for (i, n) in nodes.iter().enumerate() {
-            let area = if row {
-                rect(r.x0 + i as f64 * (width + gap), r.y0, width, 0.)
-            } else {
-                rect(r.x0, r.y0 + height, r.width(), 0.)
-            };
-            let h = self.widget(n, area);
-            height = if row { height.max(h) } else { height + h + gap };
-        }
-        if row { height } else { (height - gap).max(0.) }
-    }
-    fn widget(&mut self, n: &'a Widget<F>, r: Rect) -> f64 {
-        let get = |key: &F| {
-            &self
-                .feeds
-                .iter()
-                .find(|(f, _)| f == key)
-                .expect("registered feed")
-                .1
-        };
-        let (h, item) = match n {
-            Widget::Group { row, gap, children } => {
-                return self.stack(children, r, *row, *gap as f64);
-            }
-            Widget::Control(i) => {
-                let h = match self.panel.controls[*i].kind {
-                    Kind::Field {
-                        field: Field::Toggle(_),
-                        ..
-                    } => 32.,
-                    Kind::Field { .. } => 60.,
-                    Kind::Button { .. } => 36.,
-                };
-                (h, Item::Control(*i))
-            }
-            Widget::Text { value, heading } => (
-                if *heading { 24. } else { 20. },
-                Item::Text(value, *heading),
-            ),
-            Widget::Metric {
-                label,
-                singular,
-                feed,
-            } => {
-                let count = get(feed).count;
-                let title = if count == 1 {
-                    singular.as_deref().unwrap_or(label)
-                } else {
-                    label
-                };
-                (44., Item::Metric(title, count))
-            }
-            Widget::List { feed, limit } => {
-                let data = get(feed);
-                if !data.rows.is_empty() {
-                    for (i, (label, detail, a)) in data.rows.iter().take(*limit).enumerate() {
-                        self.placed.push(Placed {
-                            area: rect(r.x0, r.y0 + i as f64 * 46., r.width(), 46.),
-                            item: Item::Entry(label, detail, data.icon, *a),
-                        });
-                    }
-                    return 46. * data.rows.len().min(*limit) as f64;
-                }
-                (24., Item::Text("No matches", false))
-            }
-        };
-        self.placed.push(Placed {
-            area: rect(r.x0, r.y0, r.width(), h),
-            item,
-        });
-        h
-    }
-}
-
-pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
+fn scroll<A: Copy, F, I>(
     u: &mut Ui<A>,
     r: Rect,
+    mut viewport: Rect,
     panel: &Panel<F, I>,
-    state: PanelControls<A>,
-    mut resolve: impl FnMut(F, usize) -> FeedData<A>,
-) {
-    let mut wanted = Vec::new();
-    requests(&panel.children, &mut wanted);
-    let feeds: Vec<_> = wanted
-        .into_iter()
-        .map(|(f, n)| (f, resolve(f, n)))
-        .collect();
-    let mut flow = Flow {
-        panel,
-        feeds: &feeds,
-        placed: vec![],
-    };
-    let mut viewport = Rect::new(r.x0 + 14., r.y0, r.x1 - 14., r.y1 - 10.);
-    let total = flow.stack(&panel.children, viewport, false, 12.);
-    let state_ref = &mut *state.forms;
+    state: &mut PanelControls<A>,
+    layout: &Measured<Item<'_, A>>,
+) -> Rect {
+    let total = layout.height;
+    let forms = &mut *state.forms;
     let overflow = total > viewport.height();
     if overflow {
-        viewport.y1 -= 30.;
+        viewport.y1 = r.y1 - 40.;
     }
     let max = (total - viewport.height()).max(0.);
-    state_ref.step = (viewport.height() - 48.).max(40.);
-    if state_ref.viewport.replace(r) != Some(r) || state_ref.reveal {
-        for item in &flow.placed {
+    forms.step = (viewport.height() - 48.).max(40.);
+    if forms.viewport.replace(r) != Some(r) || forms.reveal {
+        for item in &layout.leaves {
             if let Item::Control(i) = item.item
-                && state_ref.focused(&panel.controls[i])
+                && forms.focused(&panel.controls[i])
             {
-                state_ref.offset = state_ref
+                forms.offset = forms
                     .offset
                     .min(item.area.y0 - viewport.y0)
                     .max(item.area.y1 - viewport.y1);
             }
         }
-        state_ref.reveal = false;
+        forms.reveal = false;
     }
-    state_ref.offset = state_ref.offset.clamp(0., max);
+    forms.offset = forms.offset.clamp(0., max);
     if overflow {
         let y = r.y1 - 36.;
         let track = rect(viewport.x0, y + 14., viewport.width() - 86., 3.);
@@ -185,7 +111,7 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
         let width = track.width() * viewport.height() / total;
         u.c.fill(
             rect(
-                track.x0 + state_ref.offset / max * (track.width() - width),
+                track.x0 + forms.offset / max * (track.width() - width),
                 track.y0,
                 width,
                 3.,
@@ -194,8 +120,8 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
             rgb(0x9389ca),
         );
         for (i, (path, enabled, delta)) in [
-            ("M5 15L12 8L19 15", state_ref.offset > 0., -1),
-            ("M5 9L12 16L19 9", state_ref.offset < max, 1),
+            ("M5 15L12 8L19 15", forms.offset > 0., -1),
+            ("M5 9L12 16L19 9", forms.offset < max, 1),
         ]
         .into_iter()
         .enumerate()
@@ -219,159 +145,226 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
             }
         }
     }
-    let start = u.hits.len();
+
+    viewport
+}
+
+pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
+    u: &mut Ui<A>,
+    r: Rect,
+    mode: Mode,
+    panel: &Panel<F, I>,
+    mut state: PanelControls<A>,
+    resolve: impl FnMut(F, usize) -> FeedData<A>,
+) {
+    let mut viewport = if mode == Mode::Scroll {
+        Rect::new(r.x0 + 14., r.y0, r.x1 - 14., r.y1 - 10.)
+    } else {
+        r.inflate(-12., 0.)
+    };
+    let feeds = layout::feeds(&panel.children, resolve);
+    let mut measured = layout::measure(u.c, viewport, mode, panel, &feeds);
+    if mode == Mode::Scroll || !paginate(u, viewport, &mut measured, &mut state) {
+        viewport = scroll(u, r, viewport, panel, &mut state, &measured);
+    } else {
+        state.forms.viewport = None;
+        state.forms.offset = 0.;
+    }
+    let forms = &mut *state.forms;
     u.c.clip(viewport, 0.);
-    for placed in flow.placed {
-        let b = placed.area - Vec2::new(0., state_ref.offset);
-        if b.y0 >= viewport.y1 || b.y1 <= viewport.y0 {
-            if let Item::Control(i) = placed.item {
-                state_ref.expose(
-                    &mut u.c.access,
-                    &panel.controls[i],
-                    ControlLayout(b),
-                    viewport,
-                );
-            }
-            continue;
-        }
+    for placed in measured.leaves {
+        let b = placed.area - Vec2::new(0., forms.offset);
+        let visible = b.intersect(viewport);
         match placed.item {
-            Item::Text(s, h) => {
-                u.c.access.label(s, b.intersect(viewport));
-                u.text(b, s, if h { 15 } else { 13 }, h, if h { INK } else { SOFT })
-            }
-            Item::Metric(s, count) => {
-                u.c.access
-                    .label(&format!("{count} {s}"), b.intersect(viewport));
-                u.c.fill(b, 9., rgb(0xdff3ec));
-                u.text(inset(b, 9.), &format!("{count}  {s}"), 13, true, 0x245c51);
-            }
-            Item::Entry(title, detail, icon, action) => {
-                u.text(
-                    rect(b.x0, b.y0 + 3., b.width() - 24., 20.),
-                    title,
-                    13,
-                    true,
-                    INK,
-                );
-                u.text(
-                    rect(b.x0, b.y0 + 22., b.width() - 24., 19.),
-                    detail,
-                    12,
-                    false,
-                    SOFT,
-                );
-                u.c.icon(
-                    icon,
-                    Point::new(b.x1 - 9., b.center().y),
-                    17.,
-                    rgb(0x378976),
-                );
-                u.c.fill(rect(b.x0, b.y1 - 1., b.width(), 1.), 0., rgb(LINE));
-                u.c.access
-                    .button(&format!("{title}, {detail}"), b.intersect(viewport));
-                u.hit(b, action);
-            }
             Item::Control(i) => {
                 let c = &panel.controls[i];
-                let focused = state_ref.focused(c);
-                let action = (state.target)(Target::Control(i));
-                let ring = |u: &mut Ui<A>, a: Rect| {
-                    if focused {
-                        u.c.border(inset(a, 1.), 8., 1.8, rgb(0x8576ce))
-                    }
-                };
-                let label = rect(b.x0, b.y0, b.width(), 21.);
-                let layout = ControlLayout(b);
-                let field = layout.field();
-                match &c.kind {
-                    Kind::Button { primary, .. } => {
-                        u.draw_chip(b, &c.label, *primary, action);
-                        ring(u, b);
-                    }
-                    Kind::Field { field: kind, .. } => match kind {
-                        Field::Input { placeholder, .. } => {
-                            u.text(label, &c.label, 13, true, INK);
-                            u.c.fill(field, 8., rgb(WHITE));
-                            u.c.border(inset(field, 0.5), 8., 1., rgb(0xd9dce9));
-                            ring(u, field);
-                            let Some(Answer::Text(value)) = state_ref.value(c) else {
-                                unreachable!()
-                            };
-                            if focused {
-                                state_ref
-                                    .editor
-                                    .paint(u.c, inset(field, 9.), &value, rgb(INK))
-                            } else if value.is_empty() {
-                                u.text(inset(field, 9.), placeholder, 13, false, SOFT)
-                            } else {
-                                u.text(inset(field, 9.), &value, 14, false, INK)
-                            }
-                            u.hit(b, action)
-                        }
-                        Field::Choice(opts) => {
-                            u.text(label, &c.label, 13, true, INK);
-                            u.c.fill(field, 8., rgb(0xececf6));
-                            let Some(Answer::Choice(current)) = state_ref.value(c) else {
-                                unreachable!()
-                            };
-                            for (j, s) in opts.iter().enumerate() {
-                                let a = layout.option(j, opts.len());
-                                let on = s == &current;
-                                if on {
-                                    u.c.fill(inset(a, 3.), 6., rgb(WHITE))
-                                }
-                                let mut name = s.clone();
-                                name[0..1].make_ascii_uppercase();
-                                u.centered(
-                                    inset(a, 3.),
-                                    &name,
-                                    12,
-                                    on,
-                                    if on { INK } else { SOFT },
-                                );
-                                u.hit(a, (state.target)(Target::Option(i, j)));
-                            }
-                            ring(u, field);
-                        }
-                        Field::Toggle(_) => {
-                            let on = matches!(state_ref.value(c), Some(Answer::Toggle(true)));
-                            u.text(
-                                rect(b.x0 + 4., b.y0, b.width() - 55., b.height()),
-                                &c.label,
-                                13,
-                                true,
-                                INK,
-                            );
-                            u.c.fill(
-                                rect(b.x1 - 43., b.y0 + 6., 38., 20.),
-                                10.,
-                                rgb(if on { 0x7165b7 } else { 0xc4c8db }),
-                            );
-                            u.c.dot(
-                                Point::new(b.x1 - if on { 15. } else { 33. }, b.center().y),
-                                8.,
-                                rgb(WHITE),
-                            );
-                            u.hit(b, action);
-                            ring(u, b)
-                        }
-                    },
+                let layout = ControlLayout { area: b, visible };
+                if visible.area() > 0. {
+                    control(u, layout, c, i, forms, state.target);
                 }
-                state_ref.expose(&mut u.c.access, c, layout, viewport);
+                // Offscreen controls remain reachable via accessibility focus.
+                forms.expose(&mut u.c.access, c, layout);
+            }
+            _ if visible.area() <= 0. => continue,
+            Item::Text(s, h) => {
+                u.c.access.label(s, visible);
+                u.c.paragraph(
+                    b,
+                    s,
+                    if h { 15 } else { 13 },
+                    h,
+                    rgb(if h { INK } else { SOFT }),
+                    false,
+                );
+            }
+            Item::Metric(s) => {
+                u.c.access.label(&s, visible);
+                u.c.fill(b, if mode == Mode::Scroll { 9. } else { 7. }, rgb(0xdff3ec));
+                u.c.paragraph(
+                    b.inflate(-9., 0.),
+                    &s,
+                    mode.metric_size(),
+                    true,
+                    rgb(0x245c51),
+                    false,
+                );
+            }
+            Item::Entry(title, detail, icon, action) => {
+                entry(u, b, mode, title, detail, icon);
+                u.button(visible, &format!("{title}, {detail}"), action);
             }
         }
     }
     u.c.end_clip();
     u.c.clip_editor(viewport);
-    // A label can be in view while all of its choice targets are clipped.
-    let mut index = start;
-    while index < u.hits.len() {
-        let hit = &mut u.hits[index].0;
-        *hit = hit.intersect(viewport);
-        if hit.width() > 0. && hit.height() > 0. {
-            index += 1;
-        } else {
-            u.hits.remove(index);
+}
+
+fn entry<A>(u: &mut Ui<A>, b: Rect, mode: Mode, title: &str, detail: &str, icon: &str) {
+    if mode == Mode::Scroll {
+        u.c.paragraph(
+            rect(b.x0, b.y0 + 3., b.width() - 24., b.height() - 26.),
+            title,
+            13,
+            true,
+            rgb(INK),
+            false,
+        );
+        u.text(
+            rect(b.x0, b.y1 - 24., b.width() - 24., 19.),
+            detail,
+            12,
+            false,
+            SOFT,
+        );
+    } else if mode == Mode::CompactPages || b.height() < 40. {
+        u.text(
+            rect(b.x0, b.y0, b.width() - 24., b.height()),
+            &format!("{title}    {detail}"),
+            12,
+            true,
+            INK,
+        );
+    } else {
+        u.text(
+            rect(b.x0, b.y0 + 5., b.width() - 18., 21.),
+            title,
+            13,
+            true,
+            INK,
+        );
+        u.text(
+            rect(b.x0, b.y0 + 26., b.width() - 18., 19.),
+            detail,
+            12,
+            false,
+            SOFT,
+        );
+    }
+    u.c.icon(
+        icon,
+        Point::new(b.x1 - 9., b.center().y),
+        17.,
+        rgb(0x378976),
+    );
+    u.c.fill(rect(b.x0, b.y1 - 1., b.width(), 1.), 0., rgb(LINE));
+}
+
+fn control<A: Copy, I>(
+    u: &mut Ui<A>,
+    layout: ControlLayout,
+    c: &Control<I>,
+    i: usize,
+    forms: &mut crate::FormState,
+    target: fn(Target) -> A,
+) {
+    let b = layout.area;
+    let focused = forms.focused(c);
+    let action = target(Target::Control(i));
+    let ring = |u: &mut Ui<A>, a: Rect| {
+        if focused {
+            u.c.border(inset(a, 1.), 8., 1.8, rgb(0x8576ce))
+        }
+    };
+
+    match &c.kind {
+        Kind::Button { primary, .. } => {
+            u.chip_background(b, *primary);
+            u.c.paragraph(
+                b.inflate(-9., 0.),
+                &c.label,
+                13,
+                true,
+                rgb(if *primary { WHITE } else { INK }),
+                true,
+            );
+            u.hit(layout.visible, action);
+            ring(u, b);
+        }
+        Kind::Field { field: kind, .. } => {
+            let field = layout.field();
+            if !matches!(kind, Field::Toggle(_)) {
+                u.c.paragraph(layout.label(), &c.label, 13, true, rgb(INK), false);
+            }
+            match kind {
+                Field::Input { placeholder, .. } => {
+                    u.c.fill(field, 8., rgb(WHITE));
+                    u.c.border(inset(field, 0.5), 8., 1., rgb(0xd9dce9));
+                    ring(u, field);
+                    let Some(Answer::Text(value)) = forms.value(c) else {
+                        unreachable!()
+                    };
+                    if focused {
+                        forms.editor.paint(u.c, inset(field, 9.), &value, rgb(INK))
+                    } else if value.is_empty() {
+                        u.text(inset(field, 9.), placeholder, 13, false, SOFT)
+                    } else {
+                        u.text(inset(field, 9.), &value, 14, false, INK)
+                    }
+                    u.hit(layout.visible, action)
+                }
+                Field::Choice(opts) => {
+                    u.c.fill(field, 8., rgb(0xececf6));
+                    let Some(Answer::Choice(current)) = forms.value(c) else {
+                        unreachable!()
+                    };
+                    for (j, s) in opts.iter().enumerate() {
+                        let a = layout.option(j, opts.len());
+                        let on = s == &current;
+                        if on {
+                            u.c.fill(inset(a, 3.), 6., rgb(WHITE))
+                        }
+                        let name = ControlLayout::option_name(s);
+                        u.centered(inset(a, 3.), &name, 12, on, if on { INK } else { SOFT });
+                        if let Some(hit) = layout.visible_option(j, opts.len()) {
+                            u.hit(hit, target(Target::Option(i, j)));
+                        }
+                    }
+                    ring(u, field);
+                }
+                Field::Toggle(_) => {
+                    let on = matches!(forms.value(c), Some(Answer::Toggle(true)));
+                    u.c.paragraph(
+                        rect(b.x0 + 4., b.y0, b.width() - 55., b.height()),
+                        &c.label,
+                        13,
+                        true,
+                        rgb(INK),
+                        false,
+                    );
+                    u.c.fill(
+                        rect(b.x1 - 43., b.center().y - 10., 38., 20.),
+                        10.,
+                        rgb(if on { 0x7165b7 } else { 0xc4c8db }),
+                    );
+                    u.c.dot(
+                        Point::new(b.x1 - if on { 15. } else { 33. }, b.center().y),
+                        8.,
+                        rgb(WHITE),
+                    );
+                    u.hit(layout.visible, action);
+                    ring(u, b)
+                }
+            }
         }
     }
 }

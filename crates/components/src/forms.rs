@@ -7,12 +7,86 @@ mod access;
 /// One placement for painting, hit testing and the AT-SPI tree. The field
 /// starts below its label. A toggle or button uses the whole control.
 #[derive(Clone, Copy)]
-pub(crate) struct ControlLayout(pub Rect);
+pub(crate) struct ControlLayout {
+    pub area: Rect,
+    pub visible: Rect,
+}
 
 impl ControlLayout {
-    pub fn field(self) -> Rect {
-        folio_ui::rect(self.0.x0, self.0.y0 + 24., self.0.width(), 36.)
+    const FIELD: f64 = 36.;
+    const GAP: f64 = 3.;
+    pub fn option_name(name: &str) -> String {
+        let mut label = name.to_owned();
+        if let Some(initial) = label.get_mut(..1) {
+            initial.make_ascii_uppercase();
+        }
+        label
     }
+
+    /// Allow any option to become selected without changing the layout.
+    pub fn min_width<I>(canvas: &mut folio_ui::Canvas, c: &Control<I>) -> f32 {
+        match &c.kind {
+            Kind::Field {
+                field: Field::Choice(options),
+                ..
+            } => {
+                let widest = options
+                    .iter()
+                    .map(|name| {
+                        let label = Self::option_name(name);
+                        let width = canvas
+                            .line_width(&label, 12, true)
+                            .max(canvas.line_width(&label, 12, false));
+                        (width.ceil() + 12.) as f32
+                    })
+                    .fold(44., f32::max);
+                widest * options.len() as f32
+            }
+            Kind::Field {
+                field: Field::Toggle(_),
+                ..
+            } => 110.,
+            _ => 0.,
+        }
+    }
+    pub fn height<I>(canvas: &mut folio_ui::Canvas, c: &Control<I>, width: f64) -> f64 {
+        match &c.kind {
+            Kind::Button { .. } => {
+                (canvas.paragraph_height(&c.label, 13, true, width - 18.) + 12.).max(36.)
+            }
+            Kind::Field {
+                field: Field::Toggle(_),
+                ..
+            } => (canvas.paragraph_height(&c.label, 13, true, width - 55.) + 12.).max(32.),
+            Kind::Field { .. } => {
+                canvas.paragraph_height(&c.label, 13, true, width).max(21.)
+                    + Self::GAP
+                    + Self::FIELD
+            }
+        }
+    }
+    pub fn label(self) -> Rect {
+        Rect::new(
+            self.area.x0,
+            self.area.y0,
+            self.area.x1,
+            self.area.y1 - Self::FIELD - Self::GAP,
+        )
+    }
+
+    pub fn field(self) -> Rect {
+        folio_ui::rect(
+            self.area.x0,
+            self.area.y1 - Self::FIELD,
+            self.area.width(),
+            Self::FIELD,
+        )
+    }
+    pub fn visible_option(self, index: usize, count: usize) -> Option<Rect> {
+        let visible = self.option(index, count).intersect(self.visible);
+        (visible.area() > 0.).then_some(visible)
+    }
+
     pub fn option(self, index: usize, count: usize) -> Rect {
         let field = self.field();
         let width = field.width() / count as f64;

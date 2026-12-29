@@ -1,4 +1,5 @@
 mod flow;
+mod layout;
 use folio_ui::*;
 pub const INK: u32 = 0x202644;
 pub const SOFT: u32 = 0x606883;
@@ -42,13 +43,13 @@ impl<A> Ui<'_, A> {
     }
     pub fn chip(&mut self, r: Rect, s: &str, primary: bool, a: A) {
         self.c.access.button(s, r);
-        self.draw_chip(r, s, primary, a);
-    }
-    fn draw_chip(&mut self, r: Rect, s: &str, primary: bool, a: A) {
-        self.c
-            .fill(r, 9., rgb(if primary { INK } else { 0xf0f1f8 }));
+        self.chip_background(r, primary);
         self.centered(r, s, 13, true, if primary { WHITE } else { INK });
         self.hit(r, a);
+    }
+    fn chip_background(&mut self, r: Rect, primary: bool) {
+        self.c
+            .fill(r, 9., rgb(if primary { INK } else { 0xf0f1f8 }));
     }
 }
 
@@ -216,32 +217,15 @@ impl Frame {
         let Some(panel) = panel else {
             return (paper, None);
         };
-        let (grid, pane) = if panel.is_flow() {
-            let extent = if stacked {
-                // Reserve space for the host's search strip, one row and footer.
-                (paper.height() * 0.57).min(410.).min(paper.height() - 138.)
-            } else {
-                (paper.width() * 0.38).clamp(272., 355.)
-            };
-            let parts = split(paper, stacked, &[None, Some(extent)]);
-            (parts[0], parts[1])
-        } else if stacked {
-            let parts = split(
-                paper,
-                true,
-                &[None, Some((paper.height() * 0.35).clamp(124., 182.))],
-            );
-            (parts[0], parts[1])
-        } else {
-            let parts = split(
-                paper,
-                false,
-                &[None, Some((paper.width() * 0.27).clamp(195., 255.))],
-            );
-            (parts[0], parts[1])
+        let extent = match (stacked, panel.is_flow()) {
+            // Reserve space for the host's search strip, one row and footer.
+            (true, true) => (paper.height() * 0.57).min(410.).min(paper.height() - 138.),
+            (false, true) => (paper.width() * 0.38).clamp(272., 355.),
+            (true, false) => (paper.height() * 0.35).clamp(124., 182.),
+            (false, false) => (paper.width() * 0.27).clamp(195., 255.),
         };
-
-        (grid, Some((pane, stacked)))
+        let parts = split(paper, stacked, &[None, Some(extent)]);
+        (parts[0], Some((parts[1], stacked)))
     }
 }
 fn background<A>(u: &mut Ui<A>, screen: Rect, window: Rect, desktop: bool) {
@@ -429,7 +413,7 @@ pub fn panel<A: Copy, F: Copy + Eq, I: Copy>(
     stacked: bool,
     panel: &crate::Panel<F, I>,
     state: PanelControls<A>,
-    mut resolve: impl FnMut(F, usize) -> FeedData<A>,
+    resolve: impl FnMut(F, usize) -> FeedData<A>,
 ) {
     u.c.fill(r, 0., rgb(0xf8f9fd));
     u.c.border(r, 0., 1., rgb(LINE));
@@ -471,127 +455,21 @@ pub fn panel<A: Copy, F: Copy + Eq, I: Copy>(
         SOFT,
         state.dismiss,
     );
-    if panel.is_flow() {
-        return flow::draw(
-            u,
-            Rect::new(r.x0, r.y0 + hi, r.x1, r.y1),
-            panel,
-            state,
-            resolve,
-        );
-    }
-    let list = panel
-        .list()
-        .map(|(limit, feed)| (feed, resolve(feed, limit)));
-    let metric = panel.metric().map(|(_, feed)| match &list {
-        Some((f, data)) if *f == feed => data.count,
-        _ => resolve(feed, 0).count,
-    });
-    let (row_icon, rows) = list
-        .map(|(_, data)| (data.icon, data.rows))
-        .unwrap_or_default();
-    let mut y = r.y0 + hi;
-    if let (Some((label, _)), Some(count)) = (panel.metric(), metric) {
-        let label = if count == 1 {
-            panel.singular().unwrap_or(label)
-        } else {
-            label
-        };
-        let h = if stacked { 22. } else { 48. };
-        u.c.fill(rect(left, y, r.width() - 24., h), 7., rgb(0xdff3ec));
-        u.text(
-            rect(left + 9., y, r.width() - 42., h),
-            &format!("{}  {}", count, label),
-            if stacked { 12 } else { 14 },
-            true,
-            0x245c51,
-        );
-        y += h + 4.;
-    }
-    let space = r.y1 - y;
-    let line = if stacked { 30. } else { 55. };
-    let paged = space < line * rows.len() as f64;
-    let capacity = ((space - if paged { 23. } else { 0. }) / line)
-        .floor()
-        .max(1.) as usize;
-    let last = rows.len().saturating_sub(1) / capacity;
-    let page = (*state.page).min(last);
-    *state.page = page;
-    if paged {
-        u.icon(
-            "Previous page",
-            rect(r.x1 - 70., y, 30., 21.),
-            BACK,
-            15.,
-            INK,
-            (state.turn)(-1),
-        );
-        if page < last {
-            u.icon(
-                "Next page",
-                rect(r.x1 - 39., y, 30., 21.),
-                NEXT,
-                15.,
-                INK,
-                (state.turn)(1),
-            )
-        }
-        u.text(
-            rect(left, y, 88., 21.),
-            &format!("{} / {}", page + 1, last + 1),
-            12,
-            false,
-            SOFT,
-        );
-        y += 22.;
-    }
-    if rows.is_empty() && panel.list().is_some() {
-        u.text(
-            rect(left, y, r.width() - 20., 30.),
-            "No matches",
-            13,
-            false,
-            SOFT,
-        )
-    }
-    for (title, detail, action) in rows.iter().skip(page * capacity).take(capacity) {
-        let b = rect(left, y, r.width() - 24., line.min(r.y1 - y));
-
-        if stacked || b.height() < 40. {
-            u.text(
-                rect(left, y, b.width() - 24., b.height()),
-                &format!("{title}    {detail}"),
-                12,
-                true,
-                INK,
-            )
-        } else {
-            u.text(
-                rect(left, y + 5., b.width() - 18., 21.),
-                title,
-                13,
-                true,
-                INK,
-            );
-            u.text(
-                rect(left, y + 26., b.width() - 18., 19.),
-                detail,
-                12,
-                false,
-                SOFT,
-            )
-        }
-        u.c.icon(
-            row_icon,
-            Point::new(b.x1 - 9., b.center().y),
-            17.,
-            rgb(0x378976),
-        );
-        u.c.fill(rect(left, b.y1 - 1., b.width(), 1.), 0., rgb(LINE));
-        u.c.access.button(&format!("{title}, {detail}"), b);
-        u.hit(b, *action);
-        y += line;
-    }
+    let mode = if panel.is_flow() {
+        layout::Mode::Scroll
+    } else if stacked {
+        layout::Mode::CompactPages
+    } else {
+        layout::Mode::Pages
+    };
+    flow::draw(
+        u,
+        Rect::new(r.x0, r.y0 + hi, r.x1, r.y1),
+        mode,
+        panel,
+        state,
+        resolve,
+    );
 }
 
 pub fn assistant<A: Copy>(

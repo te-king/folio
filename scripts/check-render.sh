@@ -30,6 +30,13 @@ check_forms() {
     cmp "$out/$app-search.png" "$out/$app-search-restored.png"
     printf '@drop concise; @drop find;' | render "$app-base-restored" "$@" --patch examples/search.fis --patch examples/compact-search.fis --stdin
     cmp "$out/$app.png" "$out/$app-base-restored.png"
+    render "$app-responsive-narrow" "$@" --patch examples/responsive.fis --size 360x844
+    render "$app-responsive-wide" "$@" --patch examples/responsive.fis --size 640x844
+    sizing='@layer stacked { #results { basis: 500; } }'
+    printf '%s' "$sizing" | render "$app-responsive-stacked" "$@" --patch examples/responsive.fis --size 640x844 --stdin
+    distinct "$app-responsive-wide" "$app-responsive-stacked"
+    printf '%s @drop stacked;' "$sizing" | render "$app-responsive-restored" "$@" --patch examples/responsive.fis --size 640x844 --stdin
+    cmp "$out/$app-responsive-wide.png" "$out/$app-responsive-restored.png"
 }
 bin=target/release/folio-calendar
 calendar calendar

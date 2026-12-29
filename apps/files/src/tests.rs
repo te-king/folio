@@ -600,3 +600,187 @@ fn accessible_files_form_filters_without_triggering_navigation() {
     assert!(a.data.selection.is_none());
     assert!(a.notice.is_empty());
 }
+
+const ADAPTIVE: &str = include_str!("../../../examples/responsive.fis");
+
+#[test]
+fn responsive_sizing_is_checked_before_publishing_a_layer() -> Result<()> {
+    let mut a = app();
+    let panel = ADAPTIVE
+        .replace("@layer adaptive", "@layer assistant")
+        .replace("panel#lookup", "panel#info");
+    agent::apply(&mut a.ui, &panel)?;
+    press(&mut a, Key::Named(NamedKey::Tab));
+    press(&mut a, Key::Character("jpg".into()));
+    for rule in [
+        "#criteria { basis:79; }",
+        "#criteria { basis:641; }",
+        "#criteria { grow:0; }",
+        "#criteria { grow:13; }",
+        "#go { basis:auto; }",
+        "#go { grow:true; }",
+        "#term { grow:1; }",
+        "#sections { basis:100; }",
+        "#info { grow:2; }",
+        "#clear { width:100; }",
+    ] {
+        assert!(
+            a.patch(&format!(
+                "@layer change {{ #go {{label:\"Changed\";}} {rule} }}"
+            ))
+            .is_err(),
+            "{rule}"
+        );
+        assert_eq!(a.ui.revision, 1);
+        assert_eq!(a.ui.forms.focused_id(), Some("term"));
+        assert_eq!(
+            a.ui.answer("term"),
+            Some(folio_components::Answer::Text("jpg".into()))
+        );
+    }
+    a.patch("@layer valid { #go { basis:640; grow:12; } }")?;
+    Ok(())
+}
+
+#[test]
+fn resizing_and_restyling_a_nested_form_preserves_its_draft_and_targets() -> Result<()> {
+    use folio_components::Target;
+    let mut a = app();
+    a.patch(ADAPTIVE)?;
+    press(&mut a, Key::Named(NamedKey::Tab));
+    press(&mut a, Key::Character("fern".into()));
+    let mut canvas = Canvas::default();
+    let mut geometry = |a: &mut Files, w| {
+        canvas.clear();
+        a.draw(&mut canvas, w, 844.);
+        let tree = canvas
+            .access
+            .tree("Files", folio_ui::rect(0., 0., w, 844.), 1.5);
+        let target = |name: &str| {
+            let i = a.ui.layout.panel.as_ref().unwrap().control(name).unwrap();
+            let b = a
+                .hits
+                .iter()
+                .find(|(_, act)| matches!(act,Action::Control(Target::Control(n)) if *n==i))
+                .unwrap()
+                .0;
+            let id = tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.bounds() == Some(folio_ui::bounds(b)) && n.label().is_some())
+                .unwrap()
+                .0;
+            if name == "term" {
+                assert_eq!(id, tree.focus);
+            }
+            b
+        };
+        let field = target("term");
+        let clear = target("clear");
+        let go = target("go");
+        let metric = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.value().is_some_and(|v| v.contains("Matches")))
+            .unwrap()
+            .1
+            .bounds()
+            .unwrap();
+        assert_eq!(clear.y0, go.y0);
+        assert_eq!(clear.x1 + 8., go.x0);
+        assert!(field.y1 < clear.y0 && go.width() > clear.width());
+        (tree.focus, field, go, metric)
+    };
+    let wide = geometry(&mut a, 640.);
+    assert_eq!(wide.1.y0, wide.3.y0);
+    assert_eq!(wide.1.x1 + 14., wide.3.x0);
+    let narrow = geometry(&mut a, 360.);
+    assert_eq!(wide.0, narrow.0);
+    assert_eq!(narrow.2.y1 + 14., narrow.3.y0);
+    a.patch(
+        r#"@layer translated {
+        #results { basis: 500; }
+        #term { label: "Suche nach vollständigem Namen oder Dateititel"; }
+        #go { label: "عرض جميع العناصر المطابقة في هذا المجلد"; }
+    }"#,
+    )?;
+    let changed = geometry(&mut a, 640.);
+    assert!(changed.3.y0 > changed.2.y1);
+    let small = geometry(&mut a, 360.);
+    assert!(small.1.height() > narrow.1.height());
+    assert!(small.2.height() > narrow.2.height());
+    assert_eq!(wide.0, small.0);
+    a.patch("@drop translated;")?;
+    assert_eq!(geometry(&mut a, 640.), wide);
+    a.input(Input::Click(wide.2.center()));
+    assert_eq!(a.data.query, "fern");
+    Ok(())
+}
+
+#[test]
+fn paged_panel_clamps_the_page_and_keeps_row_actions_after_resize() -> Result<()> {
+    let mut a = app();
+    a.patch(sheet::IMAGES)?;
+    let mut c = Canvas::default();
+    a.draw(&mut c, 360., 480.);
+    let next = a
+        .hits
+        .iter()
+        .find(|(_, act)| matches!(act, Action::Page(1)))
+        .unwrap()
+        .0;
+    a.input(Input::Click(next.center()));
+    assert_eq!(a.panel_page, 1);
+    let images = a.data.feed(Feed::Images);
+    for (w, h) in [(360., 480.), (390., 720.), (1280., 900.)] {
+        c.clear();
+        a.draw(&mut c, w, h);
+        let tree = c.access.tree("Files", folio_ui::rect(0., 0., w, h), 1.);
+        let metric = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.value().is_some_and(|v| v.ends_with("Images")))
+            .unwrap()
+            .1
+            .bounds()
+            .unwrap();
+        let mut rows = vec![];
+        for &(area, action) in &a.hits {
+            if let Action::Open(index) = action
+                && area.x0 == metric.x0
+                && area.y0 >= metric.y1
+            {
+                let item = &a.data.entries[index];
+                let title = format!("{}, {}", item.name, item.size());
+                assert!(
+                    tree.nodes
+                        .iter()
+                        .any(|(_, node)| node.bounds() == Some(folio_ui::bounds(area))
+                            && node.label() == Some(title.as_str()))
+                );
+                rows.push(index);
+            }
+        }
+        assert!(!rows.is_empty());
+        if w == 1280. {
+            assert_eq!(rows, images);
+            assert_eq!(a.panel_page, 0);
+            assert!(
+                a.hits
+                    .iter()
+                    .all(|(_, act)| !matches!(act, Action::Page(_)))
+            );
+        } else {
+            assert!(rows.len() < images.len());
+            assert_eq!(
+                rows,
+                if w == 360. {
+                    &images[1..2]
+                } else {
+                    &images[2..]
+                }
+            );
+        }
+    }
+    Ok(())
+}
