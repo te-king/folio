@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/fis", "crates/ui", "apps/calendar"]
+default-members = ["apps/calendar"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.93"
+version = "0.1.0"
+
+[workspace.dependencies]
+anyhow = "1"
+folio-fis = { path = "crates/fis" }
+folio-ui = { path = "crates/ui" }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true

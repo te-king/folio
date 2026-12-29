@@ -1,0 +1,10 @@
+//! The small shared renderer. All layout and input coordinates are logical pixels.
+mod canvas;
+mod gpu;
+mod platform;
+pub use canvas::*;
+pub use gpu::snapshot;
+pub use platform::{App, Command, Input, Source, run};
+pub use vello::kurbo::{Point, Rect, Vec2};
+pub use vello::peniko::Color;
+pub use winit::keyboard::{Key, NamedKey};

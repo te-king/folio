@@ -1,0 +1,15 @@
+@layer focus {
+  #grid { highlight: $gaps; }
+
+  @create panel#focus in #workspace {
+    title: "Focus time";
+  }
+  @create metric#total in #focus {
+    label: "Open blocks";
+    value: count($gaps);
+  }
+  @create list#slots in #focus {
+    items: $gaps;
+    limit: 5;
+  }
+}

@@ -1,0 +1,200 @@
+use super::*;
+use crate::sheet::{DISMISS, Feed};
+use folio_ui::Point;
+fn app() -> CalendarApp {
+    CalendarApp::new(BASE, "2026-05-13".parse().unwrap(), true).unwrap()
+}
+
+#[test]
+fn full_conversation_preserves_calendar_state() {
+    let mut a = app();
+    a.patch(FOCUS).unwrap();
+    let free = a.data.gaps()[0];
+    a.perform(Action::New(free));
+    a.perform(Action::Save);
+    a.perform(Action::Filter(Group::Personal));
+    a.patch(COMPACT).unwrap();
+    let panel = a.ui.layout.panel.as_ref().unwrap();
+    assert_eq!(panel.list, Some((2, Feed::Gaps)));
+    assert!(panel.metric.is_none());
+    assert!(a.patch(DISMISS).is_err());
+    a.patch(RESTORE).unwrap();
+    let panel = a.ui.layout.panel.as_ref().unwrap();
+    assert_eq!(panel.list, Some((5, Feed::Gaps)));
+    assert_eq!(panel.metric, Some(("Open blocks".into(), Feed::Gaps)));
+    a.patch(DISMISS).unwrap();
+    assert_eq!(a.ui.layout, app().ui.layout);
+    assert_eq!(a.data.events.last().unwrap().slot, free);
+    assert!(!a.data.visible[1]);
+    assert!(!a.data.gaps().contains(&free));
+}
+#[test]
+fn schema_checks_are_atomic() {
+    let mut a = app();
+    a.patch(FOCUS).unwrap();
+    let original = a.ui.layers();
+    for input in [
+        "@layer x { #slots { limit: 999; } }",
+        "@layer x { #slots { items: $contacts; } }",
+        "@layer x { #bar { actions: [run]; } }",
+        "@layer x { @create script#x in #workspace {} }",
+        "@layer x { #grid { events: $secrets; } }",
+        "@layer x { #grid { unknown: 42; } }",
+    ] {
+        assert!(a.patch(input).is_err(), "{input}");
+        assert_eq!(a.ui.layers(), original);
+    }
+}
+#[test]
+fn external_layers_and_transaction_rollback() {
+    let mut a = app();
+    a.patch(FOCUS).unwrap();
+    a.patch("@layer mine { #slots { limit: 3; } #focus {title: \"My time\";} }")
+        .unwrap();
+    a.patch(COMPACT).unwrap();
+    a.perform(Action::Dismiss);
+    assert_eq!(a.ui.layers(), "base → focus → mine → compact");
+    a.patch(RESTORE).unwrap();
+    let panel = a.ui.layout.panel.unwrap();
+    assert_eq!(panel.title, "My time");
+    assert_eq!(panel.list, Some((3, Feed::Gaps)));
+}
+#[test]
+fn no_duplicate_or_hidden_conflicts() {
+    let mut d = app().data;
+    assert_eq!(d.gaps().len(), 17);
+    let busy = d.events[2].clone();
+    assert!(!d.visible[2]);
+    assert!(d.add(busy).is_err());
+    d.query = "no matches".into();
+    for slot in d.gaps() {
+        d.add(Event {
+            title: "Booked".into(),
+            slot,
+            group: Group::Personal,
+        })
+        .unwrap()
+    }
+    assert!(d.gaps().is_empty());
+    assert_eq!(d.events.len(), 20);
+}
+#[test]
+fn dates_and_leap_year() {
+    let mut d = Calendar::example("2024-01-31".parse().unwrap());
+    d.view = View::Month;
+    d.navigate(1);
+    assert_eq!(d.date.to_string(), "2024-02-29");
+    assert_eq!(d.days().len(), 42);
+    d.view = View::Day;
+    d.navigate(1);
+    assert_eq!(d.days()[0].to_string(), "2024-03-01");
+    d.view = View::Week;
+    assert_eq!(d.days()[0].to_string(), "2024-02-26");
+}
+#[test]
+fn click_and_keyboard_reach_calendar_and_layers() {
+    let mut a = app();
+    let mut c = Canvas::default();
+    a.draw(&mut c, 1280., 800.);
+    a.input(Input::Click(Point::new(360., 750.)));
+    assert!(matches!(a.overlay, Overlay::Assistant));
+    a.draw(&mut c, 1280., 800.);
+    a.input(Input::Click(Point::new(346., 559.)));
+    assert!(a.ui.layout.panel.is_some());
+    a.input(Input::Key(Key::Character("c".into())));
+    assert!(a.ui.has("compact"));
+    a.input(Input::Key(Key::Named(NamedKey::Escape)));
+    assert_eq!(a.ui.layers(), "base");
+    a.input(Input::Key(Key::Character("n".into())));
+    a.input(Input::Key(Key::Character("Test".into())));
+    a.input(Input::Key(Key::Named(NamedKey::Enter)));
+    assert_eq!(a.data.events.last().unwrap().title, "Test");
+}
+#[test]
+fn test_responsive_hit_bounds() {
+    let mut a = app();
+    let mut canvas = Canvas::default();
+    a.patch(FOCUS).unwrap();
+    for (w, h) in [
+        (360., 480.),
+        (390., 844.),
+        (700., 500.),
+        (1024., 768.),
+        (1586., 992.),
+    ] {
+        for v in [View::Day, View::Week, View::Month] {
+            a.data.view = v;
+            canvas.clear();
+            a.draw(&mut canvas, w, h);
+            for (b, _) in &a.hits {
+                assert!(
+                    b.x0 >= 0.
+                        && b.y0 >= 0.
+                        && b.x1 <= w
+                        && b.y1 <= h
+                        && b.width() > 0.
+                        && b.height() > 0.,
+                    "{w}x{h} {v:?} {b:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn agenda_is_a_second_consumer_of_the_same_panel_and_list() {
+    let mut a = app();
+    a.perform(Action::Focus);
+    a.perform(Action::Compact);
+    a.perform(Action::Agenda);
+    assert_eq!(a.ui.layers(), "base → agenda");
+    let panel = a.ui.layout.panel.as_ref().unwrap();
+    assert_eq!(panel.list, Some((10, Feed::Events)));
+    let mut c = Canvas::default();
+    a.draw(&mut c, 1280., 800.);
+    // Independent event targets in the calendar and agenda.
+    assert_eq!(
+        a.hits
+            .iter()
+            .filter(|(_, a)| matches!(a, Action::Inspect(_)))
+            .count(),
+        4
+    );
+    a.perform(Action::Filter(Group::Personal));
+    c.clear();
+    a.draw(&mut c, 1280., 800.);
+    assert_eq!(
+        a.hits
+            .iter()
+            .filter(|(_, a)| matches!(a, Action::Inspect(_)))
+            .count(),
+        2
+    );
+    a.perform(Action::Dismiss);
+    assert_eq!(a.ui.layers(), "base");
+}
+#[test]
+fn custom_panel_uses_declared_data_and_validates_types() {
+    let mut a = app();
+    a.patch("@layer myList { @create panel#custom in #workspace {title: \"Look ahead\";} @create list#next in #custom {items: $visibleEvents;limit: 1;} }").unwrap();
+    let panel = a.ui.layout.panel.as_ref().unwrap();
+    assert_eq!(panel.list, Some((1, Feed::Events)));
+    assert_eq!(panel.title, "Look ahead");
+    assert!(a.patch("@layer try { #next {items: $secret;} }").is_err());
+    a.perform(Action::Dismiss);
+    assert_eq!(a.ui.layers(), "base");
+}
+#[test]
+fn delayed_agent_cannot_overwrite_a_newer_layout() {
+    let mut a = app();
+    a.model = Some("local-demo".to_owned());
+    a.overlay = Overlay::Prompt("Show free time".to_owned());
+    assert!(matches!(a.perform(Action::Save), Command::Task(_)));
+    a.perform(Action::Agenda);
+    a.perform(Action::Dismiss);
+    a.input(Input::Reply(Ok(
+        "@layer assistant { @create panel#info in #workspace { title: \"Stale\"; } }".to_owned(),
+    )));
+    assert!(a.ui.layout.panel.is_none());
+    assert!(a.notice.contains("stale"));
+}

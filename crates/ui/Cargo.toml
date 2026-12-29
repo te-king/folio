@@ -1,0 +1,16 @@
+[package]
+name = "folio-ui"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+vello = "0.8"
+parley = "0.8"
+taffy = "0.9"
+winit = "0.30"
+pollster = "0.4"
+png = "0.18"
+fontique = { version = "0.8", features = ["fontconfig-dlopen"] }
+unicode-segmentation = "1"

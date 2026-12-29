@@ -1,0 +1,314 @@
+use super::{Canvas, Point, gpu};
+use anyhow::{Context, Result};
+use std::sync::Arc;
+use vello::{
+    Renderer,
+    util::{RenderContext, RenderSurface},
+    wgpu::{PresentMode, SurfaceError},
+};
+use winit::{
+    application::ApplicationHandler,
+    dpi::LogicalSize,
+    event::{ElementState, MouseButton, TouchPhase, WindowEvent},
+    event_loop::{ActiveEventLoop, EventLoop},
+    keyboard::Key,
+    window::{CursorIcon, ResizeDirection, Window, WindowId},
+};
+
+pub enum Input {
+    Click(Point),
+    Key(Key),
+    Patch(String),
+    Reply(Result<String>),
+}
+#[derive(Default)]
+pub enum Command {
+    #[default]
+    Redraw,
+    Minimize,
+    Maximize,
+    Close,
+    Drag,
+    Task(Box<dyn FnOnce() -> Result<String> + Send>),
+}
+pub trait App {
+    fn draw(&mut self, canvas: &mut Canvas, width: f64, height: f64);
+    fn input(&mut self, event: Input) -> Command;
+}
+struct Graphics {
+    surface: RenderSurface<'static>,
+    window: Arc<Window>,
+    renderer: Renderer,
+    context: RenderContext,
+}
+impl Graphics {
+    fn new(
+        event_loop: &ActiveEventLoop,
+        title: &str,
+        size: (u32, u32),
+        decorated: bool,
+    ) -> Result<Self> {
+        let attributes = Window::default_attributes()
+            .with_title(title)
+            .with_decorations(decorated)
+            .with_min_inner_size(LogicalSize::new(360, 480))
+            .with_inner_size(LogicalSize::new(size.0, size.1));
+        let window = Arc::new(event_loop.create_window(attributes)?);
+        let mut context = RenderContext::new();
+        let s = window.inner_size();
+        let surface = pollster::block_on(context.create_surface(
+            window.clone(),
+            s.width.max(1),
+            s.height.max(1),
+            PresentMode::AutoVsync,
+        ))?;
+        let renderer = gpu::renderer(&context.devices[surface.dev_id])?;
+        Ok(Self {
+            surface,
+            window,
+            renderer,
+            context,
+        })
+    }
+    fn draw(&mut self, app: &mut impl App, c: &mut Canvas) -> Result<bool> {
+        let s = self.window.inner_size();
+        let (w, h) = (s.width, s.height);
+        if w == 0 || h == 0 {
+            return Ok(false);
+        }
+        let scale = self.window.scale_factor();
+        let screen = &mut self.surface;
+        if (w, h) != (screen.config.width, screen.config.height) {
+            self.context.resize_surface(screen, w, h)
+        }
+        let frame = match screen.surface.get_current_texture() {
+            Ok(frame) => frame,
+            Err(SurfaceError::Lost | SurfaceError::Outdated) => {
+                self.context.resize_surface(screen, w, h);
+                self.window.request_redraw();
+                return Ok(false);
+            }
+            Err(SurfaceError::Timeout) => {
+                self.window.request_redraw();
+                return Ok(false);
+            }
+            Err(err) => return Err(err.into()),
+        };
+        c.clear();
+        app.draw(c, w as f64 / scale, h as f64 / scale);
+        let d = &self.context.devices[screen.dev_id];
+        gpu::paint(&mut self.renderer, d, c, &screen.target_view, w, h, scale)?;
+        let mut encoder = d.device.create_command_encoder(&Default::default());
+        screen.blitter.copy(
+            &d.device,
+            &mut encoder,
+            &screen.target_view,
+            &frame.texture.create_view(&Default::default()),
+        );
+        d.queue.submit([encoder.finish()]);
+        self.window.pre_present_notify();
+        frame.present();
+        Ok(true)
+    }
+}
+/// Undecorated clients must initiate edge resizes from the original input
+/// event so the compositor can validate the Wayland seat serial.
+fn resize_edge(pos: Point, w: f64, h: f64) -> Option<ResizeDirection> {
+    use ResizeDirection::*;
+    let side = |a: f64, b: f64| {
+        if a < 6. {
+            -1
+        } else if a >= b - 6. {
+            1
+        } else {
+            0
+        }
+    };
+    Some(match (side(pos.x, w), side(pos.y, h)) {
+        (-1, -1) => NorthWest,
+        (0, -1) => North,
+        (1, -1) => NorthEast,
+        (-1, 0) => West,
+        (1, 0) => East,
+        (-1, 1) => SouthWest,
+        (0, 1) => South,
+        (1, 1) => SouthEast,
+        _ => return None,
+    })
+}
+
+struct Host<A> {
+    proxy: winit::event_loop::EventLoopProxy<Input>,
+    app: A,
+    graphics: Option<Graphics>,
+    canvas: Canvas,
+    pos: Point,
+    title: String,
+    size: (u32, u32),
+    decorated: bool,
+    once: bool,
+    error: Option<anyhow::Error>,
+}
+impl<A: App> Host<A> {
+    fn edge(decorated: bool, window: &Window, pos: Point) -> Option<ResizeDirection> {
+        if decorated || window.is_maximized() {
+            return None;
+        }
+        let size = window.inner_size().to_logical::<f64>(window.scale_factor());
+        resize_edge(pos, size.width, size.height)
+    }
+    fn input(&mut self, el: &ActiveEventLoop, input: Input) {
+        if let Input::Click(p) = input
+            && let Some(g) = &self.graphics
+            && let Some(edge) = Self::edge(self.decorated, &g.window, p)
+        {
+            let _ = g.window.drag_resize_window(edge);
+            return;
+        }
+        let command = self.app.input(input);
+        if let Some(g) = &self.graphics {
+            match command {
+                Command::Task(task) => {
+                    let proxy = self.proxy.clone();
+                    std::thread::spawn(move || {
+                        let _ = proxy.send_event(Input::Reply(task()));
+                    });
+                    g.window.request_redraw();
+                }
+                Command::Redraw => g.window.request_redraw(),
+                Command::Close => el.exit(),
+                Command::Maximize => g.window.set_maximized(!g.window.is_maximized()),
+                Command::Minimize => g.window.set_minimized(true),
+                Command::Drag => {
+                    let _ = g.window.drag_window();
+                }
+            }
+        }
+    }
+}
+impl<A: App> ApplicationHandler<Input> for Host<A> {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.graphics.is_none() {
+            match Graphics::new(el, &self.title, self.size, self.decorated) {
+                Ok(g) => {
+                    g.window.request_redraw();
+                    self.graphics = Some(g)
+                }
+                Err(err) => {
+                    self.error = Some(err);
+                    el.exit()
+                }
+            }
+        }
+    }
+    fn exiting(&mut self, _: &ActiveEventLoop) {
+        // Tear down Vulkan surfaces while the Wayland display is still alive.
+        self.graphics = None;
+    }
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.graphics = None
+    }
+    fn user_event(&mut self, el: &ActiveEventLoop, source: Input) {
+        self.input(el, source)
+    }
+    fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        let Some(g) = self.graphics.as_mut() else {
+            return;
+        };
+        let scale = g.window.scale_factor();
+        match event {
+            WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
+                g.window.request_redraw()
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.pos = Point::new(position.x / scale, position.y / scale);
+                if !self.decorated {
+                    let cursor = Self::edge(self.decorated, &g.window, self.pos)
+                        .map(CursorIcon::from)
+                        .unwrap_or_default();
+                    g.window.set_cursor(cursor)
+                }
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } => self.input(el, Input::Click(self.pos)),
+            WindowEvent::Touch(t) if t.phase == TouchPhase::Started => self.input(
+                el,
+                Input::Click(Point::new(t.location.x / scale, t.location.y / scale)),
+            ),
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                self.input(el, Input::Key(event.logical_key))
+            }
+            WindowEvent::RedrawRequested => match g.draw(&mut self.app, &mut self.canvas) {
+                Ok(true) if self.once => {
+                    eprintln!("Presented a native frame");
+                    el.exit()
+                }
+                Err(err) => {
+                    self.error = Some(err);
+                    el.exit()
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+}
+
+/// A producer can deliver validated protocol frames without touching the UI thread.
+pub type Source = Box<dyn FnOnce(Box<dyn Fn(String) -> bool + Send>) + Send>;
+
+pub fn run(
+    app: impl App,
+    title: &str,
+    size: (u32, u32),
+    decorated: bool,
+    once: bool,
+    source: Option<Source>,
+) -> Result<()> {
+    let el = EventLoop::<Input>::with_user_event()
+        .build()
+        .context("Start a Wayland/X11 session or use --snapshot")?;
+    if let Some(source) = source {
+        let proxy = el.create_proxy();
+        std::thread::spawn(move || {
+            source(Box::new(move |frame| {
+                proxy.send_event(Input::Patch(frame)).is_ok()
+            }))
+        });
+    }
+    let mut host = Host {
+        proxy: el.create_proxy(),
+        app,
+        graphics: None,
+        canvas: Canvas::default(),
+        pos: Point::ZERO,
+        title: title.into(),
+        size,
+        decorated,
+        once,
+        error: None,
+    };
+    el.run_app(&mut host)?;
+    if let Some(err) = host.error {
+        return Err(err);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn resize_hit_regions_leave_client_interactive() {
+        let edge = |x, y| resize_edge(Point::new(x, y), 800., 600.);
+        assert_eq!(edge(0., 0.), Some(ResizeDirection::NorthWest));
+        assert_eq!(edge(798., 599.), Some(ResizeDirection::SouthEast));
+        assert_eq!(edge(12., 1.), Some(ResizeDirection::North));
+        assert_eq!(edge(790., 18.), None);
+        assert_eq!(edge(40., 35.), None);
+    }
+}

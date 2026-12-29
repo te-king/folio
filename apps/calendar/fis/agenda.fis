@@ -1,0 +1,13 @@
+@layer agenda {
+  @create panel#agenda in #workspace {
+    title: "Agenda";
+  }
+  @create metric#meetings in #agenda {
+    label: "Events";
+    value: count($visibleEvents);
+  }
+  @create list#schedule in #agenda {
+    items: $visibleEvents;
+    limit: 10;
+  }
+}

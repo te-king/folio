@@ -1,0 +1,8 @@
+[package]
+name = "folio-fis"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
