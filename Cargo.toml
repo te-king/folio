@@ -12,6 +12,7 @@ version = "0.1.0"
 clap = { version = "4.6", features = ["derive"] }
 chumsky = { version = "0.14", default-features = false, features = ["std"] }
 anyhow = "1"
+jiff = "1.1"
 folio-fis = { path = "crates/fis" }
 folio-ui = { path = "crates/ui" }
 folio-components = { path = "crates/components" }

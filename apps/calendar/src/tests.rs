@@ -333,3 +333,27 @@ fn calendar_cli_checks_dates_before_opening_a_window() {
         assert!(Options::try_parse_from(["calendar", "--date", date]).is_err());
     }
 }
+
+#[test]
+fn both_calendar_limits_are_navigable_and_renderable() {
+    for (day, direction) in [("0001-01-01", -1), ("9999-12-31", 1)] {
+        let date = parse_date(day).unwrap();
+        let mut app = CalendarApp::new(BASE, date, true).unwrap();
+        let mut c = Canvas::default();
+        for view in [View::Day, View::Week, View::Month] {
+            app.data.view = view;
+            app.data.navigate(direction);
+            assert_eq!(app.data.date, date);
+            assert!(app.data.days().contains(&date));
+            app.draw(&mut c, 900., 640.);
+            assert!(app.data.gaps().iter().all(|s| s.date.year() >= 1));
+        }
+        if direction > 0 {
+            assert!(app.data.days().len() < 42);
+            assert_eq!(app.data.days().last(), Some(&date));
+        }
+    }
+    for invalid in ["2024-01-01T09:15", "-000001-01-01", "2024-09-30Z"] {
+        assert!(parse_date(invalid).is_err());
+    }
+}

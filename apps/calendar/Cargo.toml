@@ -9,5 +9,5 @@ clap.workspace = true
 anyhow.workspace = true
 folio-fis.workspace = true
 folio-ui.workspace = true
-chrono = "0.4"
+jiff.workspace = true
 folio-components.workspace = true

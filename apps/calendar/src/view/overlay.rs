@@ -45,7 +45,7 @@ pub(super) fn panel(
         |feed, limit| match feed {
             Feed::Gaps => FeedData::new(gaps.iter(), limit, "M12 5V19M5 12H19", |&s| {
                 (
-                    s.date.format("%a, %b %-d").to_string(),
+                    s.date.strftime("%a, %b %-d").to_string(),
                     s.label(),
                     Action::New(s),
                 )
@@ -55,7 +55,7 @@ pub(super) fn panel(
                     e.title.clone(),
                     format!(
                         "{} · {}",
-                        e.slot.date.format("%a %-d"),
+                        e.slot.date.strftime("%a %-d"),
                         crate::model::hour(e.slot.hour)
                     ),
                     Action::Inspect(id),
@@ -85,7 +85,11 @@ pub(super) fn modal(u: &mut Ui, screen: Rect, overlay: &Overlay, data: &Calendar
             u.text(rect(x, y, width, 33.), "New event", 19, true, INK);
             u.centered(
                 rect(x + 33., y + 105., width - 66., 32.),
-                &format!("{}   {}", d.slot.date.format("%a, %b %-d"), d.slot.label()),
+                &format!(
+                    "{}   {}",
+                    d.slot.date.strftime("%a, %b %-d"),
+                    d.slot.label()
+                ),
                 13,
                 true,
                 INK,
@@ -135,7 +139,11 @@ pub(super) fn modal(u: &mut Ui, screen: Rect, overlay: &Overlay, data: &Calendar
             u.text(rect(x, y, width, 33.), &e.title, 19, true, INK);
             u.text(
                 rect(x, y + 40., width, 25.),
-                &format!("{}   {}", e.slot.date.format("%a, %b %-d"), e.slot.label()),
+                &format!(
+                    "{}   {}",
+                    e.slot.date.strftime("%a, %b %-d"),
+                    e.slot.label()
+                ),
                 14,
                 false,
                 SOFT,

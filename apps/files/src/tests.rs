@@ -526,3 +526,17 @@ fn files_cli_accepts_native_paths_and_unicode_queries() -> Result<()> {
     assert!(options.list);
     Ok(())
 }
+
+#[test]
+fn modification_dates_use_utc_and_handle_invalid_timestamps() {
+    let mut entry = Source::Demo.entries(Path::new("")).unwrap().remove(0);
+    for (seconds, label) in [
+        (-1, "Dec 31, 1969"),
+        (0, "Jan 1, 1970"),
+        (i64::MAX, "—"),
+        (i64::MIN, "—"),
+    ] {
+        entry.modified = seconds;
+        assert_eq!(entry.date(), label);
+    }
+}

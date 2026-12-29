@@ -102,9 +102,9 @@ impl Entry {
         unreachable!()
     }
     pub fn date(&self) -> String {
-        chrono::DateTime::from_timestamp(self.modified, 0)
-            .map(|d| d.format("%b %-d, %Y").to_string())
-            .unwrap_or_else(|| "—".into())
+        jiff::Timestamp::from_second(self.modified)
+            .map(|d| d.strftime("%b %-d, %Y").to_string())
+            .unwrap_or_else(|_| "—".into())
     }
 }
 

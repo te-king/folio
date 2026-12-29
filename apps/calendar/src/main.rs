@@ -3,9 +3,9 @@ mod model;
 mod sheet;
 mod view;
 use anyhow::Result;
-use chrono::Local;
 use folio_components::{Launch, Preset, agent::Assistant};
 use folio_ui::{App, Canvas, Command, Input, Key, NamedKey, Rect};
+use jiff::ZonedDateTime;
 use model::{Calendar, Date, Event, Group, Slot, View};
 use sheet::{BASE, COMPACT, FOCUS, Interface, RESTORE};
 
@@ -374,7 +374,7 @@ fn parse_date(value: &str) -> Result<Date, &'static str> {
     let date: Date = value
         .parse()
         .map_err(|_| "expected a valid date in YYYY-MM-DD format")?;
-    if !(1..=9999).contains(&chrono::Datelike::year(&date)) {
+    if date.year() < 1 || value.len() != 10 {
         return Err("date out of range");
     }
     Ok(date)
@@ -405,7 +405,7 @@ const PRESETS: &[Preset] = &[
 
 fn main() -> Result<()> {
     let (launch, options) = Launch::parse::<Options>(BASE, PRESETS)?;
-    let date = options.date.unwrap_or_else(|| Local::now().date_naive());
+    let date = options.date.unwrap_or_else(|| ZonedDateTime::now().date());
     let mut app = CalendarApp::new(&launch.base, date, launch.desktop)?;
     app.assistant.model = launch.model.clone();
     launch.start(app, "Folio Calendar", CalendarApp::patch)

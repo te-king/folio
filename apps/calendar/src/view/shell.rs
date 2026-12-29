@@ -22,7 +22,7 @@ pub(super) fn header(u: &mut Ui, frame: &Frame, d: &Calendar, layout: &Layout) {
     x += step;
     let date = d
         .date
-        .format(if !frame.show_title && r.width() < 488. {
+        .strftime(if !frame.show_title && r.width() < 488. {
             "%b %Y"
         } else {
             "%B %Y"

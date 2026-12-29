@@ -29,7 +29,7 @@ pub(super) fn paint(u: &mut Ui, r: Rect, data: &Calendar, blocks: &[Slot]) {
         };
         u.centered(
             b,
-            &d.format(format).to_string(),
+            &d.strftime(format).to_string(),
             if cw < 76. { 11 } else { 15 },
             false,
             if !month && d == data.today {
@@ -54,7 +54,9 @@ pub(super) fn paint(u: &mut Ui, r: Rect, data: &Calendar, blocks: &[Slot]) {
             )
         }
         for j in 0..cols {
-            let date = dates[if month { i * cols + j } else { j }];
+            let Some(&date) = dates.get(if month { i * cols + j } else { j }) else {
+                continue;
+            };
             let b = rect(body.x0 + cw * j as f64, y, cw, rh);
             let hour = FIRST + i as u8;
             let free = blocks.iter().find(|s| {

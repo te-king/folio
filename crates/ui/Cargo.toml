@@ -8,7 +8,7 @@ rust-version.workspace = true
 anyhow.workspace = true
 vello = "0.8"
 parley = "0.8"
-taffy = "0.9"
+taffy = { version = "0.9", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
 winit = "0.30"
 pollster = "0.4"
 png = "0.18"

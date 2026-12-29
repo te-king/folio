@@ -1,7 +1,7 @@
 //! Calendar data outlives all temporary interface layers.
 use anyhow::{Result, ensure};
-use chrono::{Datelike, Duration, Months, NaiveDate};
-pub type Date = NaiveDate;
+use jiff::ToSpan;
+pub use jiff::civil::Date;
 pub const FIRST: u8 = 9;
 pub const END: u8 = 17;
 
@@ -70,7 +70,7 @@ pub struct Calendar {
     pub query: String,
 }
 fn monday(d: Date) -> Date {
-    d - Duration::days(d.weekday().num_days_from_monday().into())
+    d - d.weekday().to_monday_zero_offset().days()
 }
 impl Calendar {
     pub fn example(today: Date) -> Self {
@@ -83,13 +83,13 @@ impl Calendar {
             query: String::new(),
         };
         for (offset, hour, title, group) in [
-            (0, 10, "Design review", Group::Personal),
+            (0_i32, 10, "Design review", Group::Personal),
             (2, 13, "Team sync", Group::Work),
             (1, 11, "Print proofs", Group::Studio),
         ] {
             app.events.push(Event {
                 slot: Slot {
-                    date: monday(today) + Duration::days(offset),
+                    date: monday(today) + offset.days(),
                     hour,
                     duration: 1,
                 },
@@ -100,29 +100,28 @@ impl Calendar {
         app
     }
     pub fn navigate(&mut self, step: i32) {
-        let next = match self.view {
-            View::Day | View::Week => self.date.checked_add_signed(Duration::days(
-                i64::from(step) * if self.view == View::Day { 1 } else { 7 },
-            )),
-            View::Month => {
-                if step < 0 {
-                    self.date.checked_sub_months(Months::new(1))
-                } else {
-                    self.date.checked_add_months(Months::new(1))
-                }
-            }
+        let span = match self.view {
+            View::Day => step.days(),
+            View::Week => step.weeks(),
+            View::Month => step.months(),
         };
-        if let Some(d) = next.filter(|d| (1..=9999).contains(&d.year())) {
-            self.date = d
+        if let Ok(date) = self.date.checked_add(span)
+            && date.year() >= 1
+        {
+            self.date = date;
         }
     }
     pub fn days(&self) -> Vec<Date> {
-        let (d, n) = match self.view {
+        let (start, count) = match self.view {
             View::Day => (self.date, 1),
             View::Week => (monday(self.date), 5),
-            View::Month => (monday(self.date.with_day(1).unwrap()), 42),
+            View::Month => (monday(self.date.first_of_month()), 42),
         };
-        (0..n).map(|i| d + Duration::days(i)).collect()
+        // December 9999 ends partway through the last six-week grid.
+        // Only real dates may be clicked or offered as free time.
+        (0..count)
+            .map_while(|i: i32| start.checked_add(i.days()).ok())
+            .collect()
     }
     pub fn visible_events(&self) -> impl Iterator<Item = &Event> {
         self.events
