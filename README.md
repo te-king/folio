@@ -19,6 +19,24 @@ cargo build --locked --workspace --release
 
 The default desktop study shows the dock and wallpaper inside one OS window. Use `--window` for a standalone client with its own draggable title bar, edge resizing and window controls. The shell draws gradients and illustrative status indicators. Ask Folio opens local actions. The other dock icons are decorative. Narrow layouts use a horizontal navigation row and stack the auxiliary panel below the main content.
 
+## Interactive FIS panels
+
+Press **R** or use **Ask Folio** to open a form. The same Rust controls render both panels. The FIS sheets define their layout, fields and actions.
+
+| [Refine files](apps/files/fis/refine.fis) | [Plan an event](apps/calendar/fis/plan.fis) |
+| --- | --- |
+| ![Name filter and grid or list choice](previews/files-refine.png) | ![Event draft with a calendar choice and duration toggle](previews/calendar-plan.png) |
+| [Narrow Files layout](previews/files-refine-narrow.png) | [Narrow Calendar layout](previews/calendar-plan-narrow.png) |
+
+```sh
+./target/release/folio-files --form
+./target/release/folio-calendar --date 2026-05-13 --form
+```
+
+In Files, try **jpg**, choose **List** and apply the filter. In Calendar, enter a title, select a calendar and choose **Review event**. The native editor lets you adjust the time before saving. You can cancel without creating an event.
+
+Use **Tab** to move through controls. Press **Enter** in a text field to submit or **Escape** to leave the field. Scroll a long panel with the wheel, its arrow controls or Page Up and Page Down while focused. [Writing FIS](docs/FIS.md) shows how to define components, bind actions and change a form while someone is using it.
+
 ## One sheet, two apps
 
 [Quick look](examples/quick-look.fis) counts visible items and lists up to three of them. It uses the shared `$items` binding. Each app resolves its own data and handles clicks on the resulting rows.
@@ -125,20 +143,26 @@ The reader accepts fragmented UTF-8, multiple directives and multiline layers. E
 
 The runtime keeps application state separate from layer definitions. A later rule wins for a property. Removing a component masks its subtree until the removing layer is dropped. Later references to missing IDs reject a drop. Failed transactions leave the prior tree intact. Structural validation and the active app schema run before publication.
 
-FIS here is a deliberately small subset. IDs are unique across the layer stack. Only one auxiliary panel fits, with at most one metric and one list. A metric can add an optional `singular` label. Both clients support `$items` in a list or count. Calendar also provides `$gaps` and `$visibleEvents`. Files provides `$entries`, `$images`, `$folders` and `$largest`. Limits range from 1 to 10. The parser supports quoted text without escapes, unsigned integers, named values and lists, bindings and count expressions. Patches are limited to 16 KiB, 32 layers including base and 256 visible nodes. No JavaScript, shell operations, arbitrary expressions or file access are exposed to FIS. Treat stdin and local files as trusted developer input.
+The workspace accepts one auxiliary panel. It can contain nested rows, columns, text, lists, metrics and forms. [Search](examples/search.fis) works in either app. [Compact search](examples/compact-search.fis) changes labels inside the instance, hides the count and reduces the results limit. Drop the compact layer before dismissing the panel.
+
+```sh
+./target/release/folio-files --patch examples/search.fis --patch examples/compact-search.fis --stdin
+```
+
+Enter `@drop concise;` to restore the full form, then `@drop find;` to dismiss it. The host keeps the applied filter. See [the FIS guide](docs/FIS.md) for syntax, field types, supported actions and limits. Treat stdin and local files as trusted developer input.
 
 ## Optional local model
 
 The default mode is fully offline. If you already run Ollama locally, choose an installed local model and start the application with `--ollama MODEL_NAME`. Press Space and choose **Ask your Ollama model**. Try “Show the three largest files” in Files or “Show three two-hour focus blocks” in Calendar, then “Hide the count”. Close any built-in panel first. No model is installed or downloaded automatically.
 
-The app sends the prompt, a fixed FIS guide and the previous assistant definition to the local Ollama API at 127.0.0.1 port 11434. Proxy use and redirects are disabled. Verify the model runs locally in your Ollama configuration. The app resolves each data binding locally. It never automatically includes file contents, directory listings, paths or calendar entries in the model prompt. The adapter waits for one completed response on a worker thread. It allows a single scoped assistant panel and an optional grid highlight. It rejects stale replies, invalid output and changes outside that scope. Event creation requires explicit user action. The adapter has a protocol test with a loopback stand-in. Actual model output quality remains unverified.
+The app sends the prompt, a fixed FIS guide and the previous assistant definition to the local Ollama API at 127.0.0.1 port 11434. Proxy use and redirects are disabled. Verify the model runs locally in your Ollama configuration. The app resolves each data binding locally. It never automatically includes file contents, directory listings, paths, form drafts or calendar entries in the model prompt. The adapter waits for one completed response on a worker thread. It expands the response in isolation, then checks that every generated widget belongs to a single assistant panel. Only the grid highlight can change outside the panel. The app validates every binding and action before showing a replacement. It rejects stale replies, invalid output and changes outside that scope. Event creation requires explicit user action. The adapter has a protocol test with a loopback stand-in. Actual model output quality remains unverified.
 
 ## Architecture and verification
 
-- `crates/fis` owns parsing, stream framing, ordered layer resolution and immutable candidate snapshots.
+- `crates/fis` owns parsing, stream framing, bounded component expansion, ordered layer resolution and immutable candidate snapshots.
 - `crates/ui` owns the winit host, Vello/wgpu rendering, Parley text measurement and glyph shaping, Taffy box layout and PNG readback.
 - [`crates/components`](crates/components/src/schema.rs) compiles typed layouts and publishes each validated transaction in one step. It shares the window frame, toolbar slot, dock, responsive workspace, panel renderer, model adapter and launch options.
-- [Calendar](apps/calendar/src/sheet.rs) and [Files](apps/files/src/sheet.rs) implement `Schema`. A new client supplies its navigation binding, toolbar actions, sidebar, primary content and feed types. The client converts each requested feed to `FeedData` with a typed row action. The shared renderer counts before applying the list limit and resolves a shared metric and list feed only once. Both clients accept `--base FILE` and repeated `--patch FILE` arguments.
+- [Calendar](apps/calendar/src/sheet.rs) and [Files](apps/files/src/sheet.rs) implement `Schema`. A new client supplies its navigation binding, toolbar actions, sidebar, primary content, feed types and action signatures. The client converts each requested feed to `FeedData` with a typed row action. The shared renderer resolves each feed once per panel and counts before applying list limits. [Form state](crates/components/src/forms.rs) tracks drafts by layer and control ID. Both clients accept `--base FILE` and repeated `--patch FILE` arguments.
 - The renderer redraws a scene on requests and caches shaped labels. Partial GPU updates and general-purpose widget reconciliation remain open. This milestone is a client prototype. Smithay integration, compositor blur, accessibility semantics, full text editing, mobile platform packaging and hardware performance testing remain future work.
 
 ```sh
@@ -152,4 +176,4 @@ cargo build --release --locked --workspace
 ./target/release/folio-files --once --window --images
 ```
 
-The loopback test requires permission to bind a temporary local socket. The render script checks distinct layouts and compares the initial and restored PNGs byte for byte on the same machine. It writes to target/render-check. Each `--once` command presents one frame and exits. GPU rasterisation can occasionally differ by one pixel, so the tests also compare the resolved layouts independently of the GPU. Use `--snapshot output.png --size 390x844 --focus` to inspect a narrow layout. Font selection and GPU output can vary between hosts.
+The loopback test requires permission to bind a temporary local socket. The render script checks desktop and narrow forms, replays the shared search layers and compares the initial and restored PNGs byte for byte on the same machine. It writes to target/render-check. Each `--once` command presents one frame and exits. GPU rasterisation can occasionally differ by one pixel, so the tests also compare the resolved layouts independently of the GPU. Use `--snapshot output.png --size 390x844 --focus` to inspect a narrow layout. Font selection and GPU output can vary between hosts.

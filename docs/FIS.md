@@ -1,0 +1,119 @@
+# Writing Folio Interface Sheets
+
+FIS describes a live interface in layers. Calendar and Files supply data, navigation and a small set of typed actions. The renderer owns sizing, theme and input. A sheet can add a search panel, change one field label or hide a result count without rebuilding the app.
+
+## Try a live edit
+
+Run this from a source checkout after a release build. In the Linux archive, use `./folio-files` for the executable.
+
+```sh
+./target/release/folio-files --patch examples/search.fis --stdin
+```
+
+Click **Contains**, type **jpg** and leave it unsubmitted. Paste the following layer into the terminal.
+
+```css
+@layer concise {
+  #lookup.term { label: "Find"; }
+  #lookup.go { label: "Apply"; }
+  @remove #total;
+  #results { limit: 2; }
+}
+```
+
+The label changes and the count disappears. The draft survives. Press **Enter** in the field to filter the folder. The list shows at most two results. Enter `@drop concise;` to restore the full form. Enter `@drop find;` to close the panel. The applied filter stays active. Repeat with `folio-calendar` and the word **Design** to search the displayed period.
+
+| [Original search](../examples/search.fis) | [Compact layer](../examples/compact-search.fis) |
+| --- | --- |
+| ![Search in Files](../previews/files-search.png) | ![Search with a shorter list and no count](../previews/files-search-compact.png) |
+
+## Define and instantiate a component
+
+Here is the complete portable search sheet.
+
+```css
+@layer find {
+  @component SearchBox(heading, hint) {
+    form {
+      submit: filter;
+      input#term { name: query; label: %heading; placeholder: %hint; }
+      row#actions {
+        button#clear { label: "Clear filter"; action: clearFilter; }
+        button#go { label: "Search"; action: submit; primary: true; }
+      }
+    }
+  }
+  @create panel#find in #workspace {
+    title: "Search";
+    SearchBox#lookup { heading: "Contains"; hint: "Type a few letters"; }
+    metric#total { label: "Matches"; singular: "Match"; value: count($items); }
+    list#results { items: $items; limit: 4; }
+  }
+}
+```
+
+- A definition lives inside a layer. Declare it before use. Later layers can use it while its layer remains active. Definitions cannot shadow other definitions or call themselves.
+- Component names start with an uppercase letter. A definition has one root without an ID. Each instance supplies its root ID and exactly the declared arguments. Write `Name()` for a definition with no arguments.
+- A parameter such as `%heading` stands for a whole value. Use it for a label, a number, a binding, a count or another supported value. FIS substitutes parsed values without interpreting their contents as more FIS.
+- The instance above creates `#lookup`, `#lookup.term`, `#lookup.actions`, `#lookup.clear` and `#lookup.go`. Local IDs share the instance scope through ordinary rows and columns. A nested component instance adds another scope. A second instance such as `SearchBox#other` has its own `#other.term` and edits.
+- Ordinary inline elements outside definitions use global IDs. Declare each ID once. Dots in a selector address a component's descendants. Both nested declarations and `@create kind#id in #parent` add children in source order.
+
+## Compose the panel
+
+The workspace accepts one dismissible `panel` with a quoted `title`. Children stack vertically. On a narrow screen the panel moves below the main view. A row stacks vertically if its children need more width.
+
+| Element | Required properties | Optional properties |
+| --- | --- | --- |
+| `column`, `row` | None | `gap` from 0 to 24, default 10 |
+| `text` | `value` as quoted text | `heading` |
+| `metric` | `label`, `value` as a count | `singular` for a count of one |
+| `list` | `items` as a feed, `limit` from 1 to 10 | None |
+| `form` | `submit` as an action name | `gap` |
+| `input` | `name`, `label` | `placeholder`, `required` |
+| `choice` | `name`, `label`, `options` as two to four distinct names | None |
+| `toggle` | `name`, `label` | `checked` |
+| `button` | `label`, `action` | `primary` |
+
+Use bare `true` or `false` for flags. Flags default to false. Choices start at the first option. Text, titles, labels and hints accept up to 48 characters. Double-quoted strings support `\"` and `\\`. Other values include unsigned integers, identifiers, lists such as `[grid, list]`, feeds such as `$items` and counts such as `count($items)`.
+
+## Bind actions to the host
+
+An input, choice or toggle belongs to one form. Give each field a unique `name` within that form. The name defines the value sent to the app. The element ID is its address for layer edits. Forms may contain groups and must have a submit button. They cannot contain other forms.
+
+| App | Feeds for lists and counts | Form submissions | Direct button actions |
+| --- | --- | --- | --- |
+| Both | `$items` for the current visible collection | `filter` requires a text field named `query` | `clearFilter` |
+| Files | `$entries`, `$images`, `$folders`, `$largest` | `filter` also accepts a choice named `view` with `grid` and `list` | `grid`, `list` |
+| Calendar | `$visibleEvents`, `$gaps` | `draft` requires text `title`. It accepts an optional choice `group` from `work`, `personal`, `studio` and an optional toggle `long` | `today` |
+
+**Submit** sends only the enclosing form's fields. Required text cannot be blank. **Reset** restores that form's initial values. **Clear filter** removes the applied filter while retaining draft values. Direct buttons pass no fields. No action runs on layer creation. Lists use the app's own row actions.
+
+[Refine files](../apps/files/fis/refine.fis) combines two counts, a filter and a view choice. Files stays read-only. [Plan an event](../apps/calendar/fis/plan.fis) opens the event editor on the selected date at 9 am. The default duration is one hour. The `long` toggle selects two hours. A title must be 1 to 48 characters. Adjust the hour with the left and right arrows. Saving is a separate native confirmation with conflict checks.
+
+To extend the portable search form in Files, add this layer while `find` is active.
+
+```css
+@layer display {
+  @create choice#mode in #lookup {
+    name: view;
+    label: "View";
+    options: [list, grid];
+  }
+}
+```
+
+Dropping `display` removes the choice. The applied view remains. Calendar rejects the same layer because its filter accepts only `query`.
+
+## Input and lifetime
+
+Use Tab to cycle through controls. Arrow keys change a choice. Space or Enter activates a focused button or toggle. Enter in a text field submits the form. Text fields accept up to 120 Unicode characters. Backspace removes one grapheme. Escape leaves the control. Use the wheel or the panel arrows for overflow. Page Up and Page Down work with a focused control.
+
+The host tracks draft values by the creating layer and scoped ID. Compatible fields keep their edits through property changes and temporary masks. A change that invalidates a selected option resets that choice. Dropping a layer clears its drafts, even if a replacement has the same name. Filters, saved session events and folder state belong to the host.
+
+## Validation and model output
+
+Each complete `@layer` or `@drop` from stdin is a separate transaction. A later property overrides an earlier one. A removal masks a subtree until that layer is dropped. Drop dependent layers first. A failed parse, lookup, structural check or action signature check leaves the published interface and edits intact.
+
+The optional Ollama adapter accepts a complete `@layer assistant` containing `panel#info` under `#workspace`, or `@drop assistant;`. It expands components in isolation and checks every descendant. Only a supported `#grid` highlight can change outside that panel. The host validates all fields, feeds and actions. A replacement clears the previous assistant form. Stale responses are discarded. The model receives the request, guide and preceding assistant definition. The host resolves data locally and keeps form values out of the request.
+
+A directive is limited to 16 KiB. The stack supports 32 layers including the base, 256 active nodes, 12 levels of nesting and a bounded expansion of 2,048 steps and 1 MiB of names and values. FIS cannot execute scripts, access paths or call arbitrary Rust functions. Local sheets and stdin are developer inputs with broader layout permissions than model output.

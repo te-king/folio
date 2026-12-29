@@ -19,12 +19,28 @@ calendar() {
     shift
     render "$name" --date 2026-05-13 "$@"
 }
+check_forms() {
+    app=$1
+    shift
+    render "$app-search" "$@" --patch examples/search.fis
+    render "$app-search-compact" "$@" --patch examples/search.fis --patch examples/compact-search.fis
+    distinct "$app" "$app-search"
+    distinct "$app-search" "$app-search-compact"
+    printf '@drop concise;' | render "$app-search-restored" "$@" --patch examples/search.fis --patch examples/compact-search.fis --stdin
+    cmp "$out/$app-search.png" "$out/$app-search-restored.png"
+    printf '@drop concise; @drop find;' | render "$app-base-restored" "$@" --patch examples/search.fis --patch examples/compact-search.fis --stdin
+    cmp "$out/$app.png" "$out/$app-base-restored.png"
+}
 bin=target/release/folio-calendar
 calendar calendar
 calendar focus --focus
 calendar compact --focus --compact
 calendar agenda --agenda
 calendar narrow --focus --size 390x844
+calendar calendar-plan --form
+calendar calendar-plan-narrow --form --size 390x844
+distinct calendar calendar-plan
+check_forms calendar --date 2026-05-13
 calendar calendar-quick --patch examples/quick-look.fis
 cat apps/calendar/fis/0*.fis | calendar restored --stdin
 cmp "$out/calendar.png" "$out/restored.png"
@@ -37,6 +53,10 @@ echo "Calendar restored the base render exactly."
 bin=target/release/folio-files
 render files
 render files-images --images
+render files-refine --form
+render files-refine-narrow --form --size 390x844
+distinct files files-refine
+check_forms files
 render files-quick --patch examples/quick-look.fis
 render files-compact --images --compact
 render files-list --list --largest
