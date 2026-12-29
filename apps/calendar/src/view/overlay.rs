@@ -3,6 +3,7 @@ use crate::Overlay;
 pub(super) struct PanelState<'a> {
     pub page: &'a mut usize,
     pub forms: &'a mut folio_components::FormState,
+    pub layout: &'a mut PanelLayout,
     pub compact: bool,
     pub data: &'a Calendar,
 }
@@ -39,6 +40,7 @@ pub(super) fn panel(
             dismiss: Action::Dismiss,
             page: state.page,
             forms: state.forms,
+            layout: state.layout,
             target: Action::Control,
             turn: Action::Page,
         },

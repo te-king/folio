@@ -61,6 +61,7 @@ pub fn draw(app: &mut CalendarApp, c: &mut Canvas, w: f64, h: f64) {
                 page: &mut app.page,
                 compact: app.ui.has("compact"),
                 forms: &mut app.ui.forms,
+                layout: &mut app.ui.panel_layout,
                 data,
             },
         );

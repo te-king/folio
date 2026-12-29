@@ -206,6 +206,7 @@ fn compile<S: Schema>(tree: &Tree) -> Result<Layout<S>> {
 pub struct Interface<S: Schema> {
     pub revision: u64,
     pub forms: crate::FormState,
+    pub panel_layout: crate::chrome::PanelLayout,
     sheet: Sheet,
     pub layout: Layout<S>,
 }
@@ -215,6 +216,7 @@ impl<S: Schema> Interface<S> {
         Ok(Self {
             revision: 0,
             forms: Default::default(),
+            panel_layout: Default::default(),
             layout: compile(&sheet.tree)?,
             sheet,
         })
@@ -236,6 +238,8 @@ impl<S: Schema> Interface<S> {
             retained.retain(|name| sheet.names().any(|live| live == name));
         }
         let layout = compile(&sheet.tree)?;
+        self.panel_layout
+            .committed(self.layout.panel.as_ref(), layout.panel.as_ref(), &retained);
         self.forms.reconcile(layout.panel.as_ref(), &retained);
         self.sheet = sheet;
         self.layout = layout;

@@ -1,6 +1,7 @@
 mod flow;
 mod layout;
 use folio_ui::*;
+pub use layout::PanelLayout;
 pub const INK: u32 = 0x202644;
 pub const SOFT: u32 = 0x606883;
 pub const LINE: u32 = 0xe3e6f1;
@@ -405,6 +406,7 @@ pub struct PanelControls<'a, A> {
     pub page: &'a mut usize,
     pub turn: fn(i32) -> A,
     pub forms: &'a mut crate::FormState,
+    pub layout: &'a mut PanelLayout,
     pub target: fn(crate::Target) -> A,
 }
 pub fn panel<A: Copy, F: Copy + Eq, I: Copy>(

@@ -10,10 +10,12 @@ pub struct Panel<F, I> {
     pub title: String,
     pub(crate) children: Vec<Element<F>>,
     pub(crate) controls: Vec<Control<I>>,
+    pub(crate) requests: Vec<(F, usize)>,
     pub(crate) forms: Vec<I>,
 }
 #[derive(Debug, PartialEq)]
 pub(crate) struct Element<F> {
+    pub key: Identity,
     pub widget: Widget<F>,
     pub basis: Option<u16>,
     pub grow: u8,
@@ -41,7 +43,7 @@ pub(crate) enum Widget<F> {
     },
     Control(usize),
 }
-#[derive(Debug, PartialEq, Clone, PartialOrd, Ord, Eq)]
+#[derive(Debug, PartialEq, Clone, PartialOrd, Ord, Eq, Hash)]
 pub(crate) struct Identity {
     pub owner: String,
     pub id: String,
@@ -178,16 +180,21 @@ impl<F: Copy, I: Copy> Panel<F, I> {
     pub fn control(&self, id: &str) -> Option<usize> {
         self.controls.iter().position(|c| c.key.id == id)
     }
-    pub(crate) fn compile<S: Schema<Feed = F, Intent = I>>(tree: &Tree, p: &Node) -> Result<Self> {
+    pub(crate) fn compile<S: Schema<Feed = F, Intent = I>>(tree: &Tree, p: &Node) -> Result<Self>
+    where
+        F: Eq,
+    {
         properties(p, &["title"], &[])?;
         let mut result = Self {
             owner: p.owner.clone(),
             title: label(p, "title")?,
             children: vec![],
             controls: vec![],
+            requests: vec![],
             forms: vec![],
         };
         result.children = result.group::<S>(tree, p, None, 0)?;
+        result.requests = feed_requests(&result.children);
         Ok(result)
     }
     fn group<S: Schema<Feed = F, Intent = I>>(
@@ -374,6 +381,10 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                 }
             };
             nodes.push(Element {
+                key: Identity {
+                    owner: n.owner.clone(),
+                    id: n.id.clone(),
+                },
                 widget,
                 basis,
                 grow,
@@ -381,4 +392,30 @@ impl<F: Copy, I: Copy> Panel<F, I> {
         }
         Ok(nodes)
     }
+}
+
+// Plan requests once at validation. Redraws only fetch current data.
+pub(crate) fn feed_requests<F: Copy + Eq>(children: &[Element<F>]) -> Vec<(F, usize)> {
+    fn requests<F: Copy + Eq>(children: &[Element<F>], out: &mut Vec<(F, usize)>) {
+        for child in children {
+            let (key, limit) = match &child.widget {
+                Widget::Group { children, .. } => {
+                    requests(children, out);
+                    continue;
+                }
+                Widget::List { feed, limit } => (*feed, *limit),
+                Widget::Metric { feed, .. } => (*feed, 0),
+                _ => continue,
+            };
+            if let Some((_, n)) = out.iter_mut().find(|(f, _)| *f == key) {
+                *n = (*n).max(limit);
+            } else {
+                out.push((key, limit));
+            }
+        }
+    }
+
+    let mut out = vec![];
+    requests(children, &mut out);
+    out
 }

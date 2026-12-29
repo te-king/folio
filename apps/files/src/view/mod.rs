@@ -184,6 +184,7 @@ pub fn paint(app: &mut Files, c: &mut Canvas, w: f64, h: f64) {
                 compact: (p.owner == "images").then_some((app.ui.has("compact"), Action::Compact)),
                 dismiss: Action::Dismiss,
                 forms: &mut app.ui.forms,
+                layout: &mut app.ui.panel_layout,
                 target: Action::Control,
                 page: &mut app.panel_page,
                 turn: Action::Page,

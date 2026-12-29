@@ -784,3 +784,5 @@ fn paged_panel_clamps_the_page_and_keeps_row_actions_after_resize() -> Result<()
     }
     Ok(())
 }
+
+mod retained;

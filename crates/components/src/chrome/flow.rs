@@ -17,10 +17,11 @@ fn paginate<A: Copy>(
     u: &mut Ui<A>,
     viewport: Rect,
     layout: &mut Measured<Item<'_, A>>,
-    state: &mut PanelControls<A>,
+    page_index: &mut usize,
+    turn: fn(i32) -> A,
 ) -> bool {
     if layout.height <= viewport.height() {
-        *state.page = 0;
+        *page_index = 0;
         return true;
     }
     let items = &mut layout.leaves;
@@ -35,8 +36,8 @@ fn paginate<A: Copy>(
     }
     let capacity = (space / row.height()).floor().max(1.) as usize;
     let last = (items.len() - first - 1) / capacity;
-    let page = (*state.page).min(last);
-    *state.page = page;
+    let page = (*page_index).min(last);
+    *page_index = page;
     if page > 0 {
         u.icon(
             "Previous page",
@@ -44,7 +45,7 @@ fn paginate<A: Copy>(
             BACK,
             15.,
             INK,
-            (state.turn)(-1),
+            turn(-1),
         );
     }
     if page < last {
@@ -54,7 +55,7 @@ fn paginate<A: Copy>(
             NEXT,
             15.,
             INK,
-            (state.turn)(1),
+            turn(1),
         );
     }
     u.text(
@@ -79,11 +80,11 @@ fn scroll<A: Copy, F, I>(
     r: Rect,
     mut viewport: Rect,
     panel: &Panel<F, I>,
-    state: &mut PanelControls<A>,
+    forms: &mut crate::FormState,
+    target: fn(Target) -> A,
     layout: &Measured<Item<'_, A>>,
 ) -> Rect {
     let total = layout.height;
-    let forms = &mut *state.forms;
     let overflow = total > viewport.height();
     if overflow {
         viewport.y1 = r.y1 - 40.;
@@ -138,7 +139,7 @@ fn scroll<A: Copy, F, I>(
                     path,
                     17.,
                     INK,
-                    (state.target)(Target::Scroll(delta)),
+                    target(Target::Scroll(delta)),
                 )
             } else {
                 u.c.icon(path, b.center(), 17., rgb(0xc1c4d5))
@@ -154,7 +155,7 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
     r: Rect,
     mode: Mode,
     panel: &Panel<F, I>,
-    mut state: PanelControls<A>,
+    state: PanelControls<A>,
     resolve: impl FnMut(F, usize) -> FeedData<A>,
 ) {
     let mut viewport = if mode == Mode::Scroll {
@@ -162,15 +163,17 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
     } else {
         r.inflate(-12., 0.)
     };
-    let feeds = layout::feeds(&panel.children, resolve);
-    let mut measured = layout::measure(u.c, viewport, mode, panel, &feeds);
-    if mode == Mode::Scroll || !paginate(u, viewport, &mut measured, &mut state) {
-        viewport = scroll(u, r, viewport, panel, &mut state, &measured);
+    let feeds = layout::feeds(&panel.requests, resolve);
+    let forms = state.forms;
+    state.layout.prepare(u.c, viewport, mode, panel, &feeds);
+    forms.reveal |= state.layout.stats().computed;
+    let mut measured = state.layout.project(viewport, &feeds);
+    if mode == Mode::Scroll || !paginate(u, viewport, &mut measured, state.page, state.turn) {
+        viewport = scroll(u, r, viewport, panel, forms, state.target, &measured);
     } else {
-        state.forms.viewport = None;
-        state.forms.offset = 0.;
+        forms.viewport = None;
+        forms.offset = 0.;
     }
-    let forms = &mut *state.forms;
     u.c.clip(viewport, 0.);
     for placed in measured.leaves {
         let b = placed.area - Vec2::new(0., forms.offset);
@@ -198,11 +201,11 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
                 );
             }
             Item::Metric(s) => {
-                u.c.access.label(&s, visible);
+                u.c.access.label(s, visible);
                 u.c.fill(b, if mode == Mode::Scroll { 9. } else { 7. }, rgb(0xdff3ec));
                 u.c.paragraph(
                     b.inflate(-9., 0.),
-                    &s,
+                    s,
                     mode.metric_size(),
                     true,
                     rgb(0x245c51),

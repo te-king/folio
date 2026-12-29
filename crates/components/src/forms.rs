@@ -4,6 +4,40 @@ use anyhow::{Context, Result, bail, ensure};
 use folio_ui::{Edit, TextEditor};
 mod access;
 
+/// Changes to the field value, placeholder or action do not affect height.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum ControlShape {
+    Button,
+    Toggle,
+    Field,
+}
+impl ControlShape {
+    pub fn of<I>(control: &Control<I>) -> Self {
+        match control.kind {
+            Kind::Button { .. } => Self::Button,
+            Kind::Field {
+                field: Field::Toggle(_),
+                ..
+            } => Self::Toggle,
+            Kind::Field { .. } => Self::Field,
+        }
+    }
+    pub fn same_sizing<I>(a: &Control<I>, b: &Control<I>) -> bool {
+        Self::of(a) == Self::of(b) && a.options() == b.options()
+    }
+    pub fn height(self, canvas: &mut folio_ui::Canvas, label: &str, width: f64) -> f64 {
+        match self {
+            Self::Button => (canvas.paragraph_height(label, 13, true, width - 18.) + 12.).max(36.),
+            Self::Toggle => (canvas.paragraph_height(label, 13, true, width - 55.) + 12.).max(32.),
+            Self::Field => {
+                canvas.paragraph_height(label, 13, true, width).max(21.)
+                    + ControlLayout::GAP
+                    + ControlLayout::FIELD
+            }
+        }
+    }
+}
+
 /// One placement for painting, hit testing and the AT-SPI tree. The field
 /// starts below its label. A toggle or button uses the whole control.
 #[derive(Clone, Copy)]
@@ -47,22 +81,6 @@ impl ControlLayout {
                 ..
             } => 110.,
             _ => 0.,
-        }
-    }
-    pub fn height<I>(canvas: &mut folio_ui::Canvas, c: &Control<I>, width: f64) -> f64 {
-        match &c.kind {
-            Kind::Button { .. } => {
-                (canvas.paragraph_height(&c.label, 13, true, width - 18.) + 12.).max(36.)
-            }
-            Kind::Field {
-                field: Field::Toggle(_),
-                ..
-            } => (canvas.paragraph_height(&c.label, 13, true, width - 55.) + 12.).max(32.),
-            Kind::Field { .. } => {
-                canvas.paragraph_height(&c.label, 13, true, width).max(21.)
-                    + Self::GAP
-                    + Self::FIELD
-            }
         }
     }
     pub fn label(self) -> Rect {
@@ -157,7 +175,6 @@ impl FormState {
         retained: &BTreeSet<String>,
     ) {
         self.access.reconcile(panel, retained);
-        self.option = None;
         self.edits.retain(|key, _| retained.contains(&key.owner));
         if let Some(panel) = panel {
             for control in &panel.controls {
@@ -168,15 +185,25 @@ impl FormState {
                 }
             }
         }
-        if let Some(key) = &self.focus
-            && (!retained.contains(&key.owner)
-                || !panel.is_some_and(|p| p.controls.iter().any(|c| &c.key == key)))
-        {
-            self.blur();
+        if let Some(key) = &self.focus {
+            let focused = panel.and_then(|p| p.controls.iter().find(|c| &c.key == key));
+            if !retained.contains(&key.owner) || focused.is_none() {
+                self.blur();
+            } else if let Some(name) = &self.option
+                && !focused
+                    .and_then(Control::options)
+                    .is_some_and(|options| options.contains(name))
+            {
+                self.option = None;
+            }
         }
-        self.viewport = None;
-        self.offset = 0.;
-        self.reveal = true;
+        // Keep a reader's place through edits to a surviving panel. A real
+        // reflow will clamp the offset and reveal the focused field.
+        if panel.is_none_or(|p| !retained.contains(&p.owner)) {
+            self.viewport = None;
+            self.offset = 0.;
+            self.reveal = true;
+        }
     }
     /// Consume wheel motion over the panel without scrolling the host view.
     pub fn scroll_at(&mut self, point: Point, rows: f64) -> bool {
@@ -245,6 +272,16 @@ impl FormState {
     }
 }
 impl<I> Control<I> {
+    fn options(&self) -> Option<&[String]> {
+        match &self.kind {
+            Kind::Field {
+                field: Field::Choice(values),
+                ..
+            } => Some(values),
+            _ => None,
+        }
+    }
+
     fn accepts(&self, value: &Answer) -> bool {
         let Kind::Field { field, .. } = &self.kind else {
             return false;
