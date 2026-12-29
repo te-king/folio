@@ -1,6 +1,35 @@
 //! Expand typed parameters without interpolating strings into source code.
-use super::*;
-use std::collections::BTreeSet;
+use super::{MAX_DEPTH, Patch, Properties, Rule, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use thiserror::Error;
+
+/// Component definitions can originate in a different layer from the call.
+/// Report semantic names directly, without guessing positions in the input.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum ExpansionError {
+    #[error("only elements in component {0}")]
+    InvalidBody(String),
+    #[error("duplicate local id #{id} in {component}")]
+    DuplicateLocal { component: String, id: String },
+    #[error("duplicate component {0}")]
+    DuplicateComponent(String),
+    #[error("undefined component {0}")]
+    Undefined(String),
+    #[error("{component} expects {expected:?}")]
+    Arguments {
+        component: String,
+        expected: Vec<String>,
+    },
+    #[error("missing parameter {0}")]
+    MissingParameter(String),
+    #[error("expanded sheet too large")]
+    Bytes,
+    #[error("component expansion too deep")]
+    Depth,
+    #[error("component expansion limit exceeded")]
+    Steps,
+}
+type Result<T> = std::result::Result<T, ExpansionError>;
 
 const MAX_STEPS: usize = 2048;
 const MAX_EXPANDED_BYTES: usize = 1024 * 1024;
@@ -42,17 +71,21 @@ impl<'a> Definitions<'a> {
                             kind, id, props, ..
                         } = child
                         else {
-                            bail!("only elements in component")
+                            return Err(ExpansionError::InvalidBody(name.clone()));
                         };
-                        ensure!(ids.insert(id), "duplicate local id #{id}");
+                        if !ids.insert(id) {
+                            return Err(ExpansionError::DuplicateLocal {
+                                component: name.clone(),
+                                id: id.clone(),
+                            });
+                        }
                         if is_component(kind) {
                             self.lookup(kind, props)?;
                         }
                     }
-                    ensure!(
-                        self.components.insert(name, (parameters, body)).is_none(),
-                        "duplicate component {name}"
-                    );
+                    if self.components.insert(name, (parameters, body)).is_some() {
+                        return Err(ExpansionError::DuplicateComponent(name.clone()));
+                    }
                 }
                 Rule::Create {
                     kind,
@@ -72,11 +105,13 @@ impl<'a> Definitions<'a> {
         let &(params, body) = self
             .components
             .get(kind)
-            .with_context(|| format!("undefined component {kind}"))?;
-        ensure!(
-            props.len() == params.len() && params.iter().all(|k| props.contains_key(k)),
-            "{kind} expects {params:?}"
-        );
+            .ok_or_else(|| ExpansionError::Undefined(kind.into()))?;
+        if props.len() != params.len() || params.iter().any(|k| !props.contains_key(k)) {
+            return Err(ExpansionError::Arguments {
+                component: kind.into(),
+                expected: params.to_vec(),
+            });
+        }
         Ok(body)
     }
     // Charge each substitution before allocating. A single large argument
@@ -85,7 +120,8 @@ impl<'a> Definitions<'a> {
         let mut bound = Properties::new();
         for (key, expr) in values {
             let value = if let Value::Parameter(p) = expr {
-                args.and_then(|a| a.get(p)).context("missing parameter")?
+                args.and_then(|a| a.get(p))
+                    .ok_or_else(|| ExpansionError::MissingParameter(p.clone()))?
             } else {
                 expr
             };
@@ -99,7 +135,9 @@ impl<'a> Definitions<'a> {
                     Value::Number(_) => 4,
                     Value::Names(names) => names.iter().map(String::len).sum(),
                 };
-            ensure!(self.bytes <= MAX_EXPANDED_BYTES, "expanded sheet too large");
+            if self.bytes > MAX_EXPANDED_BYTES {
+                return Err(ExpansionError::Bytes);
+            }
             bound.insert(key.clone(), value.clone());
         }
         Ok(bound)
@@ -113,14 +151,17 @@ impl<'a> Definitions<'a> {
         depth: usize,
         out: &mut Vec<Rule>,
     ) -> Result<()> {
-        ensure!(depth <= MAX_DEPTH, "component expansion too deep");
+        if depth > MAX_DEPTH {
+            return Err(ExpansionError::Depth);
+        }
         self.steps += 1;
-        ensure!(
-            self.steps <= MAX_STEPS,
-            "component expansion limit exceeded"
-        );
+        if self.steps > MAX_STEPS {
+            return Err(ExpansionError::Steps);
+        }
         self.bytes += id.len() + kind.len() + parent.as_ref().map_or(0, String::len);
-        ensure!(self.bytes <= MAX_EXPANDED_BYTES, "expanded sheet too large");
+        if self.bytes > MAX_EXPANDED_BYTES {
+            return Err(ExpansionError::Bytes);
+        }
         if !is_component(kind) {
             out.push(Rule::Create {
                 kind: kind.into(),

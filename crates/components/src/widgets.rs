@@ -1,6 +1,6 @@
 //! Compile nested content and bind only actions the host understands.
-use crate::{Schema, binding, names, properties, schema::label};
-use anyhow::{Context, Result, bail, ensure};
+use crate::{Schema, SchemaError, binding, names, properties, schema::label};
+use anyhow::{Result, bail, ensure};
 use folio_fis::{MAX_DEPTH, Node, Tree, Value};
 use std::collections::BTreeMap;
 
@@ -77,19 +77,22 @@ pub struct Fields<'a>(BTreeMap<&'a str, &'a Field>);
 impl Fields<'_> {
     pub fn check(&self, required: &[(&str, Type)], optional: &[(&str, Type)]) -> Result<()> {
         for (name, _) in required {
-            ensure!(self.0.contains_key(name), "missing field {name}")
+            ensure!(
+                self.0.contains_key(name),
+                SchemaError::MissingField((*name).into())
+            )
         }
         for (&name, field) in &self.0 {
             let &(_, ty) = required
                 .iter()
                 .chain(optional)
                 .find(|(k, _)| *k == name)
-                .with_context(|| format!("unexpected field {name}"))?;
+                .ok_or_else(|| SchemaError::UnexpectedField(name.into()))?;
             match (field, ty) {
                 (Field::Input { .. }, Type::Text) | (Field::Toggle(_), Type::Toggle) => {}
                 (Field::Choice(options), Type::Choice(allowed))
                     if options.iter().all(|k| allowed.contains(&k.as_str())) => {}
-                _ => bail!("wrong type or options for {name}"),
+                _ => bail!(SchemaError::InvalidField(name.into())),
             }
         }
         Ok(())
@@ -99,7 +102,7 @@ impl Fields<'_> {
 fn name<'a>(n: &'a Node, k: &str) -> Result<&'a str> {
     match n.props.get(k) {
         Some(Value::Name(v)) => Ok(v),
-        _ => bail!("expected {k} name on #{}", n.id),
+        _ => bail!(SchemaError::invalid(n, k, "name")),
     }
 }
 fn flag(n: &Node, k: &str) -> Result<bool> {
@@ -109,14 +112,14 @@ fn flag(n: &Node, k: &str) -> Result<bool> {
     match name(n, k)? {
         "true" => Ok(true),
         "false" => Ok(false),
-        _ => bail!("expected boolean {k}"),
+        _ => bail!(SchemaError::invalid(n, k, "boolean")),
     }
 }
 fn gap(n: &Node) -> Result<u32> {
     match n.props.get("gap") {
         None => Ok(10),
         Some(Value::Number(x @ 0..=24)) => Ok(*x),
-        _ => bail!("gap must be 0 to 24"),
+        _ => bail!(SchemaError::invalid(n, "gap", "0 to 24")),
     }
 }
 fn feed<S: Schema>(s: &str) -> Result<S::Feed> {
@@ -218,7 +221,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                         match &control.kind {
                             Kind::Field { name, field } => ensure!(
                                 fields.0.insert(name, field).is_none(),
-                                "duplicate field {name}"
+                                SchemaError::DuplicateField(name.clone())
                             ),
                             Kind::Button {
                                 action: Action::Submit,
@@ -227,7 +230,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                             _ => {}
                         }
                     }
-                    ensure!(submits, "form #{} needs a submit button", n.id);
+                    ensure!(submits, SchemaError::MissingSubmit(n.id.clone()));
                     self.forms
                         .push(S::intent(name(n, "submit")?, Some(&fields))?);
                     Widget::Group {
@@ -265,7 +268,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                     leaf()?;
                     properties(n, &["items", "limit"], &[])?;
                     let Value::Number(limit @ 1..=10) = n.props["limit"] else {
-                        bail!("limit must be 1 to 10")
+                        bail!(SchemaError::invalid(n, "limit", "1 to 10"))
                     };
                     Widget::List {
                         limit: limit as usize,
@@ -312,7 +315,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                                     let options = names(n, "options", |s| Ok(s.to_owned()))?;
                                     ensure!(
                                         (2..=4).contains(&options.len()),
-                                        "expected two to four options"
+                                        SchemaError::invalid(n, "options", "two to four options")
                                     );
                                     Field::Choice(options)
                                 }
@@ -326,7 +329,10 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                                 field,
                             }
                         }
-                        _ => bail!("unsupported panel child {}", n.kind),
+                        _ => bail!(SchemaError::Unsupported {
+                            node: n.id.clone(),
+                            kind: n.kind.clone()
+                        }),
                     };
                     let index = self.controls.len();
                     self.controls.push(Control {

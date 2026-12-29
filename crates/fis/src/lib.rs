@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
 
 mod expand;
+pub use expand::ExpansionError;
 mod parse;
 pub use parse::{Diagnostic, ParseError, parse};
 
@@ -82,20 +83,23 @@ impl Tree {
                     } => {
                         ensure!(
                             owners.insert(id.clone(), owner).is_none(),
-                            "duplicate id #{id}"
+                            LayerError::DuplicateId(id.clone())
                         );
                         if let Some(p) = parent {
                             ensure!(
                                 tree.find(p).is_some(),
-                                "missing parent #{p} in layer {owner}"
+                                LayerError::MissingParent {
+                                    parent: p.clone(),
+                                    layer: owner.clone()
+                                }
                             );
                         } else {
                             ensure!(
                                 tree.0.is_empty() && owner == "base",
-                                "only base may define a root"
+                                LayerError::InvalidRoot
                             );
                         }
-                        ensure!(tree.0.len() < 256, "component limit exceeded");
+                        ensure!(tree.0.len() < 256, LayerError::ComponentLimit);
                         tree.0.push(Node {
                             kind: kind.clone(),
                             id: id.clone(),
@@ -105,18 +109,20 @@ impl Tree {
                         });
                     }
                     Rule::Set(id, props) => {
-                        let target = tree
-                            .0
-                            .iter_mut()
-                            .find(|n| n.id == *id)
-                            .with_context(|| format!("missing #{id} in layer {owner}"))?;
+                        let target = tree.0.iter_mut().find(|n| n.id == *id).ok_or_else(|| {
+                            LayerError::MissingTarget {
+                                id: id.clone(),
+                                layer: owner.clone(),
+                            }
+                        })?;
                         target.props.extend(props.clone());
                     }
                     Rule::Remove(id) => {
-                        let target = tree
-                            .find(id)
-                            .with_context(|| format!("missing #{id} in layer {owner}"))?;
-                        ensure!(target.owner != "base", "cannot remove base component #{id}");
+                        let target = tree.find(id).ok_or_else(|| LayerError::MissingTarget {
+                            id: id.clone(),
+                            layer: owner.clone(),
+                        })?;
+                        ensure!(target.owner != "base", LayerError::RemoveBase(id.clone()));
                         // Children always follow their parents in creation order.
                         let mut hidden = std::collections::BTreeSet::from([id.clone()]);
                         tree.0.retain(|n| {
@@ -129,9 +135,37 @@ impl Tree {
                 }
             }
         }
-        ensure!(!tree.0.is_empty(), "empty application");
+        ensure!(!tree.0.is_empty(), LayerError::Empty);
         Ok(tree)
     }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum LayerError {
+    #[error("expected base layer")]
+    ExpectedBase,
+    #[error("cannot drop base")]
+    DropBase,
+    #[error("unknown layer {0}")]
+    Unknown(String),
+    #[error("layer {0} already exists")]
+    Duplicate(String),
+    #[error("layer limit exceeded")]
+    Limit,
+    #[error("duplicate id #{0}")]
+    DuplicateId(String),
+    #[error("missing parent #{parent} in layer {layer}")]
+    MissingParent { parent: String, layer: String },
+    #[error("missing #{id} in layer {layer}")]
+    MissingTarget { id: String, layer: String },
+    #[error("cannot remove base component #{0}")]
+    RemoveBase(String),
+    #[error("only base may define a root")]
+    InvalidRoot,
+    #[error("component limit exceeded")]
+    ComponentLimit,
+    #[error("empty application")]
+    Empty,
 }
 
 /// Immutable snapshots make failed parses, dependency checks and host
@@ -144,9 +178,9 @@ pub struct Sheet {
 impl Sheet {
     pub fn new(base: &str) -> Result<Self> {
         let Patch::Layer(name, rules) = parse(base)? else {
-            bail!("expected base layer")
+            bail!(LayerError::ExpectedBase)
         };
-        ensure!(name == "base", "expected base layer");
+        ensure!(name == "base", LayerError::ExpectedBase);
         let layers = vec![(name, rules)];
         Ok(Self {
             tree: Tree::resolve(&layers)?,
@@ -162,17 +196,17 @@ impl Sheet {
             Patch::Layer(name, rules) => {
                 ensure!(
                     !self.names().any(|n| n == name),
-                    "layer {name} already exists"
+                    LayerError::Duplicate(name)
                 );
-                ensure!(layers.len() < MAX_LAYERS, "layer limit exceeded");
+                ensure!(layers.len() < MAX_LAYERS, LayerError::Limit);
                 layers.push((name, rules));
             }
             Patch::Drop(name) => {
-                ensure!(name != "base", "cannot drop base");
+                ensure!(name != "base", LayerError::DropBase);
                 let pos = layers
                     .iter()
                     .position(|l| l.0 == name)
-                    .context("unknown layer")?;
+                    .ok_or(LayerError::Unknown(name))?;
                 layers.remove(pos);
             }
         }

@@ -471,3 +471,29 @@ fn accessible_controls_follow_layout_and_layer_lifetimes() -> Result<()> {
     assert!(!base.nodes.iter().any(|(_, n)| n.role() == Role::TextInput));
     Ok(())
 }
+
+#[test]
+fn schema_failure_reports_the_field_and_rolls_back_every_patch() -> Result<()> {
+    use folio_components::{Answer, SchemaError};
+    let mut a = app();
+    a.patch(sheet::FORM)?;
+    a.key(Key::Named(NamedKey::Tab));
+    a.key(Key::Character("Keep".into()));
+    let result = a.ui.transaction(&[
+        "@layer first { #title { label:\"Temporary\"; } }",
+        "@layer second { #title { required:maybe; } }",
+    ]);
+    assert_eq!(
+        result.unwrap_err().downcast_ref(),
+        Some(&SchemaError::InvalidProperty {
+            node: "title".into(),
+            property: "required".into(),
+            expected: "boolean".into()
+        })
+    );
+    assert_eq!(a.ui.revision, 1);
+    assert!(!a.ui.has("first"));
+    assert_eq!(a.ui.forms.focused_id(), Some("title"));
+    assert_eq!(a.ui.answer("title"), Some(Answer::Text("Keep".into())));
+    Ok(())
+}

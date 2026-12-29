@@ -4,6 +4,42 @@ use crate::{Fields, Panel};
 use anyhow::{Context, Result, bail, ensure};
 use folio_fis::{Node, Sheet, Tree, Value};
 
+/// Consumers can downcast validation failures without parsing display text.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum SchemaError {
+    #[error("missing {property} on #{node}")]
+    MissingProperty { node: String, property: String },
+    #[error("unknown {property} on #{node}")]
+    UnknownProperty { node: String, property: String },
+    #[error("expected {expected} for {property} on #{node}")]
+    InvalidProperty {
+        node: String,
+        property: String,
+        expected: String,
+    },
+    #[error("missing field {0}")]
+    MissingField(String),
+    #[error("unexpected field {0}")]
+    UnexpectedField(String),
+    #[error("wrong type or options for {0}")]
+    InvalidField(String),
+    #[error("duplicate field {0}")]
+    DuplicateField(String),
+    #[error("unsupported panel child {kind} on #{node}")]
+    Unsupported { kind: String, node: String },
+    #[error("form #{0} needs a submit button")]
+    MissingSubmit(String),
+}
+impl SchemaError {
+    pub(crate) fn invalid(node: &Node, key: &str, expected: impl Into<String>) -> Self {
+        Self::InvalidProperty {
+            node: node.id.clone(),
+            property: key.into(),
+            expected: expected.into(),
+        }
+    }
+}
+
 pub trait Schema: Sized {
     type Tool;
     type Intent: Copy;
@@ -34,51 +70,60 @@ pub struct Layout<S: Schema> {
 /// properties still have to pass the app's type/binding checks when present.
 pub fn properties(n: &Node, required: &[&str], optional: &[&str]) -> Result<()> {
     for &k in required {
-        ensure!(n.props.contains_key(k), "missing {k} on #{}", n.id);
+        ensure!(
+            n.props.contains_key(k),
+            SchemaError::MissingProperty {
+                node: n.id.clone(),
+                property: k.into()
+            }
+        );
     }
     for k in n.props.keys() {
         ensure!(
             required.contains(&k.as_str()) || optional.contains(&k.as_str()),
-            "unknown {k} on #{}",
-            n.id
+            SchemaError::UnknownProperty {
+                node: n.id.clone(),
+                property: k.clone()
+            }
         );
     }
     Ok(())
 }
 pub fn names<T>(n: &Node, key: &str, parse: impl Fn(&str) -> Result<T>) -> Result<Vec<T>> {
     let Some(Value::Names(v)) = n.props.get(key) else {
-        bail!("expected list for {key} on #{}", n.id)
+        bail!(SchemaError::invalid(n, key, "list"))
     };
     let mut seen = std::collections::BTreeSet::new();
     v.iter()
         .map(|x| {
-            ensure!(seen.insert(x), "duplicate {x} in {key}");
+            ensure!(
+                seen.insert(x),
+                SchemaError::invalid(n, key, format!("unique names, found duplicate {x}"))
+            );
             parse(x)
         })
         .collect()
 }
 pub fn binding<'a>(n: &'a Node, key: &str) -> Result<&'a str> {
     let Some(Value::Binding(s)) = n.props.get(key) else {
-        bail!("expected binding for {key} on #{}", n.id)
+        bail!(SchemaError::invalid(n, key, "binding"))
     };
     Ok(s)
 }
 pub fn expect_binding(n: &Node, key: &str, expected: &str) -> Result<()> {
     ensure!(
         binding(n, key)? == expected,
-        "expected ${expected} for {key} on #{}",
-        n.id
+        SchemaError::invalid(n, key, format!("${expected}"))
     );
     Ok(())
 }
 pub(crate) fn label(n: &Node, k: &str) -> Result<String> {
     let Some(Value::Text(s)) = n.props.get(k) else {
-        bail!("expected {k} text on #{}", n.id)
+        bail!(SchemaError::invalid(n, k, "text"))
     };
     ensure!(
         !s.trim().is_empty() && s.chars().count() <= 48,
-        "invalid {k} on #{}",
-        n.id
+        SchemaError::invalid(n, k, "1 to 48 characters")
     );
     Ok(s.clone())
 }

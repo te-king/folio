@@ -138,6 +138,18 @@ Each error in `ParseError.diagnostics` includes a message, a zero-based byte ran
 
 The app checks field signatures, actions and other schema constraints after parsing. For example, `limit: 42;` is a valid numeric property, but a list accepts only values from 1 through 10.
 
+## Errors after parsing
+
+A caller can inspect the error returned by a sheet or interface transaction with `downcast_ref`. Keep any source ranges from `ParseError` relative to the original directive. A definition, its invocation and an overriding property can belong to three different layers, so semantic errors use names from the resolved sheet.
+
+| Error | What the caller can identify |
+|---|---|
+| `folio_fis::ExpansionError` | Component names, expected parameters, duplicate local IDs and exhausted budgets |
+| `folio_fis::LayerError` | Duplicate layers, missing targets and parents, protected roots and limits |
+| `folio_components::SchemaError` | Missing or invalid properties, field names, unsupported panel children and missing submit buttons |
+
+Host-specific checks may also return application errors. Treat any error as a failed transaction. Preserve the last successful revision and send any corrected definition as a new transaction.
+
 ## Validation and model output
 
 Each complete `@layer` or `@drop` from stdin is a separate transaction. A later property overrides an earlier one. A removal masks a subtree until that layer is dropped. Drop dependent layers first. A failed parse, lookup, structural check or action signature check leaves the published interface and edits intact.
