@@ -1,5 +1,8 @@
 use super::{Color, Point, Rect};
-use parley::{FontContext, FontWeight, Layout, LayoutContext, PositionedLayoutItem, StyleProperty};
+use parley::{
+    Alignment, AlignmentOptions, FontContext, FontWeight, Layout, LayoutContext, OverflowWrap,
+    PositionedLayoutItem, StyleProperty,
+};
 use std::collections::HashMap;
 use vello::{
     Glyph, Scene,
@@ -17,52 +20,25 @@ pub fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
     Rect::new(x, y, x + width, y + height)
 }
 
-/// Split a box into fixed and growing children, optionally stacking on narrow screens.
-/// None denotes a child that shares the remaining space.
-pub fn split(area: Rect, vertical: bool, sizes: &[Option<f64>]) -> Vec<Rect> {
-    use taffy::prelude::*;
-    let mut tree = TaffyTree::<()>::new();
-    let nodes: Vec<_> = sizes
-        .iter()
-        .map(|s| {
-            tree.new_leaf(Style {
-                flex_basis: length(s.unwrap_or(0.) as f32),
-                flex_grow: if s.is_none() { 1. } else { 0. },
-                ..Default::default()
-            })
-            .unwrap()
-        })
-        .collect();
-    let root = tree
-        .new_with_children(
-            Style {
-                flex_direction: if vertical {
-                    FlexDirection::Column
-                } else {
-                    FlexDirection::Row
-                },
-                size: Size {
-                    width: length(area.width() as f32),
-                    height: length(area.height() as f32),
-                },
-                ..Default::default()
-            },
-            &nodes,
-        )
-        .unwrap();
-    tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
-    nodes
-        .iter()
-        .map(|&n| {
-            let l = tree.layout(n).unwrap();
-            rect(
-                area.x0 + f64::from(l.location.x),
-                area.y0 + f64::from(l.location.y),
-                l.size.width.into(),
-                l.size.height.into(),
-            )
-        })
-        .collect()
+#[derive(PartialEq, Eq, Hash)]
+struct TextKey {
+    text: String,
+    size: u16,
+    bold: bool,
+    // Whole logical pixels keep measurement and drawing on the same line
+    // breaks even when two fractional panel edges are subtracted.
+    wrap: Option<u32>,
+}
+
+impl TextKey {
+    fn paragraph(text: &str, size: u16, bold: bool, width: f64) -> Self {
+        Self {
+            text: text.into(),
+            size,
+            bold,
+            wrap: Some(width.floor().max(1.) as u32),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -70,16 +46,20 @@ pub struct Canvas {
     pub access: crate::Accessibility,
     pub(crate) scene: Scene,
     pub(crate) ime: Option<(Rect, Rect)>,
+    text: TextCache,
+}
+#[derive(Default)]
+struct TextCache {
     fonts: FontContext,
     layout: LayoutContext<()>,
-    cache: HashMap<(String, u16, bool), Layout<()>>,
+    cache: HashMap<TextKey, Layout<()>>,
 }
 impl Canvas {
     pub fn clear(&mut self) {
         self.scene.reset();
         self.ime = None;
-        if self.cache.len() > 512 {
-            self.cache.clear()
+        if self.text.cache.len() > 512 {
+            self.text.cache.clear()
         }
     }
     pub fn fill(&mut self, r: Rect, rad: f64, color: Color) {
@@ -167,25 +147,92 @@ impl Canvas {
     pub fn end_clip(&mut self) {
         self.scene.pop_layer()
     }
-    fn shape(&mut self, s: &str, size: u16, bold: bool) -> &Layout<()> {
-        self.cache.entry((s.into(), size, bold)).or_insert_with(|| {
-            let mut b = self.layout.ranged_builder(&mut self.fonts, s, 1., true);
-            b.push_default(StyleProperty::FontSize(size as f32));
-            b.push_default(StyleProperty::FontWeight(FontWeight::new(if bold {
+}
+
+impl TextCache {
+    fn shape(&mut self, key: TextKey) -> &mut Layout<()> {
+        self.cache.entry(key).or_insert_with_key(|key| {
+            let mut b = self
+                .layout
+                .ranged_builder(&mut self.fonts, &key.text, 1., true);
+            b.push_default(StyleProperty::FontSize(key.size as f32));
+            b.push_default(StyleProperty::FontWeight(FontWeight::new(if key.bold {
                 650.
             } else {
                 450.
             })));
-            let mut l = b.build(s);
-            l.break_all_lines(None);
+            if key.wrap.is_some() {
+                b.push_default(StyleProperty::OverflowWrap(OverflowWrap::Anywhere));
+            }
+            let mut l = b.build(&key.text);
+            l.break_all_lines(key.wrap.map(|n| n as f32));
             l
         })
+    }
+}
+
+impl Canvas {
+    /// Intrinsic width for content that cannot wrap, e.g. a segmented control.
+    pub fn line_width(&mut self, text: &str, size: u16, bold: bool) -> f64 {
+        self.text
+            .shape(TextKey {
+                text: text.into(),
+                size,
+                bold,
+                wrap: None,
+            })
+            .width()
+            .into()
+    }
+
+    pub fn paragraph_height(&mut self, text: &str, size: u16, bold: bool, width: f64) -> f64 {
+        self.text
+            .shape(TextKey::paragraph(text, size, bold, width))
+            .height()
+            .ceil()
+            .into()
+    }
+
+    /// Use the same shaped and broken lines as the layout measurement. The
+    /// clip also contains a single cluster wider than the available box.
+    pub fn paragraph(
+        &mut self,
+        r: Rect,
+        text: &str,
+        size: u16,
+        bold: bool,
+        color: Color,
+        center: bool,
+    ) {
+        if r.width() <= 0. || r.height() <= 0. || text.is_empty() {
+            return;
+        }
+        let key = TextKey::paragraph(text, size, bold, r.width());
+        self.clip(r, 0.);
+        let layout = self.text.shape(key);
+        let (alignment, x) = if center && layout.len() == 1 {
+            (
+                Alignment::Left,
+                (r.center().x - f64::from(layout.width()) / 2.).max(r.x0),
+            )
+        } else if center {
+            (Alignment::Center, r.x0)
+        } else {
+            (Alignment::Start, r.x0)
+        };
+        layout.align(
+            Some(r.width() as f32),
+            alignment,
+            AlignmentOptions::default(),
+        );
+        let y = r.center().y - f64::from(layout.height()) / 2.;
+        Self::glyphs(&mut self.scene, layout, x, y, color);
+        self.end_clip();
     }
     // Truncate labels at grapheme boundaries. Editors scroll their own layout.
     fn fitted(&mut self, s: &str, size: u16, bold: bool, width: f64) -> String {
         use unicode_segmentation::UnicodeSegmentation;
-        let fits =
-            |canvas: &mut Self, t: &str| f64::from(canvas.shape(t, size, bold).width()) <= width;
+        let fits = |canvas: &mut Self, t: &str| canvas.line_width(t, size, bold) <= width;
         if fits(self, s) {
             return s.into();
         }
@@ -217,7 +264,12 @@ impl Canvas {
         if label.is_empty() {
             return;
         }
-        let layout = &self.cache[&(label, size, bold)];
+        let layout = &self.text.cache[&TextKey {
+            text: label,
+            size,
+            bold,
+            wrap: None,
+        }];
         let x = if center {
             (r.center().x - layout.width() as f64 / 2.).max(r.x0)
         } else {
@@ -254,6 +306,25 @@ impl Canvas {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paragraphs_wrap_words_long_tokens_and_rtl_without_altering_labels() {
+        let mut canvas = Canvas::default();
+        for text in [
+            "A translated label that needs extra space",
+            "Donaudampfschifffahrtsgesellschaft",
+            "مرحبا بالعالم مرحبا بالعالم",
+        ] {
+            let wide = canvas.paragraph_height(text, 14, true, 600.);
+            let narrow = canvas.paragraph_height(text, 14, true, 86.);
+            assert!(narrow > wide, "{text}");
+            let block = rect(0., 0., 86., narrow);
+            canvas.paragraph(block, text, 14, true, rgb(0), false);
+            canvas.paragraph(block, text, 14, true, rgb(0), true);
+            assert_eq!(narrow, canvas.paragraph_height(text, 14, true, 86.));
+            assert!(canvas.fitted(text, 14, true, 86.).ends_with('…'));
+        }
+    }
+
     #[test]
     fn short_labels_keep_whole_graphemes() {
         let mut canvas = Canvas::default();

@@ -13,3 +13,6 @@ pub use editor::{Edit, TextEditor, character_count};
 mod access;
 pub use access::{Accessibility, bounds, node_id};
 pub use accesskit;
+
+mod flex;
+pub use flex::{Flex, Measured, Placement, split};
