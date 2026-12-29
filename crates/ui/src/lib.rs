@@ -15,4 +15,4 @@ pub use access::{Accessibility, bounds, node_id};
 pub use accesskit;
 
 mod flex;
-pub use flex::{Flex, Measured, Placement, split};
+pub use flex::{Flex, FlexChild, FlexTree, FlexUpdate, LayoutStats, Measured, Placement, split};

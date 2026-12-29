@@ -1,7 +1,9 @@
 //! Flexbox layout for fixed shell regions and content-sized panel trees.
 //! Only the host supplies the leaf measurement callback. Taffy owns line
 //! breaking between siblings, space distribution and ancestor offsets.
-use crate::{Point, Rect, rect};
+mod retained;
+use crate::{Rect, rect};
+pub use retained::{FlexChild, FlexTree, FlexUpdate, LayoutStats};
 use taffy::prelude::*;
 
 /// Split a box into fixed and growing children, optionally stacking on narrow screens.
@@ -51,15 +53,16 @@ pub fn split(area: Rect, vertical: bool, sizes: &[Option<f64>]) -> Vec<Rect> {
         .collect()
 }
 
+/// Convenience description for one-shot layout. Use [FlexTree] across frames.
 pub struct Flex<T> {
     content: Content<T>,
-    basis: f32,
-    grow: f32,
+    basis: Option<u16>,
+    grow: u8,
     minimum: f32,
 }
 
 enum Content<T> {
-    Leaf(T),
+    Leaf(T, f32),
     Group {
         row: bool,
         gap: f32,
@@ -81,23 +84,19 @@ impl<T> Flex<T> {
     /// The preferred width is a flex basis when this is a child of a row.
     pub fn leaf(item: T, preferred: f32) -> Self {
         Self {
-            content: Content::Leaf(item),
-            basis: preferred,
+            content: Content::Leaf(item, preferred),
+            basis: None,
             minimum: 0.,
-            grow: 1.,
+            grow: 1,
         }
     }
 
     pub fn group(row: bool, gap: f32, children: Vec<Self>) -> Self {
-        let basis = children.iter().map(|child| child.basis).fold(0., f32::max);
         Self {
-            minimum: children
-                .iter()
-                .map(|child| child.minimum)
-                .fold(0., f32::max),
+            minimum: 0.,
             content: Content::Group { row, gap, children },
-            basis,
-            grow: 1.,
+            basis: None,
+            grow: 1,
         }
     }
 
@@ -109,104 +108,54 @@ impl<T> Flex<T> {
     }
 
     pub fn sizing(mut self, basis: Option<u16>, grow: u8) -> Self {
-        if let Some(n) = basis {
-            self.basis = n.into();
-        }
-        self.grow = grow.into();
+        self.basis = basis.or(self.basis);
+        self.grow = grow;
         self
     }
 
-    fn build(self, tree: &mut TaffyTree<Option<T>>, mut style: Style, width: f32) -> NodeId {
-        // A row may itself be narrower than one child's preferred width.
-        // Wrap first, then allow that single item to shrink to the line.
-        style.min_size.width = length(self.minimum.min(width));
-        match self.content {
-            Content::Leaf(item) => tree.new_leaf_with_context(style, Some(item)).unwrap(),
+    fn build(
+        self,
+        tree: &mut FlexUpdate<'_, usize, usize>,
+        items: &mut Vec<Option<T>>,
+        serial: &mut usize,
+    ) -> FlexChild {
+        let key = *serial;
+        *serial += 1;
+        let node = match self.content {
+            Content::Leaf(item, preferred) => {
+                items.push(Some(item));
+                tree.leaf(key, items.len() - 1, preferred)
+            }
             Content::Group { row, gap, children } => {
-                if row {
-                    style.flex_wrap = FlexWrap::Wrap;
-                    style.align_items = Some(AlignItems::FlexStart);
-                } else {
-                    style.flex_direction = FlexDirection::Column;
-                }
-                style.gap = Size {
-                    width: length(gap),
-                    height: length(gap),
-                };
-                let ids: Vec<_> = children
+                let children = children
                     .into_iter()
-                    .map(|child| {
-                        let mut style = Style::default();
-                        if row {
-                            style.flex_basis = length(child.basis);
-                            style.flex_grow = child.grow;
-                        }
-                        child.build(tree, style, width)
-                    })
+                    .map(|child| child.build(tree, items, serial))
                     .collect();
-                tree.new_with_children(style, &ids).unwrap()
+                tree.group(key, row, gap, children)
             }
-        }
-    }
-
-    /// Compute once with an unconstrained block axis. Nested offsets are
-    /// accumulated into logical coordinates before any scrolling or clipping.
-    pub fn layout(self, area: Rect, mut height: impl FnMut(&T, f64) -> f64) -> Measured<T> {
-        let mut tree = TaffyTree::new();
-        // Vello paints subpixels. Keep exactly the widths Parley measured.
-        tree.disable_rounding();
-        let width = area.width().max(0.) as f32;
-        let mut style = Style::default();
-        style.size.width = length(width);
-        let root = self.build(&mut tree, style, width);
-        let available = Size {
-            width: AvailableSpace::Definite(width),
-            height: AvailableSpace::MaxContent,
         };
-        tree.compute_layout_with_measure(root, available, |known, space, _, item, _| {
-            let Some(Some(item)) = item else {
-                return Size::ZERO;
-            };
-            let w = known.width.unwrap_or(match space.width {
-                AvailableSpace::Definite(n) => n,
-                AvailableSpace::MinContent => 0.,
-                AvailableSpace::MaxContent => width,
-            });
-            Size {
-                width: w,
-                height: known
-                    .height
-                    .unwrap_or_else(|| height(item, w.into()) as f32),
-            }
-        })
-        .unwrap();
-        let mut leaves = Vec::new();
-        collect(&mut tree, root, area.origin(), &mut leaves);
-        Measured {
-            height: tree.layout(root).unwrap().size.height.into(),
-            leaves,
-        }
+        node.min_width(self.minimum).sizing(self.basis, self.grow)
     }
-}
 
-fn collect<T>(
-    tree: &mut TaffyTree<Option<T>>,
-    node: NodeId,
-    origin: Point,
-    out: &mut Vec<Placement<T>>,
-) {
-    let layout = tree.layout(node).unwrap();
-    let area = rect(
-        origin.x + f64::from(layout.location.x),
-        origin.y + f64::from(layout.location.y),
-        layout.size.width.into(),
-        layout.size.height.into(),
-    );
-    if let Some(item) = tree.get_node_context_mut(node).and_then(Option::take) {
-        out.push(Placement { item, area });
-    } else {
-        for child in tree.children(node).unwrap() {
-            collect(tree, child, area.origin(), out);
+    /// One-shot layout for callers without a persistent tree.
+    pub fn layout(self, area: Rect, mut height: impl FnMut(&T, f64) -> f64) -> Measured<T> {
+        let mut tree = FlexTree::default();
+        let mut items = vec![];
+        tree.update(
+            area.width(),
+            &mut items,
+            |tree, items| self.build(tree, items, &mut 0),
+            |items, &i, w| height(items[i].as_ref().unwrap(), w),
+        );
+        Measured {
+            height: tree.height(),
+            leaves: tree
+                .leaves()
+                .map(|(r, &i)| Placement {
+                    area: r + area.origin().to_vec2(),
+                    item: items[i].take().unwrap(),
+                })
+                .collect(),
         }
     }
 }
