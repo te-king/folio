@@ -1,6 +1,6 @@
 # Writing Folio Interface Sheets
 
-FIS describes a live interface in layers. Calendar and Files supply data, navigation and a small set of typed actions. The renderer owns sizing, theme and input. A sheet can add a search panel, change one field label or hide a result count without rebuilding the app.
+FIS describes a live interface in layers. Calendar and Files supply data, navigation and a small set of typed actions. The host controls layout, theme and input. A sheet can add a search panel, suggest relative widths, change one field label or hide a result count without rebuilding the app.
 
 ## Try a live edit
 
@@ -60,7 +60,7 @@ Here is the complete portable search sheet.
 
 ## Compose the panel
 
-The workspace accepts one dismissible `panel` with a quoted `title`. Children stack vertically. On a narrow screen the panel moves below the main view. A row stacks vertically if its children need more width.
+The workspace accepts one dismissible `panel` with a quoted `title`. Children stack vertically. On a narrow screen the panel moves below the main view. Rows place children in order. When a child no longer fits, it starts a new line. Columns and forms stack their children vertically.
 
 | Element | Required properties | Optional properties |
 | --- | --- | --- |
@@ -76,6 +76,34 @@ The workspace accepts one dismissible `panel` with a quoted `title`. Children st
 
 Use bare `true` or `false` for flags. Flags default to false. Choices start at the first option. Text, titles, labels and hints accept up to 48 characters. Double-quoted strings support `\"` and `\\`. Other values include unsigned integers, identifiers, lists such as `[grid, list]`, feeds such as `$items` and counts such as `count($items)`.
 
+## Size a row
+
+A direct child of a panel row can set two optional integers. Both apply to the child as a whole, including a nested group or form.
+
+| Property | Range | Effect |
+| --- | --- | --- |
+| `basis` | 80–640 | Preferred width in logical pixels. If omitted, Folio chooses a width from the widget type and its contents. |
+| `grow` | 1–12 | Share of free space on that line. Defaults to 1. |
+
+The [responsive search sheet](../examples/responsive.fis) gives the form a basis of 200 and the results a basis of 158. With a 14-pixel gap they fit together at 372 pixels of available **panel content** width. At 522 pixels there are 150 extra pixels. The form grows by 100 and the results grow by 50 because their weights are 2 and 1. Below 372 pixels each fills its own line. An oversized item shrinks to fit. Folio reserves room for choice labels and switches before breaking lines.
+
+Try a layout change while editing the query in either app.
+
+```sh
+./target/release/folio-files --size 640x844 --patch examples/responsive.fis --stdin
+```
+
+Paste the first directive to move the results below the form. Paste the second to restore the previous widths. The same field keeps its draft and focus.
+
+```css
+@layer stacked { #results { basis: 500; } }
+@drop stacked;
+```
+
+A component instance accepts its declared parameters. To size its root inside a row, set `basis` or `grow` on the root in its definition, pass a parameter through to that property, or target the expanded root ID in a later layer. The host rejects out-of-range values and sizing outside a row before publishing the edit.
+
+Text, labels, counts, buttons and result titles in scrolling panels can wrap. Editors keep one horizontally scrolling line. A summary with only an optional metric and a list uses fixed-height, paged rows. More complex panels scroll and reveal focused controls.
+
 ## Bind actions to the host
 
 An input, choice or toggle belongs to one form. Give each field a unique `name` within that form. The name defines the value sent to the app. The element ID is its address for layer edits. Forms may contain groups and must have a submit button. They cannot contain other forms.
@@ -88,7 +116,7 @@ An input, choice or toggle belongs to one form. Give each field a unique `name` 
 
 **Submit** sends only the enclosing form's fields. Required text cannot be blank. **Reset** restores that form's initial values. **Clear filter** removes the applied filter while retaining draft values. Direct buttons pass no fields. No action runs on layer creation. Lists use the app's own row actions.
 
-[Refine files](../apps/files/fis/refine.fis) combines two counts, a filter and a view choice. Files stays read-only. [Plan an event](../apps/calendar/fis/plan.fis) opens the event editor on the selected date at 9 am. The default duration is one hour. The `long` toggle selects two hours. A title must be 1 to 48 characters. Adjust the hour with the left and right arrows. Saving is a separate native confirmation with conflict checks.
+[Refine files](../apps/files/fis/refine.fis) combines two counts, a filter and a view choice. Files stays read-only. [Plan an event](../apps/calendar/fis/plan.fis) opens the event editor on the selected date at 9 am. The default duration is one hour. The `long` toggle selects two hours. A title must be 1 to 48 characters. Adjust the hour with the up and down arrows. Saving is a separate native confirmation with conflict checks.
 
 To extend the portable search form in Files, add this layer while `find` is active.
 

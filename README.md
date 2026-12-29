@@ -39,6 +39,21 @@ In Files, try **jpg**, choose **List** and apply the filter. In Calendar, enter 
 
 Use **Tab** to move through controls. Press **Enter** in a text field to submit or **Escape** to leave the field. Scroll a long panel with the wheel, its arrow controls or Page Up and Page Down while focused. [Writing FIS](docs/FIS.md) shows how to define components, bind actions and change a form while someone is using it.
 
+## Responsive panels
+
+[Quick search](examples/responsive.fis) works in Calendar and Files. The form and results share a row when the panel has room. Narrow the window and the results move below the form. The buttons can stay together on their own row.
+
+| App | Stacked at 360 × 844 | Side by side at 640 × 844 |
+| --- | --- | --- |
+| Files | [Preview](previews/files-responsive-narrow.png) | [Preview](previews/files-responsive-wide.png) |
+| Calendar | [Preview](previews/calendar-responsive-narrow.png) | [Preview](previews/calendar-responsive-wide.png) |
+
+```sh
+./target/release/folio-files --size 640x844 --patch examples/responsive.fis --stdin
+```
+
+Type a query and try [changing the row widths live](docs/FIS.md#size-a-row). Taffy distributes the space, Parley measures the wrapped labels and the app keeps the draft. No screen-specific FIS rules are needed.
+
 ## One sheet, two apps
 
 [Quick look](examples/quick-look.fis) counts visible items and lists up to three of them. It uses the shared `$items` binding. Each app resolves its own data and handles clicks on the resulting rows.
@@ -184,4 +199,4 @@ cargo build --release --locked --workspace
 ./target/release/folio-files --once --window --images
 ```
 
-The loopback test requires permission to bind a temporary local socket. The render script checks desktop and narrow forms, replays the shared search layers and compares the initial and restored PNGs byte for byte on the same machine. It writes to target/render-check. Each `--once` command presents one frame and exits. GPU rasterisation can occasionally differ by one pixel, so the tests also compare the resolved layouts independently of the GPU. Use `--snapshot output.png --size 390x844 --focus` to inspect a narrow layout. Font selection and GPU output can vary between hosts.
+The loopback test requires permission to bind a temporary local socket. The render script checks desktop and narrow forms, replays the shared search and sizing layers and compares the initial and restored PNGs byte for byte on the same machine. It writes to target/render-check. Each `--once` command presents one frame and exits. GPU rasterisation can occasionally differ by one pixel, so the tests also compare the resolved layouts independently of the GPU. Use `--snapshot output.png --size 390x844 --focus` to inspect a narrow layout. Font selection and GPU output can vary between hosts.
