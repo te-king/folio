@@ -556,6 +556,16 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "folio-components",
+ "folio-fis",
+ "folio-ui",
+]
+
+[[package]]
+name = "folio-components"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "folio-fis",
  "folio-ui",
  "serde_json",

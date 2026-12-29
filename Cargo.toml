@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/fis", "crates/ui", "apps/calendar"]
+members = ["crates/fis", "crates/ui", "apps/calendar", "crates/components"]
 default-members = ["apps/calendar"]
 
 [workspace.package]
@@ -12,6 +12,7 @@ version = "0.1.0"
 anyhow = "1"
 folio-fis = { path = "crates/fis" }
 folio-ui = { path = "crates/ui" }
+folio-components = { path = "crates/components" }
 
 [profile.dev]
 debug = 0

@@ -93,7 +93,7 @@ The app sends the prompt, a fixed FIS guide and the previous assistant definitio
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
-cargo test --locked -p folio-calendar loopback_protocol -- --ignored
+cargo test --locked -p folio-components loopback_protocol -- --ignored
 cargo build --release --locked
 ./scripts/check-render.sh
 ./target/release/folio-calendar --once --window --focus

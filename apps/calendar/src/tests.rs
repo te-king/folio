@@ -187,7 +187,7 @@ fn custom_panel_uses_declared_data_and_validates_types() {
 #[test]
 fn delayed_agent_cannot_overwrite_a_newer_layout() {
     let mut a = app();
-    a.model = Some("local-demo".to_owned());
+    a.assistant.model = Some("local-demo".to_owned());
     a.overlay = Overlay::Prompt("Show free time".to_owned());
     assert!(matches!(a.perform(Action::Save), Command::Task(_)));
     a.perform(Action::Agenda);
