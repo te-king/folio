@@ -5,3 +5,7 @@ pub mod agent;
 pub mod chrome;
 mod launch;
 pub use launch::Launch;
+mod widgets;
+pub use widgets::{Fields, Panel, Type};
+mod forms;
+pub use forms::{Answer, FormState, Invocation, Target, Values};

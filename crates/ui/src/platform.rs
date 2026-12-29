@@ -17,7 +17,7 @@ use winit::{
 
 pub enum Input {
     Click(Point),
-    Scroll(f64),
+    Scroll(Point, f64),
     Key(Key),
     Patch(String),
     Reply(Result<String>),
@@ -248,7 +248,7 @@ impl<A: App> ApplicationHandler<Input> for Host<A> {
                     MouseScrollDelta::PixelDelta(p) => p.y / (scale * 48.),
                 };
                 if rows != 0. {
-                    self.input(el, Input::Scroll(-rows))
+                    self.input(el, Input::Scroll(self.pos, -rows))
                 }
             }
             WindowEvent::MouseInput {

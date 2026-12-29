@@ -44,7 +44,7 @@ pub fn draw(app: &mut CalendarApp, c: &mut Canvas, w: f64, h: f64) {
         frame.mobile,
         focus,
     );
-    let (grid, side) = frame.workspace(&mut u, layout.panel.is_some());
+    let (grid, side) = frame.workspace(&mut u, layout.panel.as_ref());
     let blocks = if layout.body.highlight || layout.panel.is_some() {
         data.gaps()
     } else {
@@ -61,6 +61,7 @@ pub fn draw(app: &mut CalendarApp, c: &mut Canvas, w: f64, h: f64) {
             overlay::PanelState {
                 page: &mut app.page,
                 compact: app.ui.has("compact"),
+                forms: &mut app.ui.forms,
                 data,
             },
         );

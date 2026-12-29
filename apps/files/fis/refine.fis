@@ -1,0 +1,32 @@
+@layer refine {
+  @component Stat(title, number) {
+    metric { label: %title; value: %number; }
+  }
+  @component Apply(caption) {
+    row {
+      button#reset { label: "Reset"; action: reset; }
+      button#go { label: %caption; action: submit; primary: true; }
+    }
+  }
+  @create panel#refine in #workspace {
+    title: "Refine files";
+    row#stats {
+      Stat#imagesCount { title: "Images"; number: count($images); }
+      Stat#foldersCount { title: "Folders"; number: count($folders); }
+    }
+    form#searchForm {
+      submit: filter;
+      input#pattern { name: query; label: "Name contains"; placeholder: "e.g. jpg"; }
+      choice#display { name: view; label: "Display as"; options: [grid, list]; }
+      Apply#actions { caption: "Apply filter"; }
+    }
+    column#results {
+      gap: 4;
+      row#resultHead {
+        text#heading { value: "Top matches"; heading: true; }
+        button#clear { label: "Clear filter"; action: clearFilter; }
+      }
+      list#matches { items: $items; limit: 3; }
+    }
+  }
+}

@@ -1,10 +1,13 @@
 //! A host supplies only its vocabulary. The window hierarchy, panel schema,
 //! property validation and transaction boundary are common to all clients.
+use crate::{Fields, Panel};
 use anyhow::{Context, Result, bail, ensure};
 use folio_fis::{Node, Sheet, Tree, Value};
 
 pub trait Schema: Sized {
     type Tool;
+    type Intent: Copy;
+    fn intent(name: &str, form: Option<&Fields>) -> Result<Self::Intent>;
     type Sidebar;
     type Body;
     type Feed: Copy + Eq;
@@ -19,20 +22,12 @@ pub trait Schema: Sized {
 }
 
 #[derive(Debug, PartialEq)]
-pub struct Panel<F> {
-    pub owner: String,
-    pub title: String,
-    pub metric: Option<(String, F)>,
-    pub singular: Option<String>,
-    pub list: Option<(usize, F)>,
-}
-#[derive(Debug, PartialEq)]
 pub struct Layout<S: Schema> {
     pub title: String,
     pub tools: Vec<S::Tool>,
     pub sidebar: S::Sidebar,
     pub body: S::Body,
-    pub panel: Option<Panel<S::Feed>>,
+    pub panel: Option<Panel<S::Feed, S::Intent>>,
 }
 
 /// Enforce an exact set of required and optional properties. Optional
@@ -76,7 +71,7 @@ pub fn expect_binding(n: &Node, key: &str, expected: &str) -> Result<()> {
     );
     Ok(())
 }
-fn label(n: &Node, k: &str) -> Result<String> {
+pub(crate) fn label(n: &Node, k: &str) -> Result<String> {
     let Some(Value::Text(s)) = n.props.get(k) else {
         bail!("expected {k} text on #{}", n.id)
     };
@@ -89,10 +84,6 @@ fn label(n: &Node, k: &str) -> Result<String> {
 }
 
 fn compile<S: Schema>(tree: &Tree) -> Result<Layout<S>> {
-    let resolve_feed = |name: &str| match name {
-        "items" => Ok(S::ITEMS),
-        _ => S::feed(name),
-    };
     // Tree::resolve guarantees one root and parent-before-child ordering.
     let window = tree.nodes().next().context("missing window")?;
     ensure!(window.kind == "window", "expected window");
@@ -145,40 +136,7 @@ fn compile<S: Schema>(tree: &Tree) -> Result<Layout<S>> {
     for p in tree.children(&row.id).filter(|n| n.kind == "panel") {
         ensure!(panel.is_none(), "only one side panel fits");
         ensure!(p.owner != "base", "panels must be dismissible layers");
-        properties(p, &["title"], &[])?;
-        let (mut metric, mut list, mut singular) = (None, None, None);
-        for child in tree.children(&p.id) {
-            children(child, &[])?;
-            match child.kind.as_str() {
-                "metric" => {
-                    properties(child, &["label", "value"], &["singular"])?;
-                    if child.props.contains_key("singular") {
-                        singular = Some(label(child, "singular")?);
-                    }
-                    ensure!(metric.is_none(), "duplicate panel metric");
-                    let Value::Count(feed) = &child.props["value"] else {
-                        bail!("expected count binding")
-                    };
-                    metric = Some((label(child, "label")?, resolve_feed(feed)?));
-                }
-                "list" => {
-                    properties(child, &["items", "limit"], &[])?;
-                    ensure!(list.is_none(), "duplicate panel list");
-                    let Value::Number(limit @ 1..=10) = child.props["limit"] else {
-                        bail!("limit must be 1 to 10")
-                    };
-                    list = Some((limit as usize, resolve_feed(binding(child, "items")?)?));
-                }
-                kind => bail!("unsupported panel child {kind}"),
-            }
-        }
-        panel = Some(Panel {
-            title: label(p, "title")?,
-            owner: p.owner.clone(),
-            metric,
-            singular,
-            list,
-        });
+        panel = Some(Panel::compile::<S>(tree, p)?);
     }
     Ok(Layout {
         title: label(window, "title")?,
@@ -192,6 +150,7 @@ fn compile<S: Schema>(tree: &Tree) -> Result<Layout<S>> {
 /// The old layout and its revision survive any failed parse or validation.
 pub struct Interface<S: Schema> {
     pub revision: u64,
+    pub forms: crate::FormState,
     sheet: Sheet,
     pub layout: Layout<S>,
 }
@@ -200,6 +159,7 @@ impl<S: Schema> Interface<S> {
         let sheet = Sheet::new(base)?;
         Ok(Self {
             revision: 0,
+            forms: Default::default(),
             layout: compile(&sheet.tree)?,
             sheet,
         })
@@ -211,15 +171,20 @@ impl<S: Schema> Interface<S> {
         if patches.is_empty() {
             return Ok(());
         }
-        let sheet = patches
-            .iter()
-            .try_fold(self.sheet.clone(), |s, p| s.with(p))?;
+        // Track uninterrupted layer lifetimes even when a transaction
+        // drops and reintroduces the same layer name.
+        let mut retained: std::collections::BTreeSet<_> =
+            self.sheet.names().map(str::to_owned).collect();
+        let mut sheet = self.sheet.clone();
+        for source in patches {
+            sheet = sheet.with(source)?;
+            retained.retain(|name| sheet.names().any(|live| live == name));
+        }
         let layout = compile(&sheet.tree)?;
-        *self = Self {
-            sheet,
-            layout,
-            revision: self.revision + 1,
-        };
+        self.forms.reconcile(layout.panel.as_ref(), &retained);
+        self.sheet = sheet;
+        self.layout = layout;
+        self.revision += 1;
         Ok(())
     }
     pub fn has(&self, name: &str) -> bool {

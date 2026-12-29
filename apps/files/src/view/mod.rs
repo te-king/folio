@@ -27,7 +27,14 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
     match &app.overlay {
         Overlay::None => return,
         Overlay::Assistant => {
-            let mut opts = vec![];
+            let mut opts = vec![(
+                if app.ui.has("refine") {
+                    "Dismiss filters"
+                } else {
+                    "Refine files"
+                },
+                Action::Form,
+            )];
             if app.assistant.ready() {
                 opts.push(("Ask your Ollama model…", Action::Prompt))
             }
@@ -164,7 +171,7 @@ pub fn paint(app: &mut Files, c: &mut Canvas, w: f64, h: f64) {
     );
     header(&mut u, &frame, d, layout);
     sidebar(&mut u, &frame, d, &layout.sidebar, layout.panel.is_some());
-    let (body, pane) = frame.workspace(&mut u, layout.panel.is_some());
+    let (body, pane) = frame.workspace(&mut u, layout.panel.as_ref());
     if let (Some(p), Some((area, stacked))) = (&layout.panel, pane) {
         chrome::panel(
             &mut u,
@@ -174,6 +181,8 @@ pub fn paint(app: &mut Files, c: &mut Canvas, w: f64, h: f64) {
             PanelControls {
                 compact: (p.owner == "images").then_some((app.ui.has("compact"), Action::Compact)),
                 dismiss: Action::Dismiss,
+                forms: &mut app.ui.forms,
+                target: Action::Control,
                 page: &mut app.panel_page,
                 turn: Action::Page,
             },

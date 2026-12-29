@@ -15,6 +15,8 @@ use storage::{Kind, Source};
 
 #[derive(Clone, Copy)]
 enum Action {
+    Form,
+    Control(folio_components::Target),
     Window(WindowAction),
     Back,
     Forward,
@@ -125,8 +127,39 @@ impl Files {
         self.searching = false;
         self.overlay = Overlay::None;
     }
+    fn invoke(&mut self, value: Option<folio_components::Invocation<sheet::Intent>>) {
+        use sheet::Intent;
+        let Some(value) = value else { return };
+        match value.action {
+            Intent::View(view) => {
+                self.data.view = view;
+                return;
+            }
+            Intent::Clear => self.data.query.clear(),
+            Intent::Filter => {
+                self.data.query = value.text("query").to_owned();
+                if let Some(view) = value.choice("view") {
+                    self.data.view = if view == "list" {
+                        View::List
+                    } else {
+                        View::Grid
+                    }
+                }
+            }
+        }
+        self.data.selection = None;
+        self.reset_view();
+    }
     fn perform(&mut self, a: Action) -> Result<Command> {
+        if !matches!(a, Action::Control(_) | Action::Scroll(_)) {
+            self.ui.forms.blur()
+        }
         match a {
+            Action::Control(target) => {
+                self.searching = false;
+                let value = self.ui.activate(target)?;
+                self.invoke(value);
+            }
             Action::Window(w) => return Ok(w.command()),
             Action::Back | Action::Forward => {
                 self.data.history(matches!(a, Action::Back))?;
@@ -199,8 +232,9 @@ impl Files {
                 self.overlay = Overlay::None;
             }
             Action::Cancel => self.overlay = Overlay::None,
-            Action::Images | Action::Largest | Action::Dismiss => {
+            Action::Form | Action::Images | Action::Largest | Action::Dismiss => {
                 let target = match a {
+                    Action::Form => Some(("refine", sheet::FORM)),
                     Action::Images => Some(("images", sheet::IMAGES)),
                     Action::Largest => Some(("largest", sheet::LARGEST)),
                     _ => None,
@@ -290,6 +324,7 @@ impl Files {
             Key::Named(Escape) if self.ui.layout.panel.is_some() => Action::Dismiss,
             Key::Named(Escape) => Action::ClearSelection,
             Key::Character(t) => match t.as_str() {
+                "r" => Action::Form,
                 "/" => Action::Search,
                 "g" => Action::View(View::Grid),
                 "l" => Action::View(View::List),
@@ -307,20 +342,34 @@ impl Files {
     }
     fn dispatch(&mut self, event: Input) -> Result<Command> {
         let action = match event {
-            Input::Click(p) => self
-                .hits
-                .iter()
-                .rev()
-                .find(|(r, _)| r.contains(p))
-                .map(|(_, a)| *a),
+            Input::Click(p) => {
+                self.ui.forms.blur();
+                self.hits
+                    .iter()
+                    .rev()
+                    .find(|(r, _)| r.contains(p))
+                    .map(|(_, a)| *a)
+            }
+            Input::Key(k)
+                if matches!(self.overlay, Overlay::None)
+                    && !self.searching
+                    && self.ui.takes_key(&k) =>
+            {
+                let result = self.ui.form_key(&k)?;
+                self.invoke(result);
+                None
+            }
             Input::Key(k) => self.key(k),
-            Input::Scroll(delta) if matches!(self.overlay, Overlay::None) => {
+            Input::Scroll(pos, delta) if matches!(self.overlay, Overlay::None) => {
+                if self.ui.forms.scroll_at(pos, delta) {
+                    return Ok(Command::Redraw);
+                }
                 self.viewport.wheel += delta;
                 let steps = self.viewport.wheel.trunc();
                 self.viewport.wheel -= steps;
                 Some(Action::Scroll(steps as isize))
             }
-            Input::Scroll(_) => None,
+            Input::Scroll(..) => None,
             Input::Patch(s) => {
                 self.patch(&s)?;
                 None
@@ -361,12 +410,13 @@ fn main() -> Result<()> {
     let mut query = String::new();
     let Some(launch) = Launch::parse(
         sheet::BASE,
-        "folio-files [--root DIR] [--list] [--query TEXT] [--images [--compact] | --largest]",
+        "folio-files [--form] [--root DIR] [--list] [--query TEXT] [--images [--compact] | --largest]",
         |key, value, patches| {
             match key {
                 "--root" => root = Some(value()?),
                 "--list" => view = View::List,
                 "--query" => query = value()?,
+                "--form" => patches.push(sheet::FORM.into()),
                 "--images" => patches.push(sheet::IMAGES.into()),
                 "--largest" => patches.push(sheet::LARGEST.into()),
                 "--compact" => patches.push(sheet::COMPACT.into()),

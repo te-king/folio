@@ -1,8 +1,16 @@
 //! Only these display bindings are available to a Files layer.
 use anyhow::{Result, bail};
+use folio_components::{Fields, Type};
 use folio_components::{Schema, binding, expect_binding, names, properties};
 use folio_fis::Node;
 
+pub const FORM: &str = include_str!("../fis/refine.fis");
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intent {
+    Filter,
+    Clear,
+    View(View),
+}
 pub const BASE: &str = include_str!("../fis/files.fis");
 pub const IMAGES: &str = include_str!("../fis/01-images.fis");
 pub const COMPACT: &str = include_str!("../fis/02-compact.fis");
@@ -10,7 +18,7 @@ pub const RESTORE: &str = include_str!("../fis/03-restore.fis");
 pub const LARGEST: &str = include_str!("../fis/largest.fis");
 
 pub const GUIDE: &str = r#"Reply with a single complete FIS directive without Markdown.
-Return the entire replacement layer each time. Use this grammar and these exact IDs.
+Return the entire replacement layer each time. Use this grammar.
 @layer assistant {
   #grid { highlight: $images; }
   @create panel#info in #workspace { title: "Images"; }
@@ -21,6 +29,8 @@ Feeds in the current filtered folder are $images (JPEG or PNG), $folders (subdir
 $entries (all items), $largest (files by descending size). Choose one for list and count.
 The highlight is optional and only accepts $images or $folders. Omit metric or list if asked.
 You can change label, title and limit (1 to 10). To dismiss use @drop assistant;
+Button actions are grid, list and clearFilter. A form may submit filter with input named query
+and optionally choice#mode { name: view; label: "View"; options: [grid, list]; }
 You cannot see names, read files, change folders, or perform file operations.
 For unsupported requests return UNSUPPORTED."#;
 
@@ -53,6 +63,24 @@ pub struct FilesSchema;
 pub type Interface = folio_components::Interface<FilesSchema>;
 impl Schema for FilesSchema {
     type Tool = Tool;
+    type Intent = Intent;
+    fn intent(name: &str, fields: Option<&Fields>) -> Result<Intent> {
+        Ok(match (name, fields) {
+            ("clearFilter", None) => Intent::Clear,
+
+            ("grid", None) => Intent::View(View::Grid),
+            ("list", None) => Intent::View(View::List),
+            ("filter", Some(form)) => {
+                form.check(
+                    &[("query", Type::Text)],
+                    &[("view", Type::Choice(&["grid", "list"]))],
+                )?;
+                Intent::Filter
+            }
+
+            _ => bail!("unsupported action or form binding: {name}"),
+        })
+    }
     type Sidebar = Vec<Place>;
     type Body = Option<Feed>;
     type Feed = Feed;

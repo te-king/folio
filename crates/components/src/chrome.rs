@@ -1,3 +1,4 @@
+mod flow;
 use folio_ui::*;
 pub const INK: u32 = 0x202644;
 pub const SOFT: u32 = 0x606883;
@@ -184,17 +185,30 @@ impl Frame {
         }
     }
     /// Draw the paper and return the main and optional auxiliary regions.
-    pub fn workspace<A>(&self, u: &mut Ui<A>, panel: bool) -> (Rect, Option<(Rect, bool)>) {
+    pub fn workspace<A, F: Copy, I: Copy>(
+        &self,
+        u: &mut Ui<A>,
+        panel: Option<&crate::Panel<F, I>>,
+    ) -> (Rect, Option<(Rect, bool)>) {
         let paper = self.paper;
         u.c.shadow(paper + Vec2::new(0., 4.), 13., 8., rgba(0x342854, 30));
         u.c.fill(paper, 13., rgb(WHITE));
         u.c.clip(paper, 13.);
         let stacked = paper.width() < 665.;
 
-        if !panel {
+        let Some(panel) = panel else {
             return (paper, None);
-        }
-        let (grid, pane) = if stacked {
+        };
+        let (grid, pane) = if panel.is_flow() {
+            let extent = if stacked {
+                // Reserve space for the host's search strip, one row and footer.
+                (paper.height() * 0.57).min(410.).min(paper.height() - 138.)
+            } else {
+                (paper.width() * 0.38).clamp(272., 355.)
+            };
+            let parts = split(paper, stacked, &[None, Some(extent)]);
+            (parts[0], parts[1])
+        } else if stacked {
             let parts = split(
                 paper,
                 true,
@@ -388,23 +402,17 @@ pub struct PanelControls<'a, A> {
     pub dismiss: A,
     pub page: &'a mut usize,
     pub turn: fn(i32) -> A,
+    pub forms: &'a mut crate::FormState,
+    pub target: fn(crate::Target) -> A,
 }
-pub fn panel<A: Copy, F: Copy + Eq>(
+pub fn panel<A: Copy, F: Copy + Eq, I: Copy>(
     u: &mut Ui<A>,
     r: Rect,
     stacked: bool,
-    panel: &crate::Panel<F>,
+    panel: &crate::Panel<F, I>,
     state: PanelControls<A>,
     mut resolve: impl FnMut(F, usize) -> FeedData<A>,
 ) {
-    let list = panel.list.map(|(limit, feed)| (feed, resolve(feed, limit)));
-    let metric = panel.metric.as_ref().map(|(_, feed)| match &list {
-        Some((f, data)) if f == feed => data.count,
-        _ => resolve(*feed, 0).count,
-    });
-    let (row_icon, rows) = list
-        .map(|(_, data)| (data.icon, data.rows))
-        .unwrap_or_default();
     u.c.fill(r, 0., rgb(0xf8f9fd));
     u.c.border(r, 0., 1., rgb(LINE));
     let left = r.x0 + 12.;
@@ -436,10 +444,29 @@ pub fn panel<A: Copy, F: Copy + Eq>(
         SOFT,
         state.dismiss,
     );
+    if panel.is_flow() {
+        return flow::draw(
+            u,
+            Rect::new(r.x0, r.y0 + hi, r.x1, r.y1),
+            panel,
+            state,
+            resolve,
+        );
+    }
+    let list = panel
+        .list()
+        .map(|(limit, feed)| (feed, resolve(feed, limit)));
+    let metric = panel.metric().map(|(_, feed)| match &list {
+        Some((f, data)) if *f == feed => data.count,
+        _ => resolve(feed, 0).count,
+    });
+    let (row_icon, rows) = list
+        .map(|(_, data)| (data.icon, data.rows))
+        .unwrap_or_default();
     let mut y = r.y0 + hi;
-    if let (Some((label, _)), Some(count)) = (&panel.metric, metric) {
+    if let (Some((label, _)), Some(count)) = (panel.metric(), metric) {
         let label = if count == 1 {
-            panel.singular.as_ref().unwrap_or(label)
+            panel.singular().unwrap_or(label)
         } else {
             label
         };
@@ -489,7 +516,7 @@ pub fn panel<A: Copy, F: Copy + Eq>(
         );
         y += 22.;
     }
-    if rows.is_empty() && panel.list.is_some() {
+    if rows.is_empty() && panel.list().is_some() {
         u.text(
             rect(left, y, r.width() - 20., 30.),
             "No matches",

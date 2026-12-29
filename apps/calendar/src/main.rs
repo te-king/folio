@@ -11,6 +11,8 @@ use sheet::{BASE, COMPACT, FOCUS, Interface, RESTORE};
 
 #[derive(Clone, Copy)]
 enum Action {
+    Form,
+    Control(folio_components::Target),
     Go(i32),
     Today,
     View(View),
@@ -88,9 +90,56 @@ impl CalendarApp {
         self.overlay = Overlay::None;
         self.page = 0;
     }
+    fn invoke(&mut self, reply: Result<Option<folio_components::Invocation<sheet::Intent>>>) {
+        use sheet::Intent;
+        let value = match reply {
+            Ok(Some(v)) => v,
+            Ok(None) => return,
+            Err(err) => {
+                self.notice = err.to_string();
+                return;
+            }
+        };
+        match value.action {
+            Intent::Filter => self.data.query = value.text("query").to_string(),
+            Intent::Clear => self.data.query.clear(),
+            Intent::Today => self.data.date = self.data.today,
+            Intent::Draft => {
+                let title = value.text("title");
+                if title.is_empty() || title.chars().count() > 48 {
+                    self.notice = "Enter an event name of 1 to 48 characters".into();
+                    return;
+                }
+                let group = match value.choice("group") {
+                    Some("personal") => Group::Personal,
+                    Some("studio") => Group::Studio,
+                    _ => Group::Work,
+                };
+                let slot = Slot {
+                    date: self.data.date,
+                    hour: model::FIRST,
+                    duration: if value.checked("long") { 2 } else { 1 },
+                };
+                // User confirmation and conflict checks remain in the native editor.
+                self.overlay = Overlay::Editor(Draft {
+                    slot,
+                    title: title.into(),
+                    group,
+                });
+            }
+        }
+    }
     fn perform(&mut self, a: Action) -> Command {
         self.notice.clear();
+        if !matches!(a, Action::Control(_)) {
+            self.ui.forms.blur()
+        }
         match a {
+            Action::Form => self.panel(Some(("plan", sheet::FORM))),
+            Action::Control(target) => {
+                let result = self.ui.activate(target);
+                self.invoke(result);
+            }
             Action::Go(d) => self.data.navigate(d),
             Action::Today => self.data.date = self.data.today,
             Action::View(v) => {
@@ -194,6 +243,19 @@ impl CalendarApp {
     }
     fn key(&mut self, k: Key) -> Command {
         use NamedKey::*;
+        if matches!(self.overlay, Overlay::None) && self.ui.takes_key(&k) {
+            self.notice.clear();
+            let result = self.ui.form_key(&k);
+            self.invoke(result);
+            return Command::Redraw;
+        }
+        if matches!(self.overlay, Overlay::Editor(_)) {
+            match k {
+                Key::Named(ArrowLeft) => return self.perform(Action::Hour(-1)),
+                Key::Named(ArrowRight) => return self.perform(Action::Hour(1)),
+                _ => {}
+            }
+        }
         let field = match &mut self.overlay {
             Overlay::Prompt(t) => Some(t),
             Overlay::Editor(d) => Some(&mut d.title),
@@ -215,7 +277,7 @@ impl CalendarApp {
                 Key::Character(t) => s.extend(
                     t.chars()
                         .filter(|c| !c.is_control())
-                        .take(48 - s.chars().count()),
+                        .take(48usize.saturating_sub(s.chars().count())),
                 ),
                 _ => {}
             }
@@ -243,6 +305,7 @@ impl CalendarApp {
                 "w" => Action::View(View::Week),
                 "m" => Action::View(View::Month),
                 "t" => Action::Today,
+                "r" => Action::Form,
                 "/" => Action::Search,
                 "n" => Action::New(Slot {
                     date: self.data.date,
@@ -259,12 +322,17 @@ impl CalendarApp {
 impl App for CalendarApp {
     fn input(&mut self, event: Input) -> Command {
         match event {
-            Input::Scroll(_) => {}
+            Input::Scroll(pos, delta) => {
+                if matches!(self.overlay, Overlay::None) && self.ui.forms.scroll_at(pos, delta) {
+                    self.hits.clear();
+                }
+            }
             Input::Click(p) => {
                 if let Some((_, a)) = self.hits.iter().rev().find(|(r, _)| r.contains(p)).copied() {
                     self.hits.clear();
                     return self.perform(a);
                 }
+                self.ui.forms.blur();
             }
             Input::Key(k) => {
                 self.hits.clear();
@@ -298,10 +366,11 @@ fn main() -> Result<()> {
     let mut date = Local::now().date_naive();
     let Some(launch) = Launch::parse(
         BASE,
-        "folio-calendar [--date YYYY-MM-DD] [--focus [--compact] | --agenda]",
+        "folio-calendar [--form] [--date YYYY-MM-DD] [--focus [--compact] | --agenda]",
         |a, value, patches| {
             match a {
                 "--date" => date = value()?.parse()?,
+                "--form" => patches.push(sheet::FORM.into()),
                 "--focus" => patches.push(FOCUS.into()),
                 "--agenda" => patches.push(sheet::AGENDA.into()),
                 "--compact" => patches.push(COMPACT.into()),

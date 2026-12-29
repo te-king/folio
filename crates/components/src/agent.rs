@@ -5,7 +5,32 @@ use anyhow::{Context, Result, bail, ensure};
 use folio_fis::{Patch, Rule, parse};
 use folio_ui::Command;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
+
+const CONTROLS: &str = r#"Use one panel#info in #workspace. Give each descendant a unique ID.
+You can nest row and column (optional gap 0..24), text, metric, list, button, and form.
+$items denotes the current visible collection. Here is an interactive search example:
+@layer assistant {
+  @component Submit(caption) {
+    button { label: %caption; action: submit; primary: true; }
+  }
+  @create panel#info in #workspace {
+    title: "Search";
+    form#search {
+      submit: filter;
+      input#term { name: query; label: "Contains"; placeholder: "Type a few letters"; }
+      row#actions {
+        button#clear { label: "Clear filter"; action: clearFilter; }
+        Submit#go { caption: "Search"; }
+      }
+    }
+    text#heading { value: "Matches"; heading: true; }
+    list#results { items: $items; limit: 4; }
+  }
+}
+Do not nest forms. A form needs a submit button. Optional action: reset; clears only the form.
+Only use the specified fields and actions. Use short text (48 characters maximum).
+Only #grid highlight may be overridden. Do not change or remove existing nodes."#;
 
 #[derive(Default)]
 pub struct Assistant {
@@ -77,9 +102,11 @@ fn request_at(port: u16, model: &str, request: &str, current: &str, guide: &str)
         .into();
     let mut reply = agent
         .post(format!("http://127.0.0.1:{port}/api/generate"))
-        .send_json(json!({"model":model,"stream":false,"system":guide,
+        .send_json(
+            json!({"model":model,"stream":false,"system":format!("{guide}\n{CONTROLS}"),
         "prompt":format!("Current panel definition: {current}\nRequest: {request}"),
-        "options":{"temperature":0,"num_predict":512}}))
+        "options":{"temperature":0,"num_predict":1024}}),
+        )
         .context("Local Ollama request failed. Check the server and installed model")?;
     let body: Value = reply.body_mut().with_config().limit(65536).read_json()?;
     ensure!(body["done"] == true, "Incomplete Ollama reply");
@@ -90,15 +117,18 @@ fn request_at(port: u16, model: &str, request: &str, current: &str, guide: &str)
         .into())
 }
 
-pub fn validate(source: &str) -> Result<()> {
+// Expand without host definitions before checking ancestry. Only the
+// application's schema can authorize the resulting feeds and actions.
+fn validate(source: &str) -> Result<Patch> {
     ensure!(
         source != "UNSUPPORTED",
         "That request needs a component outside this demo"
     );
-    match parse(source)? {
-        Patch::Drop(name) if name == "assistant" => Ok(()),
+    let patch = parse(source)?.expanded()?;
+    match &patch {
+        Patch::Drop(name) if name == "assistant" => {}
         Patch::Layer(name, ops) if name == "assistant" => {
-            let mut root = false;
+            let mut subtree = BTreeSet::new();
             for op in ops {
                 match op {
                     Rule::Set(id, props)
@@ -108,27 +138,43 @@ pub fn validate(source: &str) -> Result<()> {
                         id,
                         parent: Some(p),
                         ..
-                    } if kind == "panel" && p == "workspace" && id == "info" => root = true,
+                    } if kind == "panel" && p == "workspace" && id == "info" => {
+                        ensure!(subtree.insert(id), "duplicate panel");
+                    }
                     Rule::Create {
                         kind,
                         id,
                         parent: Some(p),
                         ..
-                    } if p == "info"
-                        && ((kind == "metric" && id == "count")
-                            || (kind == "list" && id == "items")) => {}
+                    } if subtree.contains(p)
+                        && matches!(
+                            kind.as_str(),
+                            "row"
+                                | "column"
+                                | "form"
+                                | "input"
+                                | "toggle"
+                                | "choice"
+                                | "text"
+                                | "metric"
+                                | "list"
+                                | "button"
+                        ) =>
+                    {
+                        ensure!(subtree.insert(id), "duplicate panel child");
+                    }
                     _ => bail!("Model output outside the panel scope"),
                 }
             }
-            ensure!(root, "Expected a panel");
-            Ok(())
+            ensure!(!subtree.is_empty(), "Expected a panel");
         }
         _ => bail!("Expected an assistant layer"),
     }
+    Ok(patch)
 }
 pub fn apply<S: Schema>(ui: &mut Interface<S>, source: &str) -> Result<()> {
-    validate(source)?;
-    if ui.has("assistant") && source.trim_start().starts_with("@layer") {
+    let patch = validate(source)?;
+    if ui.has("assistant") && matches!(patch, Patch::Layer(..)) {
         ui.transaction(&["@drop assistant;", source])
     } else {
         ui.apply(source)
@@ -175,6 +221,8 @@ mod tests {
                     .contains("My next two events")
             );
             assert_eq!(payload["stream"], false);
+            let system = payload["system"].as_str().unwrap();
+            assert!(system.contains("FIS test") && system.contains("submit: filter"));
             let body = json!({"response":RESPONSE,"done":true}).to_string();
             write!(client,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
         });

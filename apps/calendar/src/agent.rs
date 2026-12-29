@@ -13,7 +13,11 @@ For scheduled events the feed is $visibleEvents. Do not highlight.
   @create metric#count in #info { label: "Events"; value: count($visibleEvents); }
   @create list#items in #info { items: $visibleEvents; limit: 5; }
 }
-Use the exact IDs and grammar. You can change the title, label or limit (1 through 10).
+List limit is 1 through 10. Button actions include today and clearFilter.
+A form may submit filter (input named query) or draft (review only, never save).
+For draft include input#name { name: title; label: "Event"; required: true; }
+and optionally choice#calendar { name: group; label: "Calendar"; options: [work, personal, studio]; }
+and toggle#length { name: long; label: "Two hours"; checked: false; }
 Omit the metric for a list only or omit the list for a count only.
 To close your panel return @drop assistant;
 You cannot modify events or access their details. For unsupported requests return UNSUPPORTED."#;

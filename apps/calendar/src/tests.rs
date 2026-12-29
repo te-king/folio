@@ -15,13 +15,13 @@ fn full_conversation_preserves_calendar_state() {
     a.perform(Action::Filter(Group::Personal));
     a.patch(COMPACT).unwrap();
     let panel = a.ui.layout.panel.as_ref().unwrap();
-    assert_eq!(panel.list, Some((2, Feed::Gaps)));
-    assert!(panel.metric.is_none());
+    assert_eq!(panel.list(), Some((2, Feed::Gaps)));
+    assert!(panel.metric().is_none());
     assert!(a.patch(DISMISS).is_err());
     a.patch(RESTORE).unwrap();
     let panel = a.ui.layout.panel.as_ref().unwrap();
-    assert_eq!(panel.list, Some((5, Feed::Gaps)));
-    assert_eq!(panel.metric, Some(("Open blocks".into(), Feed::Gaps)));
+    assert_eq!(panel.list(), Some((5, Feed::Gaps)));
+    assert_eq!(panel.metric(), Some(("Open blocks", Feed::Gaps)));
     a.patch(DISMISS).unwrap();
     assert_eq!(a.ui.layout, app().ui.layout);
     assert_eq!(a.data.events.last().unwrap().slot, free);
@@ -57,7 +57,7 @@ fn external_layers_and_transaction_rollback() {
     a.patch(RESTORE).unwrap();
     let panel = a.ui.layout.panel.unwrap();
     assert_eq!(panel.title, "My time");
-    assert_eq!(panel.list, Some((3, Feed::Gaps)));
+    assert_eq!(panel.list(), Some((3, Feed::Gaps)));
 }
 #[test]
 fn no_duplicate_or_hidden_conflicts() {
@@ -149,7 +149,7 @@ fn agenda_is_a_second_consumer_of_the_same_panel_and_list() {
     a.perform(Action::Agenda);
     assert_eq!(a.ui.layers(), "base → agenda");
     let panel = a.ui.layout.panel.as_ref().unwrap();
-    assert_eq!(panel.list, Some((10, Feed::Events)));
+    assert_eq!(panel.list(), Some((10, Feed::Events)));
     let mut c = Canvas::default();
     a.draw(&mut c, 1280., 800.);
     // Independent event targets in the calendar and agenda.
@@ -178,7 +178,7 @@ fn custom_panel_uses_declared_data_and_validates_types() {
     let mut a = app();
     a.patch("@layer myList { @create panel#custom in #workspace {title: \"Look ahead\";} @create list#next in #custom {items: $visibleEvents;limit: 1;} }").unwrap();
     let panel = a.ui.layout.panel.as_ref().unwrap();
-    assert_eq!(panel.list, Some((1, Feed::Events)));
+    assert_eq!(panel.list(), Some((1, Feed::Events)));
     assert_eq!(panel.title, "Look ahead");
     assert!(a.patch("@layer try { #next {items: $secret;} }").is_err());
     a.perform(Action::Dismiss);
@@ -204,9 +204,122 @@ fn portable_panel_binds_to_visible_items() -> Result<()> {
     let mut a = app();
     a.patch(include_str!("../../../examples/quick-look.fis"))?;
     let panel = a.ui.layout.panel.as_ref().unwrap();
-    assert_eq!(panel.metric.as_ref().unwrap().1, Feed::Events);
-    assert_eq!(panel.list, Some((3, Feed::Events)));
+    assert_eq!(panel.metric().as_ref().unwrap().1, Feed::Events);
+    assert_eq!(panel.list(), Some((3, Feed::Events)));
     a.patch("@drop quickLook;")?;
     assert_eq!(a.ui.layout, app().ui.layout);
+    Ok(())
+}
+
+#[test]
+fn generated_draft_requires_confirmation_and_normal_conflict_checks() -> Result<()> {
+    use NamedKey::*;
+    use folio_components::{Target, agent};
+    let mut a = app();
+    let before = a.data.events.len();
+    let plan = sheet::FORM
+        .replace("@layer plan", "@layer assistant")
+        .replace("panel#planner", "panel#info");
+    agent::apply(&mut a.ui, &plan)?;
+    let submit =
+        a.ui.layout
+            .panel
+            .as_ref()
+            .unwrap()
+            .control("actions.go")
+            .unwrap();
+    a.perform(Action::Control(Target::Control(submit)));
+    assert!(a.notice.contains("required"));
+    assert_eq!(a.ui.forms.focused_id(), Some("title"));
+    a.key(Key::Character("Studio visit".into()));
+    for key in [Tab, ArrowRight, Tab, Space, Tab, Tab, Enter] {
+        a.key(Key::Named(key));
+    }
+    let Overlay::Editor(d) = &a.overlay else {
+        panic!("expected a review step")
+    };
+    assert_eq!(d.title, "Studio visit");
+    assert_eq!(d.slot.duration, 2);
+    assert_eq!(d.slot.date, a.data.date);
+    assert_eq!(d.group, Group::Personal);
+    a.key(Key::Named(ArrowRight));
+    assert!(matches!(&a.overlay, Overlay::Editor(d) if d.slot.hour == 10));
+    assert_eq!(a.data.events.len(), before);
+    a.key(Key::Named(Escape));
+    assert_eq!(a.data.events.len(), before);
+    a.perform(Action::Control(Target::Control(submit)));
+    a.key(Key::Named(Enter));
+    assert_eq!(a.data.events.len(), before + 1);
+    a.perform(Action::Control(Target::Control(submit)));
+    a.key(Key::Named(Enter));
+    assert!(!a.notice.is_empty());
+    assert_eq!(a.data.events.len(), before + 1);
+    Ok(())
+}
+
+#[test]
+fn search_draft_lifetime_follows_its_layer() -> Result<()> {
+    use folio_components::Answer;
+    let mut a = app();
+    let search = include_str!("../../../examples/search.fis");
+    a.patch(search)?;
+    a.key(Key::Named(NamedKey::Tab));
+    a.key(Key::Character("Design👩‍🎨".into()));
+    a.key(Key::Named(NamedKey::Backspace));
+    a.patch(include_str!("../../../examples/compact-search.fis"))?;
+    assert_eq!(a.ui.forms.focused_id(), Some("lookup.term"));
+    a.key(Key::Named(NamedKey::Enter));
+    assert_eq!(a.data.query, "Design");
+    a.patch("@drop concise;")?;
+    a.patch("@layer hidden { @remove #lookup; }")?;
+    assert_eq!(a.ui.answer("lookup.term"), None);
+    a.patch("@drop hidden;")?;
+    assert_eq!(
+        a.ui.answer("lookup.term"),
+        Some(Answer::Text("Design".into()))
+    );
+    a.ui.transaction(&["@drop find;", search])?;
+    assert_eq!(
+        a.ui.answer("lookup.term"),
+        Some(Answer::Text(String::new()))
+    );
+    assert_eq!(a.data.query, "Design");
+    Ok(())
+}
+
+#[test]
+fn malformed_form_changes_retain_edits_and_focus() -> Result<()> {
+    use folio_components::Answer;
+    let mut a = app();
+    a.perform(Action::Form);
+    a.key(Key::Named(NamedKey::Tab));
+    a.key(Key::Character("Review".into()));
+    for rule in [
+        "#draft {submit:save;}",
+        "#draft {submit:filter;}",
+        "#actions.go {action:reset;}",
+        "#actions.go {action:delete;}",
+        "#actions.go {primary:42;}",
+        "#actions {gap:48;}",
+        "#title {name:group;}",
+        "#title {required:yes;}",
+        "#group {options:[work,home];}",
+        "#group {options:[work,work];}",
+        "#long {name:group;} @remove #group;",
+        "@remove #title;",
+        "@create toggle#other in #draft {name:other; label:\"Extra\";}",
+        "@create form#nested in #draft {submit:draft;}",
+        "@create button#save in #planner {label:\"Save\";action:submit;}",
+        "@create input#orphan in #planner {name:title;label:\"Name\";}",
+        "@create text#child in #title {value:\"Extra\";}",
+    ] {
+        assert!(
+            a.patch(&format!("@layer bad {{ {rule} }}")).is_err(),
+            "{rule}"
+        );
+        assert_eq!(a.ui.revision, 1);
+        assert_eq!(a.ui.forms.focused_id(), Some("title"));
+        assert_eq!(a.ui.answer("title"), Some(Answer::Text("Review".into())));
+    }
     Ok(())
 }

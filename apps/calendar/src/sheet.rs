@@ -1,8 +1,18 @@
 //! Calendar registers its own actions, bindings and primary content.
 use crate::model::View;
 use anyhow::{Result, bail, ensure};
+use folio_components::{Fields, Type};
 use folio_components::{Schema, expect_binding, names, properties};
 use folio_fis::Node;
+
+pub const FORM: &str = include_str!("../fis/plan.fis");
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Intent {
+    Filter,
+    Clear,
+    Today,
+    Draft,
+}
 pub const BASE: &str = include_str!("../fis/calendar.fis");
 pub const AGENDA: &str = include_str!("../fis/agenda.fis");
 pub const FOCUS: &str = include_str!("../fis/01-focus.fis");
@@ -27,7 +37,7 @@ pub enum Feed {
 pub struct CalendarSchema;
 pub type Interface = folio_components::Interface<CalendarSchema>;
 pub type Layout = folio_components::Layout<CalendarSchema>;
-pub type Panel = folio_components::Panel<Feed>;
+pub type Panel = folio_components::Panel<Feed, Intent>;
 
 #[derive(Debug, PartialEq)]
 pub struct Grid {
@@ -35,6 +45,29 @@ pub struct Grid {
 }
 impl Schema for CalendarSchema {
     type Tool = Tool;
+    type Intent = Intent;
+    fn intent(name: &str, fields: Option<&Fields>) -> Result<Intent> {
+        Ok(match (name, fields) {
+            ("clearFilter", None) => Intent::Clear,
+            ("today", None) => Intent::Today,
+            ("filter", Some(form)) => {
+                form.check(&[("query", Type::Text)], &[])?;
+                Intent::Filter
+            }
+            ("draft", Some(form)) => {
+                form.check(
+                    &[("title", Type::Text)],
+                    &[
+                        ("group", Type::Choice(&["work", "personal", "studio"])),
+                        ("long", Type::Toggle),
+                    ],
+                )?;
+                Intent::Draft
+            }
+
+            _ => bail!("unsupported action or form binding: {name}"),
+        })
+    }
     type Feed = Feed;
     type Sidebar = Vec<View>;
     type Body = Grid;

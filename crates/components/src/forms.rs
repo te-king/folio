@@ -1,0 +1,297 @@
+//! Local form drafts outlive a layout pass. Values are never evaluated as FIS.
+use crate::{Interface, Schema, widgets::*};
+use anyhow::{Context, Result, bail, ensure};
+use folio_ui::{Key, NamedKey, Point, Rect};
+use std::collections::{BTreeMap, BTreeSet};
+use unicode_segmentation::UnicodeSegmentation;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Target {
+    Control(usize),
+    Option(usize, usize),
+    Scroll(i32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Answer {
+    Text(String),
+    Choice(String),
+    Toggle(bool),
+}
+pub type Values = BTreeMap<String, Answer>;
+#[derive(Debug, PartialEq)]
+pub struct Invocation<I> {
+    pub action: I,
+    pub values: Values,
+}
+impl<I> Invocation<I> {
+    pub fn text(&self, name: &str) -> &str {
+        match self.values.get(name) {
+            Some(Answer::Text(s)) => s.trim(),
+            _ => "",
+        }
+    }
+    pub fn choice(&self, name: &str) -> Option<&str> {
+        match self.values.get(name) {
+            Some(Answer::Choice(s)) => Some(s),
+            _ => None,
+        }
+    }
+    pub fn checked(&self, name: &str) -> bool {
+        matches!(self.values.get(name), Some(Answer::Toggle(true)))
+    }
+}
+
+#[derive(Default)]
+pub struct FormState {
+    edits: BTreeMap<Identity, Answer>,
+    focus: Option<Identity>,
+    pub(crate) reveal: bool,
+    pub(crate) offset: f64,
+    pub(crate) step: f64,
+    pub(crate) viewport: Option<Rect>,
+}
+impl FormState {
+    pub(crate) fn reconcile<F: Copy, I: Copy>(
+        &mut self,
+        panel: Option<&Panel<F, I>>,
+        retained: &BTreeSet<String>,
+    ) {
+        self.edits.retain(|key, _| retained.contains(&key.owner));
+        if let Some(panel) = panel {
+            for control in &panel.controls {
+                if let Some(value) = self.edits.get(&control.key)
+                    && !control.accepts(value)
+                {
+                    self.edits.remove(&control.key);
+                }
+            }
+        }
+        if let Some(key) = &self.focus
+            && (!retained.contains(&key.owner)
+                || !panel.is_some_and(|p| p.controls.iter().any(|c| &c.key == key)))
+        {
+            self.blur();
+        }
+        self.viewport = None;
+        self.offset = 0.;
+        self.reveal = true;
+    }
+    /// Consume wheel motion over the panel without scrolling the host view.
+    pub fn scroll_at(&mut self, point: Point, rows: f64) -> bool {
+        if !self.viewport.is_some_and(|r| r.contains(point)) {
+            return false;
+        }
+        self.offset = (self.offset + rows * 48.).max(0.);
+        self.reveal = false;
+        true
+    }
+    pub fn blur(&mut self) {
+        self.focus = None;
+    }
+    pub fn focused_id(&self) -> Option<&str> {
+        self.focus.as_ref().map(|k| k.id.as_str())
+    }
+    pub(crate) fn focused<I>(&self, c: &Control<I>) -> bool {
+        self.focus.as_ref() == Some(&c.key)
+    }
+    fn focus<I>(&mut self, c: &Control<I>) {
+        self.focus = Some(c.key.clone());
+        self.reveal = true;
+    }
+    pub(crate) fn value<I>(&self, c: &Control<I>) -> Option<Answer> {
+        if let Some(v) = self.edits.get(&c.key) {
+            return Some(v.clone());
+        }
+        let Kind::Field { field, .. } = &c.kind else {
+            return None;
+        };
+        Some(match field {
+            Field::Input { .. } => Answer::Text(String::new()),
+            Field::Choice(opts) => Answer::Choice(opts[0].clone()),
+            Field::Toggle(checked) => Answer::Toggle(*checked),
+        })
+    }
+    fn submit<F, I: Copy>(
+        &mut self,
+        panel: &Panel<F, I>,
+        form: usize,
+    ) -> Result<Option<Invocation<I>>> {
+        let mut values = Values::new();
+        for c in panel.controls.iter().filter(|c| c.form == Some(form)) {
+            if let Kind::Field { name, field } = &c.kind {
+                let v = self.value(c).context("missing field")?;
+                if matches!(field, Field::Input { required: true, .. })
+                    && matches!(&v,Answer::Text(s) if s.trim().is_empty())
+                {
+                    self.focus(c);
+                    bail!("{} is required", c.label);
+                }
+                values.insert(name.clone(), v);
+            }
+        }
+        self.blur();
+        Ok(Some(Invocation {
+            action: panel.forms[form],
+            values,
+        }))
+    }
+}
+impl<I> Control<I> {
+    fn accepts(&self, value: &Answer) -> bool {
+        let Kind::Field { field, .. } = &self.kind else {
+            return false;
+        };
+        match (field, value) {
+            (Field::Choice(opts), Answer::Choice(v)) => opts.contains(v),
+            (Field::Input { .. }, Answer::Text(_)) | (Field::Toggle(_), Answer::Toggle(_)) => true,
+            _ => false,
+        }
+    }
+}
+
+impl<S: Schema> Interface<S> {
+    pub fn answer(&self, id: &str) -> Option<Answer> {
+        let panel = self.layout.panel.as_ref()?;
+        self.forms.value(&panel.controls[panel.control(id)?])
+    }
+    pub fn activate(&mut self, target: Target) -> Result<Option<Invocation<S::Intent>>> {
+        let panel = self.layout.panel.as_ref().context("panel dismissed")?;
+        let state = &mut self.forms;
+        let index = match target {
+            Target::Scroll(n) => {
+                state.offset = (state.offset + f64::from(n) * state.step).max(0.);
+                state.reveal = false;
+                return Ok(None);
+            }
+            Target::Control(i) | Target::Option(i, _) => i,
+        };
+        let c = panel.controls.get(index).context("unknown control")?;
+        match &c.kind {
+            Kind::Button { action, .. } => match *action {
+                Action::Submit => return state.submit(panel, c.form.context("missing form")?),
+                Action::Reset => {
+                    for item in panel.controls.iter().filter(|item| item.form == c.form) {
+                        state.edits.remove(&item.key);
+                    }
+                    state.blur();
+                }
+                Action::Invoke(action) => {
+                    state.blur();
+                    return Ok(Some(Invocation {
+                        action,
+                        values: Values::new(),
+                    }));
+                }
+            },
+            Kind::Field { field, .. } => {
+                state.focus(c);
+                match field {
+                    Field::Input { .. } => {}
+                    Field::Toggle(_) => {
+                        let old = matches!(state.value(c), Some(Answer::Toggle(true)));
+                        state.edits.insert(c.key.clone(), Answer::Toggle(!old));
+                    }
+                    Field::Choice(opts) => {
+                        let Some(Answer::Choice(old)) = state.value(c) else {
+                            unreachable!()
+                        };
+                        let next = if let Target::Option(_, j) = target {
+                            j
+                        } else {
+                            (opts.iter().position(|s| s == &old).unwrap_or(0) + 1) % opts.len()
+                        };
+                        ensure!(next < opts.len(), "unknown option");
+                        state
+                            .edits
+                            .insert(c.key.clone(), Answer::Choice(opts[next].clone()));
+                    }
+                }
+            }
+        }
+        Ok(None)
+    }
+    pub fn takes_key(&self, k: &Key) -> bool {
+        self.forms.focus.is_some()
+            || (matches!(k, Key::Named(NamedKey::Tab))
+                && self
+                    .layout
+                    .panel
+                    .as_ref()
+                    .is_some_and(|p| !p.controls.is_empty()))
+    }
+    pub fn form_key(&mut self, k: &Key) -> Result<Option<Invocation<S::Intent>>> {
+        use NamedKey::*;
+        let panel = self.layout.panel.as_ref().context("panel dismissed")?;
+        let state = &mut self.forms;
+        let current = panel.controls.iter().position(|c| state.focused(c));
+        if matches!(k, Key::Named(Tab)) {
+            if !panel.controls.is_empty() {
+                let index = current.map_or(0, |i| (i + 1) % panel.controls.len());
+                state.focus(&panel.controls[index]);
+            }
+            return Ok(None);
+        }
+        let Some(i) = current else { return Ok(None) };
+        let c = &panel.controls[i];
+        match k {
+            Key::Named(Escape) => state.blur(),
+            Key::Named(PageUp | PageDown) => {
+                return self.activate(Target::Scroll(if matches!(k, Key::Named(PageUp)) {
+                    -1
+                } else {
+                    1
+                }));
+            }
+            _ => match &c.kind {
+                Kind::Field {
+                    field: Field::Input { .. },
+                    ..
+                } => {
+                    if matches!(k, Key::Named(Enter)) {
+                        return state.submit(panel, c.form.context("missing form")?);
+                    }
+                    let Some(Answer::Text(mut text)) = state.value(c) else {
+                        unreachable!()
+                    };
+                    match k {
+                        Key::Named(Backspace) => {
+                            if let Some((at, _)) = text.grapheme_indices(true).next_back() {
+                                text.truncate(at)
+                            }
+                        }
+                        Key::Named(Space) if text.chars().count() < 120 => text.push(' '),
+                        Key::Character(s) => text.extend(
+                            s.chars()
+                                .filter(|c| !c.is_control())
+                                .take(120usize.saturating_sub(text.chars().count())),
+                        ),
+                        _ => return Ok(None),
+                    }
+                    state.edits.insert(c.key.clone(), Answer::Text(text));
+                    state.reveal = true;
+                }
+                Kind::Field {
+                    field: Field::Choice(opts),
+                    ..
+                } if matches!(k, Key::Named(ArrowLeft | ArrowRight)) => {
+                    let Some(Answer::Choice(old)) = state.value(c) else {
+                        unreachable!()
+                    };
+                    let at = opts.iter().position(|s| s == &old).unwrap_or(0);
+                    let delta = if matches!(k, Key::Named(ArrowLeft)) {
+                        opts.len() - 1
+                    } else {
+                        1
+                    };
+                    return self.activate(Target::Option(i, (at + delta) % opts.len()));
+                }
+                _ if matches!(k, Key::Named(Space | Enter)) => {
+                    return self.activate(Target::Control(i));
+                }
+                _ => {}
+            },
+        }
+        Ok(None)
+    }
+}

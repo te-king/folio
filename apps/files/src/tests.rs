@@ -33,14 +33,14 @@ fn layers_compose_without_resetting_user_state() -> Result<()> {
     assert_eq!(a.ui.layout.body, Some(Feed::Images));
     a.patch(sheet::COMPACT)?;
     let p = a.ui.layout.panel.as_ref().unwrap();
-    assert_eq!(p.metric, None);
-    assert_eq!(p.list, Some((2, Feed::Images)));
+    assert_eq!(p.metric(), None);
+    assert_eq!(p.list(), Some((2, Feed::Images)));
     assert!(a.patch("@drop images;").is_err());
     assert_eq!(a.ui.revision, 2);
     a.perform(Action::Compact)?;
     let p = a.ui.layout.panel.as_ref().unwrap();
-    assert_eq!(p.singular.as_deref(), Some("Image"));
-    assert_eq!(p.list, Some((6, Feed::Images)));
+    assert_eq!(p.singular(), Some("Image"));
+    assert_eq!(p.list(), Some((6, Feed::Images)));
     a.perform(Action::Dismiss)?;
     assert_eq!(a.ui.layout, app().ui.layout);
     assert_eq!(a.data.view, View::List);
@@ -197,10 +197,10 @@ fn scrolling_zoom_and_resize_keep_items_reachable() -> Result<()> {
     a.perform(Action::ClearSelection)?;
     a.perform(Action::Zoom(4))?;
     a.draw(&mut c, 360., 480.);
-    a.input(Input::Scroll(1.));
+    a.input(Input::Scroll(folio_ui::Point::ZERO, 1.));
     a.draw(&mut c, 360., 480.);
     assert_eq!(a.viewport.first, 1);
-    a.input(Input::Scroll(99.));
+    a.input(Input::Scroll(folio_ui::Point::ZERO, 99.));
     a.draw(&mut c, 360., 480.);
     assert!(a.hits.iter().any(|(_, a)| matches!(a, Action::Select(7))));
     press(&mut a, Key::Named(NamedKey::ArrowRight));
@@ -304,9 +304,207 @@ fn portable_panel_binds_to_visible_items() -> Result<()> {
     let mut a = app();
     a.patch(include_str!("../../../examples/quick-look.fis"))?;
     let panel = a.ui.layout.panel.as_ref().unwrap();
-    assert_eq!(panel.metric.as_ref().unwrap().1, Feed::Entries);
-    assert_eq!(panel.list, Some((3, Feed::Entries)));
+    assert_eq!(panel.metric().as_ref().unwrap().1, Feed::Entries);
+    assert_eq!(panel.list(), Some((3, Feed::Entries)));
     a.patch("@drop quickLook;")?;
     assert_eq!(a.ui.layout, app().ui.layout);
+    Ok(())
+}
+
+#[test]
+fn refine_form_routes_only_submitted_values() -> Result<()> {
+    use folio_components::{Answer, Target};
+    let mut a = app();
+    let mut c = Canvas::default();
+    press(&mut a, Key::Character("r".into()));
+    let index = |name| a.ui.layout.panel.as_ref().unwrap().control(name).unwrap();
+    let (pattern, display, go, reset, clear) = (
+        index("pattern"),
+        index("display"),
+        index("actions.go"),
+        index("actions.reset"),
+        index("clear"),
+    );
+    let mut hit = |a: &mut Files, t| {
+        click(
+            a,
+            &mut c,
+            |act| matches!(act, Action::Control(target) if target == t),
+        )
+    };
+    hit(&mut a, Target::Control(pattern));
+    press(&mut a, Key::Character("fern".into()));
+    hit(&mut a, Target::Option(display, 1));
+    assert!(a.data.query.is_empty());
+    assert_eq!(a.data.view, View::Grid);
+    hit(&mut a, Target::Control(go));
+    assert_eq!(a.data.view, View::List);
+    assert_eq!(a.data.feed(Feed::Entries), [6]);
+    hit(&mut a, Target::Control(reset));
+    assert_eq!(a.data.query, "fern");
+    assert_eq!(a.ui.answer("pattern"), Some(Answer::Text(String::new())));
+    assert_eq!(a.ui.answer("display"), Some(Answer::Choice("grid".into())));
+    hit(&mut a, Target::Control(clear));
+    assert!(a.data.query.is_empty());
+    assert_eq!(a.data.view, View::List);
+    Ok(())
+}
+
+#[test]
+fn instances_have_independent_forms_and_generated_scope() -> Result<()> {
+    use folio_components::{Answer, Target};
+    let mut a = app();
+    let search = include_str!("../../../examples/search.fis")
+        .replace("@layer find", "@layer assistant")
+        .replace("panel#find", "panel#info")
+        .replace(
+            "metric#total",
+            r#"SearchBox#second {heading:"Or";hint:"Another term";} metric#total"#,
+        );
+    agent::apply(&mut a.ui, &search)?;
+    let activate = |a: &mut Files, id| -> Result<()> {
+        let i = a.ui.layout.panel.as_ref().unwrap().control(id).unwrap();
+        a.perform(Action::Control(Target::Control(i)))?;
+        Ok(())
+    };
+    activate(&mut a, "lookup.term")?;
+    press(&mut a, Key::Character("first".into()));
+    activate(&mut a, "second.term")?;
+    press(&mut a, Key::Character("next".into()));
+    activate(&mut a, "second.go")?;
+    assert_eq!(a.data.query, "next");
+    assert_eq!(
+        a.ui.answer("lookup.term"),
+        Some(Answer::Text("first".into()))
+    );
+    for bad in [
+        search.replace("action: submit", "action: open"),
+        search.replace("action: clearFilter", "action: today"),
+        search.replace("form {", "window {"),
+        search.replace("submit: filter", "submit: draft"),
+        search.replace("list#results", "script#hidden {} list#results"),
+        search.replace(
+            "@component SearchBox",
+            "#bar {actions:[list];} @component SearchBox",
+        ),
+        search.replace(
+            "@create panel",
+            "@create row#rogue in #workspace {} @create panel",
+        ),
+        search.replace(
+            "@create panel",
+            "@create SearchBox#rogue in #grid {heading:\"X\";hint:\"Y\";} @create panel",
+        ),
+    ] {
+        assert!(agent::apply(&mut a.ui, &bad).is_err(), "{bad}");
+        assert_eq!(a.ui.revision, 1);
+        assert_eq!(
+            a.ui.answer("second.term"),
+            Some(Answer::Text("next".into()))
+        );
+    }
+    let replacement = search
+        .replace("@layer", "@ layer")
+        .replace("action: clearFilter", "action: reset");
+    agent::apply(&mut a.ui, &replacement)?;
+    assert_eq!(
+        a.ui.answer("second.term"),
+        Some(Answer::Text(String::new()))
+    );
+    activate(&mut a, "lookup.term")?;
+    press(&mut a, Key::Character("keep".into()));
+    activate(&mut a, "second.term")?;
+    press(&mut a, Key::Character("discard".into()));
+    activate(&mut a, "second.clear")?;
+    assert_eq!(
+        a.ui.answer("lookup.term"),
+        Some(Answer::Text("keep".into()))
+    );
+    assert_eq!(
+        a.ui.answer("second.term"),
+        Some(Answer::Text(String::new()))
+    );
+    Ok(())
+}
+
+#[test]
+fn small_panel_scrolls_to_each_focused_control() -> Result<()> {
+    use folio_components::Target;
+    let mut a = app();
+    let mut c = Canvas::default();
+    a.patch(sheet::FORM)?;
+    for (w, h) in [(360., 480.), (390., 844.), (700., 480.), (1100., 540.)] {
+        a.ui.forms.blur();
+        for name in ["pattern", "display", "actions.reset", "actions.go", "clear"] {
+            press(&mut a, Key::Named(NamedKey::Tab));
+            c.clear();
+            a.draw(&mut c, w, h);
+            let i = a.ui.layout.panel.as_ref().unwrap().control(name).unwrap();
+            assert_eq!(a.ui.forms.focused_id(), Some(name));
+            assert!(a.hits.iter().any(|(r,act)| matches!(act,Action::Control(Target::Control(n) | Target::Option(n,_)) if *n==i) && r.height()>=35.));
+            assert!(a.hits.iter().all(|(r, _)| r.width() > 0.
+                && r.height() > 0.
+                && r.x0 >= 0.
+                && r.x1 <= w
+                && r.y0 >= 0.
+                && r.y1 <= h));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn wheel_motion_stays_in_the_panel_under_the_pointer() -> Result<()> {
+    use folio_components::Target;
+    let mut a = app();
+    let mut c = Canvas::default();
+    a.patch(sheet::FORM)?;
+    a.draw(&mut c, 390., 844.);
+    let first = a.viewport.first;
+    let p = a
+        .hits
+        .iter()
+        .find(|(_, act)| matches!(act, Action::Control(Target::Control(_))))
+        .unwrap()
+        .0
+        .center();
+    a.input(Input::Scroll(p, 10.));
+    c.clear();
+    a.draw(&mut c, 390., 844.);
+    assert_eq!(a.viewport.first, first);
+    assert!(
+        a.hits
+            .iter()
+            .any(|(_, act)| matches!(act, Action::Control(Target::Scroll(-1))))
+    );
+    assert!(
+        !a.hits
+            .iter()
+            .any(|(_, act)| matches!(act, Action::Control(Target::Scroll(1))))
+    );
+    Ok(())
+}
+
+#[test]
+fn adding_a_field_to_a_live_instance_is_reversible() -> Result<()> {
+    let mut a = app();
+    a.patch(include_str!("../../../examples/search.fis"))?;
+    press(&mut a, Key::Named(NamedKey::Tab));
+    press(&mut a, Key::Character("jpg".into()));
+    let extra = r#"@layer display {
+        @create choice#mode in #lookup {name:view;label:"View";options:[list,grid];}
+    }"#;
+    a.patch(extra)?;
+    assert_eq!(a.ui.forms.focused_id(), Some("lookup.term"));
+    press(&mut a, Key::Named(NamedKey::Enter));
+    assert_eq!(a.data.query, "jpg");
+    assert_eq!(a.data.view, View::List);
+    a.patch("@drop display;")?;
+    assert_eq!(a.ui.answer("mode"), None);
+    assert_eq!(a.data.view, View::List);
+    assert_eq!(
+        a.ui.answer("lookup.term"),
+        Some(folio_components::Answer::Text("jpg".into()))
+    );
     Ok(())
 }

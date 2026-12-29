@@ -2,6 +2,7 @@ use super::*;
 use crate::Overlay;
 pub(super) struct PanelState<'a> {
     pub page: &'a mut usize,
+    pub forms: &'a mut folio_components::FormState,
     pub compact: bool,
     pub data: &'a Calendar,
 }
@@ -37,6 +38,8 @@ pub(super) fn panel(
             compact: (panel.owner == "focus").then_some((state.compact, Action::Compact)),
             dismiss: Action::Dismiss,
             page: state.page,
+            forms: state.forms,
+            target: Action::Control,
             turn: Action::Page,
         },
         |feed, limit| match feed {
@@ -172,7 +175,14 @@ pub(super) fn modal(u: &mut Ui, screen: Rect, overlay: &Overlay, data: &Calendar
 }
 
 pub(super) fn assistant(u: &mut Ui, screen: Rect, ui: &crate::sheet::Interface, model: bool) {
-    let mut options = vec![];
+    let mut options = vec![(
+        if ui.has("plan") {
+            "Dismiss planner"
+        } else {
+            "Plan an event"
+        },
+        Action::Form,
+    )];
     if model {
         options.push(("Ask your Ollama model…", Action::Prompt));
     }
