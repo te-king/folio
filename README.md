@@ -168,10 +168,10 @@ The app sends the prompt, a fixed FIS guide and the previous assistant definitio
 ## Architecture and verification
 
 - `crates/fis` frames complete directives and uses [Chumsky](https://docs.rs/chumsky/) for both [tokenisation](crates/fis/src/parse/lexer.rs) and [grammar](crates/fis/src/parse.rs). It also handles bounded component expansion, ordered layer resolution and immutable candidate snapshots. See [syntax diagnostics](docs/FIS.md#syntax-diagnostics) for error locations and recovery.
-- `crates/ui` owns the winit host, Vello/wgpu rendering, Parley text measurement and glyph shaping, Taffy box layout and PNG readback.
+- `crates/ui` owns the winit host, Vello/wgpu rendering, Parley text editing and shaping, Taffy Flexbox layout, the AccessKit adapter and PNG readback.
 - [`crates/components`](crates/components/src/schema.rs) compiles typed layouts and publishes each validated transaction in one step. It shares the window frame, toolbar slot, dock, responsive workspace, panel renderer, model adapter and launch options.
 - [Calendar](apps/calendar/src/sheet.rs) and [Files](apps/files/src/sheet.rs) implement `Schema`. A new client supplies its navigation binding, toolbar actions, sidebar, primary content, feed types and action signatures. The client converts each requested feed to `FeedData` with a typed row action. The shared renderer resolves each feed once per panel and counts before applying list limits. [Form state](crates/components/src/forms.rs) tracks drafts by layer and control ID. Both clients accept `--base FILE` and repeated `--patch FILE` arguments.
-- The renderer redraws a scene on requests and caches shaped labels. Partial GPU updates and general-purpose widget reconciliation remain open. This milestone is a client prototype. Smithay integration, compositor blur, accessibility semantics, full text editing, mobile platform packaging and hardware performance testing remain future work.
+- The renderer redraws a scene on requests and caches shaped labels. Partial GPU updates and general-purpose widget reconciliation remain open. This milestone is a client prototype. See the [rendering and layout review](docs/Layout.md) for the next steps. Smithay integration, compositor blur, clipboard support, mobile packaging and hardware performance testing remain future work.
 
 ```sh
 cargo fmt --all -- --check

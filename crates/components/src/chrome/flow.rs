@@ -3,6 +3,7 @@
 use super::*;
 use crate::{
     Answer, Panel, Target,
+    forms::ControlLayout,
     widgets::{Field, Kind, Widget},
 };
 
@@ -224,7 +225,12 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
         let b = placed.area - Vec2::new(0., state_ref.offset);
         if b.y0 >= viewport.y1 || b.y1 <= viewport.y0 {
             if let Item::Control(i) = placed.item {
-                state_ref.expose(&mut u.c.access, &panel.controls[i], b, viewport);
+                state_ref.expose(
+                    &mut u.c.access,
+                    &panel.controls[i],
+                    ControlLayout(b),
+                    viewport,
+                );
             }
             continue;
         }
@@ -275,7 +281,8 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
                     }
                 };
                 let label = rect(b.x0, b.y0, b.width(), 21.);
-                let field = rect(b.x0, b.y0 + 24., b.width(), 36.);
+                let layout = ControlLayout(b);
+                let field = layout.field();
                 match &c.kind {
                     Kind::Button { primary, .. } => {
                         u.draw_chip(b, &c.label, *primary, action);
@@ -307,9 +314,8 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
                             let Some(Answer::Choice(current)) = state_ref.value(c) else {
                                 unreachable!()
                             };
-                            let width = field.width() / opts.len() as f64;
                             for (j, s) in opts.iter().enumerate() {
-                                let a = rect(field.x0 + j as f64 * width, field.y0, width, 36.);
+                                let a = layout.option(j, opts.len());
                                 let on = s == &current;
                                 if on {
                                     u.c.fill(inset(a, 3.), 6., rgb(WHITE))
@@ -351,7 +357,7 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
                         }
                     },
                 }
-                state_ref.expose(&mut u.c.access, c, b, viewport);
+                state_ref.expose(&mut u.c.access, c, layout, viewport);
             }
         }
     }

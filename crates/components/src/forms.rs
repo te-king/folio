@@ -3,6 +3,27 @@ use crate::{Interface, Schema, widgets::*};
 use anyhow::{Context, Result, bail, ensure};
 use folio_ui::{Edit, TextEditor};
 mod access;
+
+/// One placement for painting, hit testing and the AT-SPI tree. The field
+/// starts below its label. A toggle or button uses the whole control.
+#[derive(Clone, Copy)]
+pub(crate) struct ControlLayout(pub Rect);
+
+impl ControlLayout {
+    pub fn field(self) -> Rect {
+        folio_ui::rect(self.0.x0, self.0.y0 + 24., self.0.width(), 36.)
+    }
+    pub fn option(self, index: usize, count: usize) -> Rect {
+        let field = self.field();
+        let width = field.width() / count as f64;
+        folio_ui::rect(
+            field.x0 + index as f64 * width,
+            field.y0,
+            width,
+            field.height(),
+        )
+    }
+}
 use folio_ui::{Key, NamedKey, Point, Rect};
 use std::collections::{BTreeMap, BTreeSet};
 

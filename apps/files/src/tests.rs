@@ -441,7 +441,21 @@ fn small_panel_scrolls_to_each_focused_control() -> Result<()> {
             a.draw(&mut c, w, h);
             let i = a.ui.layout.panel.as_ref().unwrap().control(name).unwrap();
             assert_eq!(a.ui.forms.focused_id(), Some(name));
-            assert!(a.hits.iter().any(|(r,act)| matches!(act,Action::Control(Target::Control(n) | Target::Option(n,_)) if *n==i) && r.height()>=35.));
+            let tree = c.access.tree("Files", folio_ui::rect(0., 0., w, h), 1.5);
+            let focused = &tree
+                .nodes
+                .iter()
+                .find(|(id, _)| *id == tree.focus)
+                .unwrap()
+                .1;
+            assert!(
+                a.hits.iter().any(|(r, act)| {
+                    matches!(act,Action::Control(Target::Control(n) | Target::Option(n,_)) if *n==i)
+                        && r.height() >= 35.
+                        && focused.bounds() == Some(folio_ui::bounds(*r))
+                }),
+                "accessible bounds must match the visible target for {name} at {w}×{h}"
+            );
             assert!(a.hits.iter().all(|(r, _)| r.width() > 0.
                 && r.height() > 0.
                 && r.x0 >= 0.

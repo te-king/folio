@@ -57,7 +57,7 @@ impl FormState {
         &mut self,
         access: &mut Accessibility,
         c: &Control<I>,
-        area: Rect,
+        layout: ControlLayout,
         viewport: Rect,
     ) {
         let id = *self
@@ -66,9 +66,8 @@ impl FormState {
             .entry(c.key.clone())
             .or_insert_with(node_id);
         let focused = self.focused(c);
-        let visible = area.intersect(viewport);
+        let visible = layout.0.intersect(viewport);
         let on_screen = visible.area() > 0.;
-        let field = Rect::new(area.x0, area.y0 + 24., area.x1, area.y0 + 60.);
         let mut node = match &c.kind {
             Kind::Button { .. } => Node::new(Role::Button),
             Kind::Field { field: kind, .. } => match kind {
@@ -101,7 +100,6 @@ impl FormState {
                     let Some(Answer::Choice(current)) = self.value(c) else {
                         unreachable!()
                     };
-                    let width = field.width() / opts.len() as f64;
                     for (j, name) in opts.iter().enumerate() {
                         let child = *self
                             .access
@@ -113,13 +111,7 @@ impl FormState {
                         option.set_toggled((name == &current).into());
                         option.add_action(Request::Focus);
                         option.add_action(Request::Click);
-                        let b = folio_ui::rect(
-                            field.x0 + j as f64 * width,
-                            field.y0,
-                            width,
-                            field.height(),
-                        )
-                        .intersect(viewport);
+                        let b = layout.option(j, opts.len()).intersect(viewport);
                         if b.area() > 0. {
                             option.set_bounds(bounds(b));
                         }
