@@ -1,24 +1,75 @@
-# Folio Calendar
+# Folio
 
-A Linux desktop prototype written in Rust. Calendar renders a native Vello scene from Folio Interface Sheets (FIS). The same scene can be presented through winit or exported without a window.
+Calendar and Files are native Rust clients for Linux. Both render Folio Interface Sheets (FIS) with Vello and accept reversible UI layers while running.
+
+![Files, rendered from the built-in Spring launch folder](previews/files.png)
+
+[Image highlights](previews/files-images.png) · [Largest files](previews/files-list.png) · [Narrow layout](previews/files-narrow.png) · [Calendar](previews/calendar.png)
+
+## Run
+
+The prebuilt archive targets x86-64 Linux with glibc 2.39 or newer. Extract it, enter the directory and run `./folio-files` or `./folio-calendar`. Both use system fonts, Fontconfig and a compute-capable Vulkan driver. Mesa lavapipe can render in software. A live window uses Wayland or X11. A snapshot only needs a graphics driver. To build both clients from source, use Rust 1.93 or later, Cargo and a C linker.
+
+```sh
+cargo build --locked --workspace --release
+./target/release/folio-files
+./target/release/folio-files --window --root "$HOME/Pictures"
+./target/release/folio-calendar --date 2026-05-13 --focus
+```
+
+The default desktop study shows the dock and wallpaper inside one OS window. Use `--window` for a standalone client with its own draggable title bar, edge resizing and window controls. The shell draws gradients and illustrative status indicators. Ask Folio opens local actions. The other dock icons are decorative. Narrow layouts use a horizontal navigation row and stack the auxiliary panel below the main content.
+
+## One sheet, two apps
+
+[Quick look](examples/quick-look.fis) counts visible items and lists up to three of them. It uses the shared `$items` binding. Each app resolves its own data and handles clicks on the resulting rows.
+
+| [Files](previews/files-quick.png) | [Calendar](previews/calendar-quick.png) |
+| --- | --- |
+| ![Quick look in Files](previews/files-quick.png) | ![Quick look in Calendar](previews/calendar-quick.png) |
+| Browse a folder or preview a file | Inspect a scheduled event |
+
+```sh
+./target/release/folio-files --patch examples/quick-look.fis
+./target/release/folio-calendar --patch examples/quick-look.fis
+```
+
+Close the panel to drop the layer. Your dates, filters, folder and selection belong to the application and survive layer changes.
+
+## Files
+
+The [Files base sheet](apps/files/fis/files.fis) starts with an in-memory sample of the Spring launch project. Its four thumbnail assets come from the original Files design. The sample PDF is a placeholder. Use `--root DIR` to browse a real folder in **read-only mode**. Home stays at that folder. Documents and Downloads appear if present. Pinned shows up to three other top-level directories. Recents holds up to 50 inspected files for this session.
+
+Click a folder to enter it. Select a file, then click again or press Enter for a preview. JPEG and PNG thumbnails load on a worker in the interactive client. Image input is capped at 16 MiB and 8192 pixels per dimension, with a decoder allocation budget. Small UTF-8 text files up to 256 KiB show an excerpt. Other formats show an icon and metadata. No file is launched, moved, edited or deleted. Search filters names in the current view, without scanning subfolders.
+
+Disk browsing uses Linux `openat2` (kernel 5.6 or newer) relative to the selected directory. It skips hidden names, symlinks and special files, and blocks traversal outside the root and into nested mounts. Folder enumeration and text reads are synchronous. Very large or slow directories may pause the UI. F5 reloads the current directory.
+
+| Key | Action |
+| --- | --- |
+| Space | Open Ask Folio |
+| G / L | Grid or list view |
+| / | Filter names, then press Enter to keep the filter |
+| Arrows / Enter | Select and open an item |
+| Backspace / [ / ] | Parent, back or forward |
+| + / − | Change thumbnail size |
+| Page Up / Page Down | Move one page. The wheel scrolls rows |
+| I / C | Toggle [image highlights](apps/files/fis/01-images.fis) or compact the image list |
+| B | Toggle [largest files](apps/files/fis/largest.fis) |
+| Escape | Close the overlay, clear the filter or dismiss the panel |
+
+Try `--list --largest`, `--images --compact` or `--query jpg`. The following replay adds an image panel, removes its metric, restores it and dismisses it.
+
+```sh
+for file in apps/files/fis/0*.fis; do
+    cat "$file"
+    sleep 3
+done | ./target/release/folio-files --stdin
+```
+
+## Calendar
 
 ![Focus time rendered by the Rust application](previews/focus.png)
 
 [Week](previews/calendar.png) · [Agenda](previews/agenda.png) · [Compact](previews/compact.png) · [Narrow](previews/narrow.png)
-
-## Run
-
-The prebuilt archive targets x86-64 Linux with glibc 2.39 or newer. The executable uses system fonts and a Vulkan driver. Extract it, enter its directory and run `./folio-calendar`. The source workspace needs Rust 1.93 or later, Cargo, a C linker, system fonts, Fontconfig and a compute-capable Vulkan driver. Mesa lavapipe can render in software. A live window uses Wayland or X11. A snapshot needs a working graphics driver but no display server.
-
-```sh
-cargo build --locked --release
-./target/release/folio-calendar --date 2026-05-13
-./target/release/folio-calendar --window --focus
-```
-
-The default desktop study shows the floating dock and wallpaper inside one OS window. Use `--window` for a standalone client with its own title bar, edge resizing, dragging and window controls. The shell background is drawn with gradients. The clock, indicators and other app icons are illustrative. The actual window manager handles moves and resizes. Reduced-width layouts switch to a horizontal navigation row and move the panel below the calendar.
-
-## Try the layer model
 
 1. Press Space or click **Ask Folio**. Choose **Find two-hour focus blocks**. FIS highlights availability and adds a side panel.
 2. Select a proposed block, then save it. This creates a two-hour session event. Checkboxes control which calendars are visible. Hidden meetings still block availability.
@@ -72,21 +123,22 @@ The reader accepts fragmented UTF-8, multiple directives and multiline layers. E
 @drop review;
 ```
 
-The runtime keeps application state separate from layer definitions. A later rule wins for a property. Removing a component masks its subtree until the removing layer is dropped. Later references to missing IDs reject a drop. Failed transactions leave the prior tree intact. Structural validation and the Calendar schema run before publication.
+The runtime keeps application state separate from layer definitions. A later rule wins for a property. Removing a component masks its subtree until the removing layer is dropped. Later references to missing IDs reject a drop. Failed transactions leave the prior tree intact. Structural validation and the active app schema run before publication.
 
-FIS here is a deliberately small subset. IDs are unique across the layer stack. Only one auxiliary panel fits, with at most one metric and one list. The host binds the feeds `$gaps` and `$visibleEvents`. Limits range from 1 to 10. The parser supports quoted text without escapes, unsigned integers, named values and lists, bindings and count expressions. Patches are limited to 16 KiB, 32 layers including base and 256 visible nodes. No JavaScript, shell operations, arbitrary expressions or file access are exposed to FIS. Treat stdin and local files as trusted developer input.
+FIS here is a deliberately small subset. IDs are unique across the layer stack. Only one auxiliary panel fits, with at most one metric and one list. A metric can add an optional `singular` label. Both clients support `$items` in a list or count. Calendar also provides `$gaps` and `$visibleEvents`. Files provides `$entries`, `$images`, `$folders` and `$largest`. Limits range from 1 to 10. The parser supports quoted text without escapes, unsigned integers, named values and lists, bindings and count expressions. Patches are limited to 16 KiB, 32 layers including base and 256 visible nodes. No JavaScript, shell operations, arbitrary expressions or file access are exposed to FIS. Treat stdin and local files as trusted developer input.
 
 ## Optional local model
 
-The default mode is fully offline. If you already run Ollama locally, choose an installed local model and start the application with `--ollama MODEL_NAME`. Press Space and choose **Ask your Ollama model**. Try “Show three two-hour focus blocks”, then “Hide the count”. Close any built-in panel first. No model is installed or downloaded automatically.
+The default mode is fully offline. If you already run Ollama locally, choose an installed local model and start the application with `--ollama MODEL_NAME`. Press Space and choose **Ask your Ollama model**. Try “Show the three largest files” in Files or “Show three two-hour focus blocks” in Calendar, then “Hide the count”. Close any built-in panel first. No model is installed or downloaded automatically.
 
-The app sends the prompt, a fixed FIS guide and the previous assistant definition to the local Ollama API at 127.0.0.1 port 11434. Proxy use and redirects are disabled. Verify the model runs locally in your Ollama configuration. Calendar event data is resolved in the app and is never added to the prompt automatically. The adapter waits for one completed response on a worker thread. It allows a single scoped assistant panel and an optional grid highlight. It rejects stale replies, invalid output and changes outside that scope. Event creation requires explicit user action. The adapter has a protocol test with a loopback stand-in. Actual model output quality remains unverified.
+The app sends the prompt, a fixed FIS guide and the previous assistant definition to the local Ollama API at 127.0.0.1 port 11434. Proxy use and redirects are disabled. Verify the model runs locally in your Ollama configuration. The app resolves each data binding locally. It never automatically includes file contents, directory listings, paths or calendar entries in the model prompt. The adapter waits for one completed response on a worker thread. It allows a single scoped assistant panel and an optional grid highlight. It rejects stale replies, invalid output and changes outside that scope. Event creation requires explicit user action. The adapter has a protocol test with a loopback stand-in. Actual model output quality remains unverified.
 
 ## Architecture and verification
 
 - `crates/fis` owns parsing, stream framing, ordered layer resolution and immutable candidate snapshots.
 - `crates/ui` owns the winit host, Vello/wgpu rendering, Parley text measurement and glyph shaping, Taffy box layout and PNG readback.
-- `apps/calendar` owns calendar state, domain actions, schema, bindings, views and the optional Ollama adapter. Its bundled FIS files can be replaced with `--base FILE` or augmented with repeated `--patch FILE` arguments.
+- [`crates/components`](crates/components/src/schema.rs) compiles typed layouts and publishes each validated transaction in one step. It shares the window frame, toolbar slot, dock, responsive workspace, panel renderer, model adapter and launch options.
+- [Calendar](apps/calendar/src/sheet.rs) and [Files](apps/files/src/sheet.rs) implement `Schema`. A new client supplies its navigation binding, toolbar actions, sidebar, primary content and feed types. The client converts each requested feed to `FeedData` with a typed row action. The shared renderer counts before applying the list limit and resolves a shared metric and list feed only once. Both clients accept `--base FILE` and repeated `--patch FILE` arguments.
 - The renderer redraws a scene on requests and caches shaped labels. Partial GPU updates and general-purpose widget reconciliation remain open. This milestone is a client prototype. Smithay integration, compositor blur, accessibility semantics, full text editing, mobile platform packaging and hardware performance testing remain future work.
 
 ```sh
@@ -94,9 +146,10 @@ cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo test --locked -p folio-components loopback_protocol -- --ignored
-cargo build --release --locked
+cargo build --release --locked --workspace
 ./scripts/check-render.sh
 ./target/release/folio-calendar --once --window --focus
+./target/release/folio-files --once --window --images
 ```
 
-The loopback test requires permission to bind a temporary local socket. The render script checks distinct layouts and compares the initial and restored PNGs byte for byte on the same machine. It writes to target/render-check. The last command presents one frame and exits. Use `--snapshot output.png --size 390x844 --focus` to inspect a narrow layout. Font selection and GPU output can vary between hosts.
+The loopback test requires permission to bind a temporary local socket. The render script checks distinct layouts and compares the initial and restored PNGs byte for byte on the same machine. It writes to target/render-check. Each `--once` command presents one frame and exits. GPU rasterisation can occasionally differ by one pixel, so the tests also compare the resolved layouts independently of the GPU. Use `--snapshot output.png --size 390x844 --focus` to inspect a narrow layout. Font selection and GPU output can vary between hosts.

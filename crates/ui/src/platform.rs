@@ -17,6 +17,7 @@ use winit::{
 
 pub enum Input {
     Click(Point),
+    Scroll(f64),
     Key(Key),
     Patch(String),
     Reply(Result<String>),
@@ -32,6 +33,8 @@ pub enum Command {
     Task(Box<dyn FnOnce() -> Result<String> + Send>),
 }
 pub trait App {
+    /// A background worker may request a fresh frame without owning a window.
+    fn set_redraw(&mut self, _redraw: Box<dyn Fn() + Send>) {}
     fn draw(&mut self, canvas: &mut Canvas, width: f64, height: f64);
     fn input(&mut self, event: Input) -> Command;
 }
@@ -191,6 +194,14 @@ impl<A: App> ApplicationHandler<Input> for Host<A> {
         if self.graphics.is_none() {
             match Graphics::new(el, &self.title, self.size, self.decorated) {
                 Ok(g) => {
+                    if !self.once {
+                        let window = Arc::downgrade(&g.window);
+                        self.app.set_redraw(Box::new(move || {
+                            if let Some(w) = window.upgrade() {
+                                w.request_redraw()
+                            }
+                        }));
+                    }
                     g.window.request_redraw();
                     self.graphics = Some(g)
                 }
@@ -228,6 +239,16 @@ impl<A: App> ApplicationHandler<Input> for Host<A> {
                         .map(CursorIcon::from)
                         .unwrap_or_default();
                     g.window.set_cursor(cursor)
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                use winit::event::MouseScrollDelta;
+                let rows = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => f64::from(y),
+                    MouseScrollDelta::PixelDelta(p) => p.y / (scale * 48.),
+                };
+                if rows != 0. {
+                    self.input(el, Input::Scroll(-rows))
                 }
             }
             WindowEvent::MouseInput {

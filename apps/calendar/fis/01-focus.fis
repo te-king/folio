@@ -5,7 +5,7 @@
     title: "Focus time";
   }
   @create metric#total in #focus {
-    label: "Open blocks";
+    label: "Open blocks"; singular: "Open block";
     value: count($gaps);
   }
   @create list#slots in #focus {

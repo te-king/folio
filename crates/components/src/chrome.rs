@@ -362,24 +362,49 @@ fn dock<A>(u: &mut Ui<A>, s: Rect, active: bool, icon: &str, ask_action: A) {
     );
 }
 
-pub struct PanelContent<'a, A> {
-    pub metric: Option<usize>,
-    pub rows: Vec<(String, String, A)>,
-    pub row_icon: &'static str,
+/// A feed can have many items. Count all of them, but format only rows
+/// requested by the visible list. Each action stays in the host's type.
+pub struct FeedData<A> {
+    count: usize,
+    rows: Vec<(String, String, A)>,
+    icon: &'static str,
+}
+impl<A> FeedData<A> {
+    pub fn new<T>(
+        items: impl ExactSizeIterator<Item = T>,
+        limit: usize,
+        icon: &'static str,
+        make_row: impl FnMut(T) -> (String, String, A),
+    ) -> Self {
+        Self {
+            count: items.len(),
+            rows: items.take(limit).map(make_row).collect(),
+            icon,
+        }
+    }
+}
+pub struct PanelControls<'a, A> {
     pub compact: Option<(bool, A)>,
     pub dismiss: A,
     pub page: &'a mut usize,
     pub turn: fn(i32) -> A,
 }
-pub fn panel<A: Copy, F>(
+pub fn panel<A: Copy, F: Copy + Eq>(
     u: &mut Ui<A>,
     r: Rect,
     stacked: bool,
     panel: &crate::Panel<F>,
-    state: PanelContent<A>,
+    state: PanelControls<A>,
+    mut resolve: impl FnMut(F, usize) -> FeedData<A>,
 ) {
-    let mut rows = state.rows;
-    rows.truncate(panel.list.as_ref().map_or(0, |l| l.0));
+    let list = panel.list.map(|(limit, feed)| (feed, resolve(feed, limit)));
+    let metric = panel.metric.as_ref().map(|(_, feed)| match &list {
+        Some((f, data)) if f == feed => data.count,
+        _ => resolve(*feed, 0).count,
+    });
+    let (row_icon, rows) = list
+        .map(|(_, data)| (data.icon, data.rows))
+        .unwrap_or_default();
     u.c.fill(r, 0., rgb(0xf8f9fd));
     u.c.border(r, 0., 1., rgb(LINE));
     let left = r.x0 + 12.;
@@ -412,7 +437,12 @@ pub fn panel<A: Copy, F>(
         state.dismiss,
     );
     let mut y = r.y0 + hi;
-    if let (Some((label, _)), Some(count)) = (&panel.metric, state.metric) {
+    if let (Some((label, _)), Some(count)) = (&panel.metric, metric) {
+        let label = if count == 1 {
+            panel.singular.as_ref().unwrap_or(label)
+        } else {
+            label
+        };
         let h = if stacked { 22. } else { 48. };
         u.c.fill(rect(left, y, r.width() - 24., h), 7., rgb(0xdff3ec));
         u.text(
@@ -496,7 +526,7 @@ pub fn panel<A: Copy, F>(
             )
         }
         u.c.icon(
-            state.row_icon,
+            row_icon,
             Point::new(b.x1 - 9., b.center().y),
             17.,
             rgb(0x378976),

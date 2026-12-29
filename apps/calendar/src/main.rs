@@ -259,6 +259,7 @@ impl CalendarApp {
 impl App for CalendarApp {
     fn input(&mut self, event: Input) -> Command {
         match event {
+            Input::Scroll(_) => {}
             Input::Click(p) => {
                 if let Some((_, a)) = self.hits.iter().rev().find(|(r, _)| r.contains(p)).copied() {
                     self.hits.clear();

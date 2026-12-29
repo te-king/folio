@@ -1,0 +1,397 @@
+mod model;
+mod previews;
+mod sheet;
+mod storage;
+mod view;
+
+use anyhow::{Result, bail};
+use folio_components::{Launch, agent::Assistant, chrome::WindowAction};
+use folio_ui::{App, Canvas, Command, Input, Key, NamedKey, Rect};
+use model::{Browser, Location};
+use previews::Previews;
+use sheet::{Feed, Interface, Place, View};
+use std::path::Path;
+use storage::{Kind, Source};
+
+#[derive(Clone, Copy)]
+enum Action {
+    Window(WindowAction),
+    Back,
+    Forward,
+    Up,
+    Place(Place),
+    Pin(usize),
+    Refresh,
+    View(View),
+    Select(usize),
+    Open(usize),
+    ClearSelection,
+    Zoom(usize),
+    Scroll(isize),
+    Ask,
+    Prompt,
+    Search,
+    ClearSearch,
+    Submit,
+    Cancel,
+    Images,
+    Largest,
+    Compact,
+    Dismiss,
+    Page(i32),
+}
+enum Overlay {
+    None,
+    Assistant,
+    Prompt(String),
+    Inspect { index: usize, text: Option<String> },
+}
+struct Files {
+    data: Browser,
+    ui: Interface,
+    hits: Vec<(Rect, Action)>,
+    desktop: bool,
+    previews: Previews,
+    assistant: Assistant,
+    overlay: Overlay,
+    notice: String,
+    searching: bool,
+    panel_page: usize,
+    viewport: Viewport,
+}
+struct Viewport {
+    first: usize,
+    columns: usize,
+    rows: usize,
+    wheel: f64,
+    follow: bool,
+}
+impl Default for Viewport {
+    fn default() -> Self {
+        Self {
+            first: 0,
+            columns: 1,
+            rows: 1,
+            wheel: 0.,
+            follow: true,
+        }
+    }
+}
+impl Viewport {
+    fn layout(&mut self, columns: usize, rows: usize, ids: &[usize], selected: Option<usize>) {
+        if self.columns != columns || self.rows != rows {
+            self.follow = true;
+        }
+        self.columns = columns;
+        self.rows = rows;
+        if self.follow
+            && let Some(i) = ids.iter().position(|&id| Some(id) == selected)
+        {
+            let row = i / columns;
+            self.first = self.first.clamp(row.saturating_sub(rows - 1), row);
+        }
+        self.follow = false;
+        self.first = self
+            .first
+            .min(ids.len().div_ceil(columns).saturating_sub(rows));
+    }
+}
+impl Files {
+    fn new(base: &str, source: Source, desktop: bool) -> Result<Self> {
+        Ok(Self {
+            ui: Interface::new(base)?,
+            data: Browser::new(source)?,
+            desktop,
+            hits: vec![],
+            previews: Previews::default(),
+            assistant: Assistant::default(),
+            overlay: Overlay::None,
+            notice: String::new(),
+            searching: false,
+            panel_page: 0,
+            viewport: Viewport::default(),
+        })
+    }
+    fn patch(&mut self, source: &str) -> Result<()> {
+        self.ui.apply(source)?;
+        self.panel_page = 0;
+        eprintln!("Layers: {}", self.ui.layers());
+        Ok(())
+    }
+    fn reset_view(&mut self) {
+        self.viewport = Viewport::default();
+        self.previews.invalidate();
+        self.panel_page = 0;
+        self.searching = false;
+        self.overlay = Overlay::None;
+    }
+    fn perform(&mut self, a: Action) -> Result<Command> {
+        match a {
+            Action::Window(w) => return Ok(w.command()),
+            Action::Back | Action::Forward => {
+                self.data.history(matches!(a, Action::Back))?;
+                self.reset_view();
+            }
+            Action::Up | Action::Pin(_) | Action::Place(_) | Action::Refresh => {
+                let target = match a {
+                    Action::Place(p) => self.data.place(p),
+                    Action::Pin(i) => self.data.pins.get(i).cloned(),
+                    Action::Refresh => Some(self.data.location.clone()),
+                    _ => self.data.location.parent(),
+                };
+                if let Some(location) = target {
+                    self.data.visit(location)?;
+                    self.reset_view();
+                }
+            }
+            Action::View(view) => self.data.view = view,
+            Action::Zoom(n) => self.data.zoom = n.min(4),
+            Action::Scroll(n) => self.viewport.first = self.viewport.first.saturating_add_signed(n),
+            Action::Select(i) => {
+                self.searching = false;
+                self.data.selection = Some(i);
+                self.viewport.follow = true;
+            }
+            Action::ClearSelection => {
+                self.searching = false;
+                self.data.selection = None
+            }
+            Action::Open(index) => {
+                if let Some(e) = self.data.open(index)? {
+                    let text = if e.kind == Kind::Text {
+                        self.data
+                            .source
+                            .read(&e.path, 256 * 1024)
+                            .ok()
+                            .and_then(|b| String::from_utf8(b).ok())
+                    } else {
+                        None
+                    };
+                    self.overlay = Overlay::Inspect { index, text };
+                    self.searching = false;
+                    self.viewport.follow = true;
+                } else {
+                    self.reset_view()
+                }
+            }
+            Action::Ask => {
+                self.searching = false;
+                self.overlay = Overlay::Assistant
+            }
+            Action::Prompt => self.overlay = Overlay::Prompt(String::new()),
+            Action::Search => {
+                self.overlay = Overlay::None;
+                self.searching = true
+            }
+            Action::ClearSearch => {
+                self.data.query.clear();
+                self.searching = false;
+                self.viewport.first = 0;
+                self.panel_page = 0
+            }
+            Action::Submit => {
+                if let Overlay::Prompt(prompt) = &self.overlay {
+                    let cmd = self.assistant.request(&self.ui, sheet::GUIDE, prompt)?;
+                    self.overlay = Overlay::None;
+                    return Ok(cmd);
+                }
+                self.searching = false;
+                self.overlay = Overlay::None;
+            }
+            Action::Cancel => self.overlay = Overlay::None,
+            Action::Images | Action::Largest | Action::Dismiss => {
+                let target = match a {
+                    Action::Images => Some(("images", sheet::IMAGES)),
+                    Action::Largest => Some(("largest", sheet::LARGEST)),
+                    _ => None,
+                };
+                self.ui.panel(target, Some(("images", "compact")))?;
+                self.panel_page = 0;
+                self.overlay = Overlay::None;
+            }
+            Action::Compact => {
+                if self.ui.has("images") {
+                    self.patch(if self.ui.has("compact") {
+                        sheet::RESTORE
+                    } else {
+                        sheet::COMPACT
+                    })?;
+                }
+                self.overlay = Overlay::None;
+            }
+            Action::Page(delta) => {
+                self.panel_page = self.panel_page.saturating_add_signed(delta as isize)
+            }
+        }
+        Ok(Command::Redraw)
+    }
+    fn move_selection(&mut self, delta: isize) -> Option<Action> {
+        let ids = self.data.feed(Feed::Entries);
+        let last = ids.len().checked_sub(1)?;
+        let index = ids
+            .iter()
+            .position(|i| Some(*i) == self.data.selection)
+            .map_or(0, |i| i.saturating_add_signed(delta).min(last));
+        Some(Action::Select(ids[index]))
+    }
+    fn key(&mut self, k: Key) -> Option<Action> {
+        use NamedKey::*;
+        let field = match &mut self.overlay {
+            Overlay::Prompt(s) => Some(s),
+            Overlay::Inspect { .. } | Overlay::Assistant => {
+                return match k {
+                    Key::Named(Escape | Enter | Space) => Some(Action::Cancel),
+                    _ => None,
+                };
+            }
+            Overlay::None if self.searching => Some(&mut self.data.query),
+            _ => None,
+        };
+        if let Some(text) = field {
+            match k {
+                Key::Named(Escape) => {
+                    return Some(if self.searching {
+                        Action::ClearSearch
+                    } else {
+                        Action::Cancel
+                    });
+                }
+                Key::Named(Enter) => return Some(Action::Submit),
+                Key::Named(Backspace) => {
+                    text.pop();
+                }
+                Key::Named(Space) if text.chars().count() < 120 => text.push(' '),
+                Key::Character(t) => text.extend(
+                    t.chars()
+                        .filter(|c| !c.is_control())
+                        .take(120usize.saturating_sub(text.chars().count())),
+                ),
+                _ => return None,
+            }
+            if self.searching {
+                self.data.selection = None;
+                self.viewport.first = 0;
+                self.panel_page = 0;
+            }
+            return None;
+        }
+        Some(match k {
+            Key::Named(Space) => Action::Ask,
+            Key::Named(Enter) => Action::Open(self.data.selection?),
+            Key::Named(ArrowLeft) => return self.move_selection(-1),
+            Key::Named(ArrowRight) => return self.move_selection(1),
+            Key::Named(ArrowUp) => return self.move_selection(-(self.viewport.columns as isize)),
+            Key::Named(ArrowDown) => return self.move_selection(self.viewport.columns as isize),
+            Key::Named(PageDown) => Action::Scroll(self.viewport.rows as isize),
+            Key::Named(PageUp) => Action::Scroll(-(self.viewport.rows as isize)),
+            Key::Named(Backspace) => Action::Up,
+            Key::Named(F5) => Action::Refresh,
+            Key::Named(Escape) if !self.data.query.is_empty() => Action::ClearSearch,
+            Key::Named(Escape) if self.ui.layout.panel.is_some() => Action::Dismiss,
+            Key::Named(Escape) => Action::ClearSelection,
+            Key::Character(t) => match t.as_str() {
+                "/" => Action::Search,
+                "g" => Action::View(View::Grid),
+                "l" => Action::View(View::List),
+                "i" => Action::Images,
+                "c" => Action::Compact,
+                "b" => Action::Largest,
+                "[" => Action::Back,
+                "]" => Action::Forward,
+                "+" | "=" => Action::Zoom(self.data.zoom + 1),
+                "-" => Action::Zoom(self.data.zoom.saturating_sub(1)),
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+    fn dispatch(&mut self, event: Input) -> Result<Command> {
+        let action = match event {
+            Input::Click(p) => self
+                .hits
+                .iter()
+                .rev()
+                .find(|(r, _)| r.contains(p))
+                .map(|(_, a)| *a),
+            Input::Key(k) => self.key(k),
+            Input::Scroll(delta) if matches!(self.overlay, Overlay::None) => {
+                self.viewport.wheel += delta;
+                let steps = self.viewport.wheel.trunc();
+                self.viewport.wheel -= steps;
+                Some(Action::Scroll(steps as isize))
+            }
+            Input::Scroll(_) => None,
+            Input::Patch(s) => {
+                self.patch(&s)?;
+                None
+            }
+            Input::Reply(reply) => {
+                self.assistant.receive(&mut self.ui, reply)?;
+                self.panel_page = 0;
+                None
+            }
+        };
+        if let Some(a) = action {
+            self.perform(a)
+        } else {
+            Ok(Command::Redraw)
+        }
+    }
+}
+impl App for Files {
+    fn set_redraw(&mut self, redraw: Box<dyn Fn() + Send>) {
+        self.previews.start(self.data.source.clone(), redraw)
+    }
+    fn draw(&mut self, c: &mut Canvas, w: f64, h: f64) {
+        view::paint(self, c, w, h)
+    }
+    fn input(&mut self, event: Input) -> Command {
+        self.notice.clear();
+        let result = self.dispatch(event);
+        self.hits.clear();
+        result.unwrap_or_else(|e| {
+            self.notice = format!("{e:#}");
+            Command::Redraw
+        })
+    }
+}
+fn main() -> Result<()> {
+    let mut root = None;
+    let mut view = View::Grid;
+    let mut query = String::new();
+    let Some(launch) = Launch::parse(
+        sheet::BASE,
+        "folio-files [--root DIR] [--list] [--query TEXT] [--images [--compact] | --largest]",
+        |key, value, patches| {
+            match key {
+                "--root" => root = Some(value()?),
+                "--list" => view = View::List,
+                "--query" => query = value()?,
+                "--images" => patches.push(sheet::IMAGES.into()),
+                "--largest" => patches.push(sheet::LARGEST.into()),
+                "--compact" => patches.push(sheet::COMPACT.into()),
+                _ => bail!("unknown option: {key}"),
+            }
+            Ok(())
+        },
+    )?
+    else {
+        return Ok(());
+    };
+    let source = if let Some(path) = root {
+        Source::disk(Path::new(&path))?
+    } else {
+        Source::Demo
+    };
+    let mut app = Files::new(&launch.base, source, launch.desktop)?;
+    app.assistant.model = launch.model.clone();
+    app.data.view = view;
+    if !query.is_empty() {
+        app.data.selection = None;
+        app.data.query = query;
+    }
+    launch.start(app, "Folio Files", Files::patch)
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,12 @@
+@layer quickLook {
+  @create panel#summary in #workspace { title: "Quick look"; }
+  @create metric#total in #summary {
+    label: "Visible items";
+    singular: "Visible item";
+    value: count($items);
+  }
+  @create list#first in #summary {
+    items: $items;
+    limit: 3;
+  }
+}

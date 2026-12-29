@@ -1,0 +1,6 @@
+@layer images {
+  #grid { highlight: $images; }
+  @create panel#photos in #workspace { title: "Images"; }
+  @create metric#total in #photos { label: "Images"; singular: "Image"; value: count($images); }
+  @create list#matches in #photos { items: $images; limit: 6; }
+}

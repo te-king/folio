@@ -27,54 +27,37 @@ pub(super) fn panel(
         })
         .collect();
     events.sort_by_key(|(_, e)| (e.slot.date, e.slot.hour));
-    let mut rows = vec![];
-    if let Some((limit, feed)) = panel.list {
-        match feed {
-            Feed::Gaps => {
-                for &s in gaps.iter().take(limit) {
-                    rows.push((
-                        s.date.format("%a, %b %-d").to_string(),
-                        s.label(),
-                        Action::New(s),
-                    ));
-                }
-            }
-            Feed::Events => {
-                for &(id, e) in events.iter().take(limit) {
-                    rows.push((
-                        e.title.clone(),
-                        format!(
-                            "{} · {}",
-                            e.slot.date.format("%a %-d"),
-                            crate::model::hour(e.slot.hour)
-                        ),
-                        Action::Inspect(id),
-                    ));
-                }
-            }
-        }
-    }
 
     chrome::panel(
         u,
         r,
         stacked,
         panel,
-        PanelContent {
-            metric: panel.metric.as_ref().map(|(_, feed)| match feed {
-                Feed::Events => events.len(),
-                Feed::Gaps => gaps.len(),
-            }),
-            rows,
-            row_icon: if matches!(panel.list, Some((_, Feed::Gaps))) {
-                "M12 5V19M5 12H19"
-            } else {
-                NEXT
-            },
+        PanelControls {
             compact: (panel.owner == "focus").then_some((state.compact, Action::Compact)),
             dismiss: Action::Dismiss,
             page: state.page,
             turn: Action::Page,
+        },
+        |feed, limit| match feed {
+            Feed::Gaps => FeedData::new(gaps.iter(), limit, "M12 5V19M5 12H19", |&s| {
+                (
+                    s.date.format("%a, %b %-d").to_string(),
+                    s.label(),
+                    Action::New(s),
+                )
+            }),
+            Feed::Events => FeedData::new(events.iter(), limit, NEXT, |&(id, e)| {
+                (
+                    e.title.clone(),
+                    format!(
+                        "{} · {}",
+                        e.slot.date.format("%a %-d"),
+                        crate::model::hour(e.slot.hour)
+                    ),
+                    Action::Inspect(id),
+                )
+            }),
         },
     );
 }

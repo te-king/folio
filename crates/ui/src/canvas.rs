@@ -270,3 +270,36 @@ mod tests {
         assert_eq!(canvas.fitted("hi", 14, false, 1., false), "");
     }
 }
+
+/// A reusable RGBA image. The scene keeps the backing blob alive.
+#[derive(Clone)]
+pub struct Bitmap(vello::peniko::ImageData);
+impl Bitmap {
+    pub fn new(width: u32, height: u32, rgba: Vec<u8>) -> Option<Self> {
+        use vello::peniko::{ImageAlphaType, ImageData, ImageFormat};
+        let format = ImageFormat::Rgba8;
+        if width == 0 || height == 0 || format.size_in_bytes(width, height)? != rgba.len() {
+            return None;
+        }
+        Some(Self(ImageData {
+            data: rgba.into(),
+            format,
+            alpha_type: ImageAlphaType::Alpha,
+            width,
+            height,
+        }))
+    }
+}
+impl Canvas {
+    pub fn image(&mut self, r: Rect, bitmap: &Bitmap, radius: f64, cover: bool) {
+        let img = &bitmap.0;
+        let (w, h) = (f64::from(img.width), f64::from(img.height));
+        let (sx, sy) = (r.width() / w, r.height() / h);
+        let scale = if cover { sx.max(sy) } else { sx.min(sy) };
+        self.clip(r, radius);
+        let pos = r.center().to_vec2() - vello::kurbo::Vec2::new(w, h) * scale * 0.5;
+        self.scene
+            .draw_image(img, Affine::translate(pos) * Affine::scale(scale));
+        self.end_clip();
+    }
+}

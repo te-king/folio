@@ -3,7 +3,7 @@
     title: "Agenda";
   }
   @create metric#meetings in #agenda {
-    label: "Events";
+    label: "Events"; singular: "Event";
     value: count($visibleEvents);
   }
   @create list#schedule in #agenda {

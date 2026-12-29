@@ -7,7 +7,9 @@ pub trait Schema: Sized {
     type Tool;
     type Sidebar;
     type Body;
-    type Feed: Copy;
+    type Feed: Copy + Eq;
+    /// Every app exposes its current visible collection as $items.
+    const ITEMS: Self::Feed;
     const NAVIGATION: &'static str;
     const CONTENT: &'static str;
     fn tool(name: &str) -> Result<Self::Tool>;
@@ -21,6 +23,7 @@ pub struct Panel<F> {
     pub owner: String,
     pub title: String,
     pub metric: Option<(String, F)>,
+    pub singular: Option<String>,
     pub list: Option<(usize, F)>,
 }
 #[derive(Debug, PartialEq)]
@@ -86,6 +89,10 @@ fn label(n: &Node, k: &str) -> Result<String> {
 }
 
 fn compile<S: Schema>(tree: &Tree) -> Result<Layout<S>> {
+    let resolve_feed = |name: &str| match name {
+        "items" => Ok(S::ITEMS),
+        _ => S::feed(name),
+    };
     // Tree::resolve guarantees one root and parent-before-child ordering.
     let window = tree.nodes().next().context("missing window")?;
     ensure!(window.kind == "window", "expected window");
@@ -139,17 +146,20 @@ fn compile<S: Schema>(tree: &Tree) -> Result<Layout<S>> {
         ensure!(panel.is_none(), "only one side panel fits");
         ensure!(p.owner != "base", "panels must be dismissible layers");
         properties(p, &["title"], &[])?;
-        let (mut metric, mut list) = (None, None);
+        let (mut metric, mut list, mut singular) = (None, None, None);
         for child in tree.children(&p.id) {
             children(child, &[])?;
             match child.kind.as_str() {
                 "metric" => {
-                    properties(child, &["label", "value"], &[])?;
+                    properties(child, &["label", "value"], &["singular"])?;
+                    if child.props.contains_key("singular") {
+                        singular = Some(label(child, "singular")?);
+                    }
                     ensure!(metric.is_none(), "duplicate panel metric");
                     let Value::Count(feed) = &child.props["value"] else {
                         bail!("expected count binding")
                     };
-                    metric = Some((label(child, "label")?, S::feed(feed)?));
+                    metric = Some((label(child, "label")?, resolve_feed(feed)?));
                 }
                 "list" => {
                     properties(child, &["items", "limit"], &[])?;
@@ -157,7 +167,7 @@ fn compile<S: Schema>(tree: &Tree) -> Result<Layout<S>> {
                     let Value::Number(limit @ 1..=10) = child.props["limit"] else {
                         bail!("limit must be 1 to 10")
                     };
-                    list = Some((limit as usize, S::feed(binding(child, "items")?)?));
+                    list = Some((limit as usize, resolve_feed(binding(child, "items")?)?));
                 }
                 kind => bail!("unsupported panel child {kind}"),
             }
@@ -166,6 +176,7 @@ fn compile<S: Schema>(tree: &Tree) -> Result<Layout<S>> {
             title: label(p, "title")?,
             owner: p.owner.clone(),
             metric,
+            singular,
             list,
         });
     }

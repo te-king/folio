@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/fis", "crates/ui", "apps/calendar", "crates/components"]
+members = ["crates/fis", "crates/ui", "apps/calendar", "apps/files", "crates/components"]
 default-members = ["apps/calendar"]
 
 [workspace.package]

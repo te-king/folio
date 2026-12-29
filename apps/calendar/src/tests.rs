@@ -198,3 +198,15 @@ fn delayed_agent_cannot_overwrite_a_newer_layout() {
     assert!(a.ui.layout.panel.is_none());
     assert!(a.notice.contains("stale"));
 }
+
+#[test]
+fn portable_panel_binds_to_visible_items() -> Result<()> {
+    let mut a = app();
+    a.patch(include_str!("../../../examples/quick-look.fis"))?;
+    let panel = a.ui.layout.panel.as_ref().unwrap();
+    assert_eq!(panel.metric.as_ref().unwrap().1, Feed::Events);
+    assert_eq!(panel.list, Some((3, Feed::Events)));
+    a.patch("@drop quickLook;")?;
+    assert_eq!(a.ui.layout, app().ui.layout);
+    Ok(())
+}
