@@ -139,20 +139,15 @@ impl FormState {
 }
 
 impl<S: Schema> Interface<S> {
-    pub fn is_form_target(&self, id: NodeId) -> bool {
-        self.layout
-            .panel
-            .as_ref()
-            .is_some_and(|p| self.forms.access.target(p, id).is_some())
+    pub(crate) fn form_target(&self, id: NodeId) -> Option<Target> {
+        self.forms.access.target(self.layout.panel.as_ref()?, id)
     }
-    pub fn form_access(
+    pub(crate) fn form_access(
         &mut self,
+        target: Target,
         request: &ActionRequest,
     ) -> Result<Option<Invocation<S::Intent>>> {
         let Some(panel) = self.layout.panel.as_ref() else {
-            return Ok(None);
-        };
-        let Some(target) = self.forms.access.target(panel, request.target_node) else {
             return Ok(None);
         };
         let index = match target {

@@ -786,3 +786,149 @@ fn paged_panel_clamps_the_page_and_keeps_row_actions_after_resize() -> Result<()
 }
 
 mod retained;
+
+#[test]
+fn native_edit_requests_expire_on_leaving_search() {
+    use folio_components::Answer;
+    use folio_ui::accesskit::{Action as A, ActionData, ActionRequest, TreeId};
+    let mut c = Canvas::default();
+    let mut render = |a: &mut Files| {
+        c.clear();
+        a.draw(&mut c, 1280., 800.);
+        c.access
+            .tree("Files", folio_ui::rect(0., 0., 1280., 800.), 1.)
+    };
+    for exit in [NamedKey::Enter, NamedKey::Escape] {
+        let mut a = app();
+        a.perform(Action::Form).unwrap();
+        press(&mut a, Key::Character("/".into()));
+        let old = render(&mut a).focus;
+        let stale = || {
+            Input::Access(ActionRequest {
+                action: A::SetValue,
+                target_tree: TreeId::ROOT,
+                target_node: old,
+                data: Some(ActionData::Value("stale".into())),
+            })
+        };
+        press(&mut a, Key::Named(exit));
+        press(&mut a, Key::Named(NamedKey::Tab));
+        press(&mut a, Key::Character("draft".into()));
+        let form = render(&mut a);
+        assert!(!form.nodes.iter().any(|(id, _)| *id == old));
+        a.input(stale());
+        assert_eq!(a.ui.answer("pattern"), Some(Answer::Text("draft".into())));
+        assert_eq!(a.ui.forms.focused_id(), Some("pattern"));
+        press(&mut a, Key::Named(NamedKey::Escape));
+        press(&mut a, Key::Character("/".into()));
+        assert_ne!(render(&mut a).focus, old);
+        a.input(stale());
+        assert!(a.data.query.is_empty());
+    }
+}
+
+#[test]
+fn accessible_preview_includes_file_content_and_metadata() {
+    use folio_ui::accesskit::Role;
+    let mut a = app();
+    let i = a
+        .data
+        .entries
+        .iter()
+        .position(|e| e.name == "Brief.md")
+        .unwrap();
+    a.perform(Action::Open(i)).unwrap();
+    let mut c = Canvas::default();
+    a.draw(&mut c, 1280., 800.);
+    let tree = c
+        .access
+        .tree("Files", folio_ui::rect(0., 0., 1280., 800.), 1.);
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|(_, n)| n.role() == Role::Dialog && n.label() == Some("Brief.md"))
+    );
+    for text in ["Spring launch", "Deliverables", &a.data.entries[i].size()] {
+        assert!(
+            tree.nodes
+                .iter()
+                .any(|(_, n)| n.value().is_some_and(|s| s.contains(text))),
+            "missing {text}"
+        );
+    }
+}
+
+#[test]
+fn title_drag_preserves_files_targets_until_redraw() {
+    let mut a = app();
+    let mut c = Canvas::default();
+    a.draw(&mut c, 1280., 800.);
+    let bar = a
+        .hits
+        .iter()
+        .find(|(_, act)| matches!(act, Action::Window(WindowAction::Drag)))
+        .unwrap()
+        .0;
+    let back = a
+        .hits
+        .iter()
+        .find(|(_, act)| matches!(act, Action::Back))
+        .unwrap()
+        .0;
+    assert!(matches!(
+        a.input(Input::Click(folio_ui::Point::new(
+            bar.x0 + 12.,
+            bar.center().y
+        ))),
+        Command::Drag
+    ));
+    a.input(Input::Activate(back));
+    assert_eq!(a.data.location.name(), "Studio");
+}
+
+#[test]
+fn accessibility_focus_can_leave_inline_search_but_cannot_cross_a_modal() {
+    use folio_components::Answer;
+    use folio_ui::accesskit::{Action as A, ActionData, ActionRequest, TreeId};
+    let mut a = app();
+    a.perform(Action::Form).unwrap();
+    a.perform(Action::Search).unwrap();
+    let mut c = Canvas::default();
+    a.draw(&mut c, 1200., 800.);
+    let tree = c
+        .access
+        .tree("Files", folio_ui::rect(0., 0., 1200., 800.), 1.);
+    let field = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("Name contains"))
+        .unwrap()
+        .0;
+    let set = |target_node, value: &str| {
+        Input::Access(ActionRequest {
+            target_tree: TreeId::ROOT,
+            target_node,
+            action: A::SetValue,
+            data: Some(ActionData::Value(value.into())),
+        })
+    };
+    a.input(set(tree.focus, "jpg"));
+    assert_eq!(a.data.query, "jpg");
+    a.input(set(field, "fern"));
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(a.ui.forms.focused_id(), Some("pattern"));
+    assert!(matches!(a.input(set(tree.focus, "old")), Command::Ignore));
+    a.perform(Action::Prompt).unwrap();
+    c.clear();
+    a.draw(&mut c, 1200., 800.);
+    let prompt = c
+        .access
+        .tree("Files", folio_ui::rect(0., 0., 1200., 800.), 1.);
+    assert!(matches!(a.input(set(field, "hidden")), Command::Ignore));
+    a.input(set(prompt.focus, "largest files"));
+    assert!(matches!(&a.overlay, Overlay::Prompt(text, _) if text == "largest files"));
+    a.perform(Action::Cancel).unwrap();
+    assert!(matches!(a.input(set(prompt.focus, "old")), Command::Ignore));
+    assert_eq!(a.ui.answer("pattern"), Some(Answer::Text("fern".into())));
+    assert_eq!(a.data.query, "jpg");
+}

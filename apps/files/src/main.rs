@@ -5,7 +5,9 @@ mod storage;
 mod view;
 
 use anyhow::Result;
-use folio_components::{Launch, Preset, agent::Assistant, chrome::WindowAction};
+use folio_components::{
+    HitMap, InputScope, Launch, Preset, Route, agent::Assistant, chrome::WindowAction,
+};
 use folio_ui::{App, Canvas, Command, Edit, Input, Key, NamedKey, Rect, TextEditor};
 use model::{Browser, Location};
 use previews::Previews;
@@ -45,20 +47,19 @@ enum Action {
 enum Overlay {
     None,
     Assistant,
-    Prompt(String),
+    Prompt(String, TextEditor),
+    Search(TextEditor),
     Inspect { index: usize, text: Option<String> },
 }
 struct Files {
     data: Browser,
     ui: Interface,
-    hits: Vec<(Rect, Action)>,
+    hits: HitMap<Action>,
     desktop: bool,
     previews: Previews,
     assistant: Assistant,
     overlay: Overlay,
-    editor: TextEditor,
     notice: String,
-    searching: bool,
     panel_page: usize,
     viewport: Viewport,
 }
@@ -105,13 +106,11 @@ impl Files {
             ui: Interface::new(base)?,
             data: Browser::new(source)?,
             desktop,
-            hits: vec![],
+            hits: HitMap::default(),
             previews: Previews::default(),
             assistant: Assistant::default(),
             overlay: Overlay::None,
-            editor: TextEditor::default(),
             notice: String::new(),
-            searching: false,
             panel_page: 0,
             viewport: Viewport::default(),
         })
@@ -126,7 +125,6 @@ impl Files {
         self.viewport = Viewport::default();
         self.previews.invalidate();
         self.panel_page = 0;
-        self.searching = false;
         self.overlay = Overlay::None;
     }
     fn invoke(&mut self, value: Option<folio_components::Invocation<sheet::Intent>>) {
@@ -153,18 +151,15 @@ impl Files {
         self.reset_view();
     }
     fn perform(&mut self, a: Action) -> Result<Command> {
-        if !matches!(a, Action::Control(_) | Action::Scroll(_)) {
-            self.ui.forms.blur()
-        }
-        if matches!(
+        if !matches!(
             a,
-            Action::Prompt | Action::Search | Action::ClearSearch | Action::Cancel
+            Action::Control(_) | Action::Scroll(_) | Action::Window(_)
         ) {
-            self.editor.blur();
+            self.ui.forms.blur()
         }
         match a {
             Action::Control(target) => {
-                self.searching = false;
+                self.overlay = Overlay::None;
                 let value = self.ui.activate(target)?;
                 self.invoke(value);
             }
@@ -189,12 +184,12 @@ impl Files {
             Action::Zoom(n) => self.data.zoom = n.min(4),
             Action::Scroll(n) => self.viewport.first = self.viewport.first.saturating_add_signed(n),
             Action::Select(i) => {
-                self.searching = false;
+                self.overlay = Overlay::None;
                 self.data.selection = Some(i);
                 self.viewport.follow = true;
             }
             Action::ClearSelection => {
-                self.searching = false;
+                self.overlay = Overlay::None;
                 self.data.selection = None
             }
             Action::Open(index) => {
@@ -209,34 +204,26 @@ impl Files {
                         None
                     };
                     self.overlay = Overlay::Inspect { index, text };
-                    self.searching = false;
                     self.viewport.follow = true;
                 } else {
                     self.reset_view()
                 }
             }
-            Action::Ask => {
-                self.searching = false;
-                self.overlay = Overlay::Assistant
-            }
-            Action::Prompt => self.overlay = Overlay::Prompt(String::new()),
-            Action::Search => {
-                self.overlay = Overlay::None;
-                self.searching = true
-            }
+            Action::Ask => self.overlay = Overlay::Assistant,
+            Action::Prompt => self.overlay = Overlay::Prompt(String::new(), TextEditor::default()),
+            Action::Search => self.overlay = Overlay::Search(TextEditor::default()),
             Action::ClearSearch => {
                 self.data.query.clear();
-                self.searching = false;
+                self.overlay = Overlay::None;
                 self.viewport.first = 0;
                 self.panel_page = 0
             }
             Action::Submit => {
-                if let Overlay::Prompt(prompt) = &self.overlay {
+                if let Overlay::Prompt(prompt, _) = &self.overlay {
                     let cmd = self.assistant.request(&self.ui, sheet::GUIDE, prompt)?;
                     self.overlay = Overlay::None;
                     return Ok(cmd);
                 }
-                self.searching = false;
                 self.overlay = Overlay::None;
             }
             Action::Cancel => self.overlay = Overlay::None,
@@ -277,16 +264,18 @@ impl Files {
         Some(Action::Select(ids[index]))
     }
     fn edit(&mut self, edit: Edit) {
-        let text = match &mut self.overlay {
-            Overlay::Prompt(t) => t,
-            Overlay::None if self.searching => &mut self.data.query,
-            Overlay::None => return self.ui.form_edit(edit),
-            _ => return,
-        };
-        if self.editor.apply(text, 120, edit) && self.searching {
-            self.data.selection = None;
-            self.viewport.first = 0;
-            self.panel_page = 0;
+        match &mut self.overlay {
+            Overlay::Prompt(text, editor) => {
+                editor.apply(text, 120, edit);
+            }
+            Overlay::Search(editor) => {
+                if editor.apply(&mut self.data.query, 120, edit) {
+                    self.data.selection = None;
+                    self.viewport.first = 0;
+                    self.panel_page = 0;
+                }
+            }
+            _ => {}
         }
     }
     fn key(&mut self, k: Key) -> Option<Action> {
@@ -297,29 +286,15 @@ impl Files {
                 _ => None,
             };
         }
-        if self.searching || matches!(self.overlay, Overlay::Prompt(_)) {
-            if self.editor.composing() {
-                if matches!(k, Key::Named(Escape)) {
-                    self.edit(Edit::Preedit(String::new(), None));
+        if matches!(self.overlay, Overlay::Search(_) | Overlay::Prompt(..)) {
+            return match k {
+                Key::Named(Escape) if matches!(self.overlay, Overlay::Search(_)) => {
+                    Some(Action::ClearSearch)
                 }
-                return None;
-            }
-            match k {
-                Key::Named(Escape) => {
-                    return Some(if self.searching {
-                        Action::ClearSearch
-                    } else {
-                        Action::Cancel
-                    });
-                }
-                Key::Named(Enter) => return Some(Action::Submit),
-                _ => {
-                    if let Some(edit) = Edit::key(&k) {
-                        self.edit(edit);
-                    }
-                }
-            }
-            return None;
+                Key::Named(Escape) => Some(Action::Cancel),
+                Key::Named(Enter) => Some(Action::Submit),
+                _ => None,
+            };
         }
         Some(match k {
             Key::Named(Space) => Action::Ask,
@@ -353,62 +328,45 @@ impl Files {
         })
     }
     fn dispatch(&mut self, event: Input) -> Result<Command> {
-        let action = match event {
-            Input::Activate(area) => self.hits.iter().find(|(r, _)| *r == area).map(|(_, a)| *a),
-            Input::Click(p) => {
-                self.ui.forms.blur();
-                self.hits
-                    .iter()
-                    .rev()
-                    .find(|(r, _)| r.contains(p))
-                    .map(|(_, a)| *a)
-            }
-            Input::Key(k)
-                if matches!(self.overlay, Overlay::None)
-                    && !self.searching
-                    && self.ui.takes_key(&k) =>
-            {
-                let result = self.ui.form_key(&k)?;
-                self.invoke(result);
+        let scope = match &self.overlay {
+            Overlay::None => InputScope::Workspace,
+            Overlay::Search(editor) => InputScope::Inline(editor),
+            Overlay::Prompt(_, editor) => InputScope::Modal(Some(editor)),
+            Overlay::Assistant | Overlay::Inspect { .. } => InputScope::Modal(None),
+        };
+        let route = self.hits.route(&mut self.ui, scope, event);
+        if !matches!(route, Route::Ignore | Route::Action(Action::Window(_))) {
+            self.notice.clear();
+        }
+        let action = match route {
+            Route::Action(a) => Some(a),
+            Route::Form(result) => {
+                self.overlay = Overlay::None;
+                self.invoke(result?);
                 None
             }
-            Input::Access(request) => {
-                if matches!(self.overlay, Overlay::None)
-                    && self.ui.is_form_target(request.target_node)
-                {
-                    self.searching = false;
-                    self.editor.blur();
-                    let result = self.ui.form_access(&request)?;
-                    self.invoke(result);
-                } else if let Some(edit) = self.editor.access_edit(&request) {
-                    self.edit(edit)
-                }
-                None
-            }
-            Input::Edit(edit) => {
+            Route::NativeEdit(edit) => {
                 self.edit(edit);
                 None
             }
-            Input::Key(k) => self.key(k),
-            Input::Scroll(pos, delta) if matches!(self.overlay, Overlay::None) => {
-                if self.ui.forms.scroll_at(pos, delta) {
-                    return Ok(Command::Redraw);
-                }
+            Route::Key(k) => self.key(k),
+            Route::Scroll(delta) => {
                 self.viewport.wheel += delta;
                 let steps = self.viewport.wheel.trunc();
                 self.viewport.wheel -= steps;
                 Some(Action::Scroll(steps as isize))
             }
-            Input::Scroll(..) => None,
-            Input::Patch(s) => {
+            Route::Patch(s) => {
                 self.patch(&s)?;
                 None
             }
-            Input::Reply(reply) => {
+            Route::Reply(reply) => {
                 self.assistant.receive(&mut self.ui, reply)?;
                 self.panel_page = 0;
                 None
             }
+            Route::Redraw => None,
+            Route::Ignore => return Ok(Command::Ignore),
         };
         if let Some(a) = action {
             self.perform(a)
@@ -425,13 +383,11 @@ impl App for Files {
         view::paint(self, c, w, h)
     }
     fn input(&mut self, event: Input) -> Command {
-        self.notice.clear();
-        let result = self.dispatch(event);
-        self.hits.clear();
-        result.unwrap_or_else(|e| {
+        let command = self.dispatch(event).unwrap_or_else(|e| {
             self.notice = format!("{e:#}");
             Command::Redraw
-        })
+        });
+        self.hits.finish(command)
     }
 }
 

@@ -9,3 +9,5 @@ mod widgets;
 pub use widgets::{Fields, Panel, Type};
 mod forms;
 pub use forms::{Answer, FormState, Invocation, Target, Values};
+mod input;
+pub use input::{HitMap, InputScope, Route};

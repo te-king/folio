@@ -66,43 +66,37 @@ pub(super) fn panel(
         },
     );
 }
-pub(super) fn modal(
-    u: &mut Ui,
-    screen: Rect,
-    overlay: &Overlay,
-    data: &Calendar,
-    editor: &mut TextEditor,
-) {
-    u.hits.clear();
-    u.c.begin_modal();
+pub(super) fn modal(u: &mut Ui, screen: Rect, overlay: &mut Overlay, data: &Calendar) {
     u.c.fill(screen, 0., rgba(0x202144, 75));
     let w = (screen.width() - 26.).min(400.);
-    let h = match overlay {
-        Overlay::Editor(_) => 316.,
-        Overlay::Inspect(_) => 190.,
-        _ => 174.,
+    let (name, h) = match &*overlay {
+        Overlay::Editor(_) => ("New event", 316.),
+        Overlay::Inspect(i) => (data.events[*i].title.as_str(), 190.),
+        Overlay::Search(_) => ("Search events", 174.),
+        Overlay::Prompt(..) => ("Ask your Ollama model", 174.),
+        _ => return,
     };
     let b = rect(screen.center().x - w / 2., screen.center().y - h / 2., w, h);
+    u.begin_dialog(name, b);
     u.c.shadow(b, 16., 22., rgba(0x171a3c, 48));
     u.c.fill(b, 16., rgb(WHITE));
     let x = b.x0 + 22.;
     let y = b.y0 + 16.;
     let width = w - 44.;
+    let title_size = if matches!(overlay, Overlay::Prompt(..)) {
+        17
+    } else {
+        19
+    };
+    u.text(rect(x, y, width, 33.), name, title_size, true, INK);
+    let when = |slot: Slot| format!("{}   {}", slot.date.strftime("%a, %b %-d"), slot.label());
     let mut ok = "Done";
     let field = match overlay {
         Overlay::Editor(d) => {
-            u.text(rect(x, y, width, 33.), "New event", 19, true, INK);
-            u.centered(
-                rect(x + 33., y + 105., width - 66., 32.),
-                &format!(
-                    "{}   {}",
-                    d.slot.date.strftime("%a, %b %-d"),
-                    d.slot.label()
-                ),
-                13,
-                true,
-                INK,
-            );
+            let time = rect(x + 33., y + 105., width - 66., 32.);
+            let value = when(d.slot);
+            u.c.access.label(&value, time);
+            u.centered(time, &value, 13, true, INK);
             u.icon(
                 "Earlier",
                 rect(x, y + 105., 32., 32.),
@@ -119,47 +113,45 @@ pub(super) fn modal(
                 INK,
                 Action::Hour(1),
             );
-            for (i, g) in Group::ALL.iter().copied().enumerate() {
-                u.chip(
-                    rect(x + width * i as f64 / 3., y + 157., width / 3. - 4., 35.),
-                    g.name(),
-                    g == d.group,
-                    Action::Group(g),
-                )
-            }
-            ok = "Save event";
-            Some((&d.title, "Type a title"))
-        }
-        Overlay::Prompt(t) => {
-            u.text(
-                rect(x, y, width, 33.),
-                "Ask your Ollama model",
-                17,
-                true,
-                INK,
+            u.choices(
+                "Calendar",
+                Group::ALL.map(|g| {
+                    (
+                        rect(
+                            x + width * g as usize as f64 / 3.,
+                            y + 157.,
+                            width / 3. - 4.,
+                            35.,
+                        ),
+                        g.name(),
+                        g == d.group,
+                        Action::Group(g),
+                    )
+                }),
             );
+            ok = "Save event";
+            d.pending_review = false;
+            Some((&mut d.editor, &d.title, "Type a title", "Event name"))
+        }
+        Overlay::Prompt(t, editor) => {
             ok = "Ask Folio";
-            Some((t, "Show three two-hour focus blocks"))
+            Some((editor, &*t, "Show three two-hour focus blocks", "Ask Folio"))
         }
-        Overlay::Search => {
-            u.text(rect(x, y, width, 33.), "Search events", 19, true, INK);
-            Some((&data.query, "Type to filter the calendar"))
-        }
+        Overlay::Search(editor) => Some((
+            editor,
+            &data.query,
+            "Type to filter the calendar",
+            "Search events",
+        )),
         Overlay::Inspect(i) => {
             let e = &data.events[*i];
-            u.text(rect(x, y, width, 33.), &e.title, 19, true, INK);
-            u.text(
-                rect(x, y + 40., width, 25.),
-                &format!(
-                    "{}   {}",
-                    e.slot.date.strftime("%a, %b %-d"),
-                    e.slot.label()
-                ),
-                14,
-                false,
-                SOFT,
-            );
-            u.text(rect(x, y + 68., width, 25.), e.group.name(), 14, true, INK);
+            let time = rect(x, y + 40., width, 25.);
+            let value = when(e.slot);
+            u.c.access.label(&value, time);
+            u.text(time, &value, 14, false, SOFT);
+            let group = rect(x, y + 68., width, 25.);
+            u.c.access.label(e.group.name(), group);
+            u.text(group, e.group.name(), 14, true, INK);
             u.chip(
                 rect(x, b.y1 - 59., 110., 36.),
                 "Delete",
@@ -170,17 +162,12 @@ pub(super) fn modal(
         }
         _ => None,
     };
-    if let Some((s, placeholder)) = field {
+    if let Some((editor, s, placeholder, label)) = field {
         let f = rect(x, y + 43., width, 40.);
         u.c.border(f, 8., 1.5, rgb(0xa7a6df));
         if s.is_empty() && !editor.composing() {
             u.text(inset(f, 8.), placeholder, 14, false, SOFT)
         }
-        let label = match overlay {
-            Overlay::Editor(_) => "Event name",
-            Overlay::Prompt(_) => "Ask Folio",
-            _ => "Search events",
-        };
         editor.native(u.c, inset(f, 8.), label, s, rgb(INK));
         u.chip(
             rect(x, b.y1 - 59., 98., 36.),

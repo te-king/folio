@@ -188,7 +188,7 @@ fn custom_panel_uses_declared_data_and_validates_types() {
 fn delayed_agent_cannot_overwrite_a_newer_layout() {
     let mut a = app();
     a.assistant.model = Some("local-demo".to_owned());
-    a.overlay = Overlay::Prompt("Show free time".to_owned());
+    a.overlay = Overlay::Prompt("Show free time".to_owned(), TextEditor::default());
     assert!(matches!(a.perform(Action::Save), Command::Task(_)));
     a.perform(Action::Agenda);
     a.perform(Action::Dismiss);
@@ -231,9 +231,9 @@ fn generated_draft_requires_confirmation_and_normal_conflict_checks() -> Result<
     a.perform(Action::Control(Target::Control(submit)));
     assert!(a.notice.contains("required"));
     assert_eq!(a.ui.forms.focused_id(), Some("title"));
-    a.key(Key::Character("Studio visit".into()));
+    a.input(Input::Key(Key::Character("Studio visit".into())));
     for key in [Tab, ArrowRight, Tab, Space, Tab, Tab, Enter] {
-        a.key(Key::Named(key));
+        a.input(Input::Key(Key::Named(key)));
     }
     let Overlay::Editor(d) = &a.overlay else {
         panic!("expected a review step")
@@ -242,16 +242,18 @@ fn generated_draft_requires_confirmation_and_normal_conflict_checks() -> Result<
     assert_eq!(d.slot.duration, 2);
     assert_eq!(d.slot.date, a.data.date);
     assert_eq!(d.group, Group::Personal);
-    a.key(Key::Named(ArrowDown));
+    a.input(Input::Key(Key::Named(ArrowDown)));
     assert!(matches!(&a.overlay, Overlay::Editor(d) if d.slot.hour == 10));
     assert_eq!(a.data.events.len(), before);
-    a.key(Key::Named(Escape));
+    a.input(Input::Key(Key::Named(Escape)));
     assert_eq!(a.data.events.len(), before);
     a.perform(Action::Control(Target::Control(submit)));
-    a.key(Key::Named(Enter));
+    a.draw(&mut Canvas::default(), 1200., 800.);
+    a.input(Input::Key(Key::Named(Enter)));
     assert_eq!(a.data.events.len(), before + 1);
     a.perform(Action::Control(Target::Control(submit)));
-    a.key(Key::Named(Enter));
+    a.draw(&mut Canvas::default(), 1200., 800.);
+    a.input(Input::Key(Key::Named(Enter)));
     assert!(!a.notice.is_empty());
     assert_eq!(a.data.events.len(), before + 1);
     Ok(())
@@ -263,12 +265,12 @@ fn search_draft_lifetime_follows_its_layer() -> Result<()> {
     let mut a = app();
     let search = include_str!("../../../examples/search.fis");
     a.patch(search)?;
-    a.key(Key::Named(NamedKey::Tab));
-    a.key(Key::Character("Design👩‍🎨".into()));
-    a.key(Key::Named(NamedKey::Backspace));
+    a.input(Input::Key(Key::Named(NamedKey::Tab)));
+    a.input(Input::Key(Key::Character("Design👩‍🎨".into())));
+    a.input(Input::Key(Key::Named(NamedKey::Backspace)));
     a.patch(include_str!("../../../examples/compact-search.fis"))?;
     assert_eq!(a.ui.forms.focused_id(), Some("lookup.term"));
-    a.key(Key::Named(NamedKey::Enter));
+    a.input(Input::Key(Key::Named(NamedKey::Enter)));
     assert_eq!(a.data.query, "Design");
     a.patch("@drop concise;")?;
     a.patch("@layer hidden { @remove #lookup; }")?;
@@ -292,8 +294,8 @@ fn malformed_form_changes_retain_edits_and_focus() -> Result<()> {
     use folio_components::Answer;
     let mut a = app();
     a.perform(Action::Form);
-    a.key(Key::Named(NamedKey::Tab));
-    a.key(Key::Character("Review".into()));
+    a.input(Input::Key(Key::Named(NamedKey::Tab)));
+    a.input(Input::Key(Key::Character("Review".into())));
     for rule in [
         "#draft {submit:save;}",
         "#draft {submit:filter;}",
@@ -362,9 +364,9 @@ fn both_calendar_limits_are_navigable_and_renderable() {
 fn form_composition_never_leaks_to_a_new_layer_or_submits_early() {
     let mut a = app();
     a.perform(Action::Form);
-    a.key(Key::Named(NamedKey::Tab));
+    a.input(Input::Key(Key::Named(NamedKey::Tab)));
     a.input(Input::Edit(Edit::Preedit("東京".into(), Some((6, 6)))));
-    a.key(Key::Named(NamedKey::Enter));
+    a.input(Input::Key(Key::Named(NamedKey::Enter)));
     assert!(matches!(a.overlay, Overlay::None));
     assert_eq!(
         a.ui.answer("title"),
@@ -383,10 +385,10 @@ fn form_composition_never_leaks_to_a_new_layer_or_submits_early() {
 #[test]
 fn native_event_editor_separates_caret_and_time_navigation() {
     let mut a = app();
-    a.key(Key::Character("n".into()));
+    a.input(Input::Key(Key::Character("n".into())));
     a.input(Input::Edit(Edit::Insert("ABC".into())));
-    a.key(Key::Named(NamedKey::ArrowLeft));
-    a.key(Key::Named(NamedKey::Backspace));
+    a.input(Input::Key(Key::Named(NamedKey::ArrowLeft)));
+    a.input(Input::Key(Key::Named(NamedKey::Backspace)));
     assert!(matches!(a.overlay, Overlay::Editor(ref d) if d.title=="AC" && d.slot.hour==9));
 }
 
@@ -477,8 +479,8 @@ fn schema_failure_reports_the_field_and_rolls_back_every_patch() -> Result<()> {
     use folio_components::{Answer, SchemaError};
     let mut a = app();
     a.patch(sheet::FORM)?;
-    a.key(Key::Named(NamedKey::Tab));
-    a.key(Key::Character("Keep".into()));
+    a.input(Input::Key(Key::Named(NamedKey::Tab)));
+    a.input(Input::Key(Key::Character("Keep".into())));
     let result = a.ui.transaction(&[
         "@layer first { #title { label:\"Temporary\"; } }",
         "@layer second { #title { required:maybe; } }",
@@ -559,4 +561,139 @@ fn choice_labels_keep_room_inside_a_narrow_nested_group() -> Result<()> {
         );
     }
     Ok(())
+}
+
+#[test]
+fn planner_needs_a_visible_review_before_confirmation() {
+    let mut a = app();
+    let initial = a.data.events.len();
+    a.perform(Action::Form);
+    let enter = || Input::Key(Key::Named(NamedKey::Enter));
+    a.input(Input::Key(Key::Named(NamedKey::Tab)));
+    a.input(Input::Key(Key::Character("Design session".into())));
+    a.input(enter());
+    a.input(enter());
+    assert_eq!(a.data.events.len(), initial);
+    assert!(matches!(a.overlay, Overlay::Editor(_)));
+    let mut c = Canvas::default();
+    a.draw(&mut c, 1200., 800.);
+    a.input(enter());
+    assert_eq!(a.data.events.len(), initial + 1);
+    assert_eq!(a.data.events.last().unwrap().title, "Design session");
+}
+
+#[test]
+fn accessible_event_details_and_review_include_the_slot_and_calendar() {
+    use folio_ui::accesskit::{Role, Toggled};
+    let mut a = app();
+    let mut c = Canvas::default();
+    let mut render = |app: &mut CalendarApp| {
+        c.clear();
+        app.draw(&mut c, 1200., 800.);
+        c.access
+            .tree("Calendar", folio_ui::rect(0., 0., 1200., 800.), 1.)
+    };
+    let event = a.data.events[0].clone();
+    a.perform(Action::Inspect(0));
+    let detail = render(&mut a);
+    let when = format!(
+        "{}   {}",
+        event.slot.date.strftime("%a, %b %-d"),
+        event.slot.label()
+    );
+    for value in [event.title.as_str(), when.as_str(), event.group.name()] {
+        assert!(
+            detail
+                .nodes
+                .iter()
+                .any(|(_, n)| n.value() == Some(value) || n.label() == Some(value)),
+            "missing {value}"
+        );
+    }
+    a.perform(Action::Cancel);
+    a.perform(Action::New(event.slot));
+    let review = render(&mut a);
+    assert!(
+        review
+            .nodes
+            .iter()
+            .any(|(_, n)| n.value() == Some(when.as_str()))
+    );
+    assert!(
+        review
+            .nodes
+            .iter()
+            .any(|(_, n)| n.role() == Role::Dialog && n.label() == Some("New event"))
+    );
+    let selected = |tree: &folio_ui::accesskit::TreeUpdate| {
+        tree.nodes
+            .iter()
+            .filter(|(_, n)| n.role() == Role::RadioButton && n.toggled() == Some(Toggled::True))
+            .map(|(_, n)| n.label().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(selected(&review), ["Work"]);
+    let studio = review
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("Studio"))
+        .unwrap()
+        .1
+        .bounds()
+        .unwrap();
+    a.input(Input::Activate(folio_ui::Rect::new(
+        studio.x0, studio.y0, studio.x1, studio.y1,
+    )));
+    assert_eq!(selected(&render(&mut a)), ["Studio"]);
+}
+
+#[test]
+fn studio_and_focus_are_independently_reachable_at_short_heights() {
+    let mut c = Canvas::default();
+    for w in [699., 700., 1280.] {
+        for h in [480., 500., 516., 620.] {
+            let mut a = app();
+            c.clear();
+            a.draw(&mut c, w, h);
+            let target =
+                |test: fn(Action) -> bool| a.hits.iter().find(|(_, act)| test(*act)).unwrap().0;
+            let studio = target(|act| matches!(act, Action::Filter(Group::Studio)));
+            let focus = target(|act| matches!(act, Action::Focus));
+            assert_eq!(studio.intersect(focus).area(), 0., "{w}×{h}");
+            a.input(Input::Click(studio.center()));
+            assert!(a.data.visible[Group::Studio as usize], "{w}×{h}");
+            assert!(!a.ui.has("focus"));
+            c.clear();
+            a.draw(&mut c, w, h);
+            a.input(Input::Click(focus.center()));
+            assert!(a.ui.has("focus"), "{w}×{h}");
+        }
+    }
+}
+
+#[test]
+fn title_drag_preserves_calendar_targets_until_redraw() {
+    use folio_components::chrome::WindowAction;
+    let mut a = app();
+    let mut c = Canvas::default();
+    a.draw(&mut c, 1280., 800.);
+    let previous = a
+        .hits
+        .iter()
+        .find(|(_, act)| matches!(act, Action::Go(-1)))
+        .unwrap()
+        .0
+        .center();
+    let bar = a
+        .hits
+        .iter()
+        .find(|(_, act)| matches!(act, Action::Window(WindowAction::Drag)))
+        .unwrap()
+        .0;
+    assert!(matches!(
+        a.input(Input::Click(Point::new(bar.x0 + 12., bar.center().y))),
+        Command::Drag
+    ));
+    a.input(Input::Click(previous));
+    assert_eq!(a.data.date.to_string(), "2026-05-06");
 }

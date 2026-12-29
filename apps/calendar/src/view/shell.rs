@@ -87,12 +87,23 @@ pub(super) fn header(u: &mut Ui, frame: &Frame, d: &Calendar, layout: &Layout) {
     }
 }
 pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], mobile: bool, focus: bool) {
-    let mut y = r.y0;
+    // Reserve the footer and full-size filters first. Short desktop windows
+    // give up the gap above the heading, then tighten the view rows.
+    let footer = if mobile {
+        rect(r.x1 - 36., r.y0, 36., 34.)
+    } else {
+        rect(r.x0, r.y1 - 38., r.width() - 15., 36.)
+    };
+    let count = views.len() as f64;
+    let filter_height = 34.;
+    let filters_y =
+        (r.y0 + count * 40. + 56.).min(footer.y0 - 4. - filter_height * Group::ALL.len() as f64);
+    let step = ((filters_y - r.y0 - 36.) / count).min(40.);
     for (i, &v) in views.iter().enumerate() {
         let b = if mobile {
-            rect(r.x0 + i as f64 * 60., y, 59., 34.)
+            rect(r.x0 + i as f64 * 60., r.y0, 59., 34.)
         } else {
-            rect(r.x0, y, r.width() - 14., 36.)
+            rect(r.x0, r.y0 + step * i as f64, r.width() - 14., step.min(36.))
         };
         if d.view == v {
             u.c.fill(b, 9., rgba(WHITE, 44))
@@ -110,21 +121,35 @@ pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], mobile: boo
                 18.,
                 rgb(WHITE),
             );
-            u.text(rect(b.x0 + 42., y, 85., 36.), v.name(), 15, false, WHITE);
-            y += 40.;
+            u.text(
+                rect(b.x0 + 42., b.y0, 85., b.height()),
+                v.name(),
+                15,
+                false,
+                WHITE,
+            );
         }
         u.button(b, v.name(), Action::View(v));
     }
     if !mobile {
-        y += 23.;
-        u.text(rect(r.x0 + 10., y, 100., 26.), "Calendars", 14, true, WHITE);
-        y += 33.
+        u.text(
+            rect(r.x0 + 10., filters_y - 33., 100., 26.),
+            "Calendars",
+            14,
+            true,
+            WHITE,
+        );
     }
     for (i, g) in Group::ALL.into_iter().enumerate() {
         let b = if mobile {
-            rect(r.x1 - 136. + i as f64 * 32., y, 32., 34.)
+            rect(r.x1 - 136. + i as f64 * 32., r.y0, 32., filter_height)
         } else {
-            rect(r.x0, y, r.width() - 15., 34.)
+            rect(
+                r.x0,
+                filters_y + filter_height * i as f64,
+                r.width() - 15.,
+                filter_height,
+            )
         };
         let ck = rect(
             b.x0 + if mobile { 6. } else { 11. },
@@ -139,17 +164,18 @@ pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], mobile: boo
             u.c.border(ck, 4., 1.5, rgb(WHITE))
         }
         if !mobile {
-            u.text(rect(b.x0 + 41., y, 94., 34.), g.name(), 14, false, WHITE);
-            y += 34.
+            u.text(
+                rect(b.x0 + 41., b.y0, 94., b.height()),
+                g.name(),
+                14,
+                false,
+                WHITE,
+            );
         }
         u.c.access.toggle(g.name(), b, d.visible[i]);
         u.hit(b, Action::Filter(g));
     }
-    let b = if mobile {
-        rect(r.x1 - 36., r.y0, 36., 34.)
-    } else {
-        rect(r.x0, r.y1 - 38., r.width() - 15., 36.)
-    };
+    let b = footer;
     if focus {
         u.c.fill(b, 9., rgba(WHITE, 42))
     }

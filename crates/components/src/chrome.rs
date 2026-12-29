@@ -21,9 +21,13 @@ pub fn inset(r: Rect, n: f64) -> Rect {
 
 pub struct Ui<'a, A> {
     pub c: &'a mut Canvas,
-    pub hits: &'a mut Vec<(Rect, A)>,
+    pub hits: &'a mut crate::HitMap<A>,
 }
 impl<A> Ui<'_, A> {
+    pub fn begin_dialog(&mut self, label: &str, bounds: Rect) {
+        self.hits.clear();
+        self.c.begin_dialog(label, bounds);
+    }
     pub fn hit(&mut self, r: Rect, a: A) {
         self.hits.push((r, a))
     }
@@ -44,6 +48,18 @@ impl<A> Ui<'_, A> {
     }
     pub fn chip(&mut self, r: Rect, s: &str, primary: bool, a: A) {
         self.c.access.button(s, r);
+        self.paint_chip(r, s, primary, a);
+    }
+    pub fn choices<const N: usize>(&mut self, label: &str, choices: [(Rect, &str, bool, A); N]) {
+        self.c.access.radio_group(
+            label,
+            &choices.each_ref().map(|&(r, s, active, _)| (r, s, active)),
+        );
+        for (r, s, active, action) in choices {
+            self.paint_chip(r, s, active, action);
+        }
+    }
+    fn paint_chip(&mut self, r: Rect, s: &str, primary: bool, a: A) {
         self.chip_background(r, primary);
         self.centered(r, s, 13, true, if primary { WHITE } else { INK });
         self.hit(r, a);
@@ -481,13 +497,12 @@ pub fn assistant<A: Copy>(
     options: &[(&str, A)],
     cancel: A,
 ) {
-    u.hits.clear();
-    u.c.begin_modal();
     let w = (screen.width() - 32.).min(430.);
     let x = (screen.center().x - 350.).max(16.);
     let extra = (options.len() as f64 - 3.) * 44.;
     let y = screen.y1 - 342. - extra;
     let b = rect(x, y, w, 258. + extra);
+    u.begin_dialog("Ask Folio", b);
     u.hit(screen, cancel);
     u.c.shadow(b + Vec2::new(0., 8.), 18., 18., rgba(INK, 65));
     u.c.fill(b, 18., rgba(0xf9f9ff, 251));

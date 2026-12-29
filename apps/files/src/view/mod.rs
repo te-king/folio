@@ -25,7 +25,7 @@ const SELECTED: u32 = 0xeee9ff;
 const MUTED: u32 = 0x8486bf;
 fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
     match &app.overlay {
-        Overlay::None => return,
+        Overlay::None | Overlay::Search(_) => return,
         Overlay::Assistant => {
             let mut opts = vec![(
                 if app.ui.has("refine") {
@@ -65,17 +65,20 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
         }
         _ => {}
     }
-    u.hits.clear();
-    u.c.begin_modal();
-    u.hit(screen, Action::Cancel);
     u.c.fill(screen, 0., rgba(INK, 74));
     let w = (screen.width() - 36.).min(500.);
-    let h = if matches!(app.overlay, Overlay::Prompt(_)) {
+    let h = if matches!(app.overlay, Overlay::Prompt(..)) {
         180.
     } else {
         (screen.height() - 64.).min(426.)
     };
     let b = rect(screen.center().x - w / 2., screen.center().y - h / 2., w, h);
+    let name = match &app.overlay {
+        Overlay::Inspect { index, .. } => &app.data.entries[*index].name,
+        _ => "Ask your Ollama model",
+    };
+    u.begin_dialog(name, b);
+    u.hit(screen, Action::Cancel);
     u.c.shadow(b, 16., 24., rgba(INK, 48));
     u.c.fill(b, 16., rgb(WHITE));
     let x = b.x0 + 20.;
@@ -89,12 +92,12 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
         SOFT,
         Action::Cancel,
     );
-    match &app.overlay {
-        Overlay::Prompt(t) => {
+    match &mut app.overlay {
+        Overlay::Prompt(t, editor) => {
             u.text(title, "Ask your Ollama model", 18, true, INK);
             let field = rect(x, y + 43., w - 40., 40.);
             u.c.border(field, 8., 1.5, rgb(0xaaa7df));
-            if t.is_empty() && !app.editor.composing() {
+            if t.is_empty() && !editor.composing() {
                 u.text(
                     inset(field, 8.),
                     "Show the three largest files",
@@ -103,8 +106,7 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
                     SOFT,
                 )
             }
-            app.editor
-                .native(u.c, inset(field, 8.), "Ask Folio", t, rgb(INK));
+            editor.native(u.c, inset(field, 8.), "Ask Folio", t, rgb(INK));
             u.chip(
                 rect(b.x1 - 128., b.y1 - 58., 108., 36.),
                 "Ask Folio",
@@ -124,18 +126,16 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
                     .enumerate()
                 {
                     let line: String = line.chars().filter(|c| !c.is_control()).take(160).collect();
-                    u.text(
-                        rect(
-                            x + 14.,
-                            area.y0 + 12. + i as f64 * 22.,
-                            area.width() - 28.,
-                            22.,
-                        ),
-                        &line,
-                        14,
-                        i == 0,
-                        INK,
-                    )
+                    let row = rect(
+                        x + 14.,
+                        area.y0 + 12. + i as f64 * 22.,
+                        area.width() - 28.,
+                        22.,
+                    );
+                    if !line.is_empty() {
+                        u.c.access.label(&line, row);
+                        u.text(row, &line, 14, i == 0, INK);
+                    }
                 }
             } else {
                 thumbnail(
@@ -148,7 +148,9 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
                 );
             }
             let info = format!("{}   ·   {}   ·   {}", e.kind.label(), e.size(), e.date());
-            u.text(rect(x, b.y1 - 48., w - 40., 38.), &info, 13, false, SOFT);
+            let footer = rect(x, b.y1 - 48., w - 40., 38.);
+            u.c.access.label(&info, footer);
+            u.text(footer, &info, 13, false, SOFT);
         }
         _ => {}
     }
@@ -204,7 +206,10 @@ pub fn paint(app: &mut Files, c: &mut Canvas, w: f64, h: f64) {
         &mut app.viewport,
         &mut app.previews,
         layout.body,
-        app.searching.then_some(&mut app.editor),
+        match &mut app.overlay {
+            Overlay::Search(editor) => Some(editor),
+            _ => None,
+        },
     );
     u.c.end_clip();
     overlay(&mut u, frame.screen, app);

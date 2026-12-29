@@ -38,6 +38,7 @@ pub enum Input {
 }
 #[derive(Default)]
 pub enum Command {
+    Ignore,
     #[default]
     Redraw,
     Minimize,
@@ -46,6 +47,31 @@ pub enum Command {
     Drag,
     Task(Box<dyn FnOnce() -> Result<String> + Send>),
 }
+impl Command {
+    pub fn requests_redraw(&self) -> bool {
+        matches!(self, Self::Redraw | Self::Task(_))
+    }
+}
+
+// Enter can move from one surface to a different confirmation action.
+// Only the initial key press may activate it, even across redraws.
+fn key_input(key: Key, repeat: bool, modifiers: ModifiersState, editing: bool) -> Option<Input> {
+    if repeat && matches!(key, Key::Named(crate::NamedKey::Enter)) {
+        return None;
+    }
+    if modifiers.control_key() && !modifiers.alt_key() {
+        return matches!(&key, Key::Character(s) if s.eq_ignore_ascii_case("a"))
+            .then_some(Input::Edit(Edit::SelectAll));
+    }
+    if editing
+        && modifiers.shift_key()
+        && let Some(Edit::Move(k, _)) = Edit::key(&key)
+    {
+        return Some(Input::Edit(Edit::Move(k, true)));
+    }
+    Some(Input::Key(key))
+}
+
 pub trait App {
     /// A background worker may request a fresh frame without owning a window.
     fn set_redraw(&mut self, _redraw: Box<dyn Fn() + Send>) {}
@@ -216,15 +242,17 @@ impl<A: App> Host<A> {
         };
         let command = self.app.input(input);
         if let Some(g) = &self.graphics {
+            if command.requests_redraw() {
+                g.window.request_redraw();
+            }
             match command {
                 Command::Task(task) => {
                     let proxy = self.proxy.clone();
                     std::thread::spawn(move || {
                         let _ = proxy.send_event(HostEvent::Input(Input::Reply(task())));
                     });
-                    g.window.request_redraw();
                 }
-                Command::Redraw => g.window.request_redraw(),
+                Command::Redraw | Command::Ignore => {}
                 Command::Close => el.exit(),
                 Command::Maximize => g.window.set_maximized(!g.window.is_maximized()),
                 Command::Minimize => g.window.set_minimized(true),
@@ -348,21 +376,14 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
                 self.input(el, Input::Edit(Edit::Preedit(String::new(), None)))
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                let key = event.logical_key;
-                let input = if self.modifiers.control_key() && !self.modifiers.alt_key() {
-                    if !matches!(&key, Key::Character(s) if s.eq_ignore_ascii_case("a")) {
-                        return;
-                    }
-                    Input::Edit(Edit::SelectAll)
-                } else if g.ime_allowed
-                    && self.modifiers.shift_key()
-                    && let Some(Edit::Move(k, _)) = Edit::key(&key)
-                {
-                    Input::Edit(Edit::Move(k, true))
-                } else {
-                    Input::Key(key)
-                };
-                self.input(el, input)
+                if let Some(input) = key_input(
+                    event.logical_key,
+                    event.repeat,
+                    self.modifiers,
+                    g.ime_allowed,
+                ) {
+                    self.input(el, input)
+                }
             }
             WindowEvent::RedrawRequested => match g.draw(&mut self.app, &mut self.canvas) {
                 Ok(true) if self.once => {
@@ -427,6 +448,24 @@ pub fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn enter_is_a_single_activation_but_typing_and_navigation_repeat() {
+        use crate::NamedKey::*;
+        let input = |key, repeat| key_input(key, repeat, ModifiersState::empty(), true);
+        assert!(input(Key::Named(Enter), true).is_none());
+        assert!(matches!(
+            input(Key::Named(Enter), false),
+            Some(Input::Key(Key::Named(Enter)))
+        ));
+        for key in [
+            Key::Character("x".into()),
+            Key::Named(ArrowLeft),
+            Key::Named(Backspace),
+        ] {
+            assert!(matches!(input(key.clone(), true), Some(Input::Key(k)) if k == key));
+        }
+    }
+
     #[test]
     fn resize_hit_regions_leave_client_interactive() {
         let edge = |x, y| resize_edge(Point::new(x, y), 800., 600.);
