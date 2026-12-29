@@ -1,239 +1,270 @@
-use super::*;
+//! One complete directive goes through two Chumsky passes. Recovery only
+//! collects diagnostics. A recovered tree is never returned to the host.
+mod error;
+mod lexer;
 
-/// Bounded recursive descent. No user expressions run.
-struct Parser<'a> {
-    text: &'a str,
-    pos: usize,
+use crate::{MAX_BYTES, Patch, Properties, Rule, Value};
+use chumsky::{
+    input::{Emitter, ValueInput},
+    prelude::*,
+    span::Spanned,
+};
+pub use error::{Diagnostic, ParseError};
+use lexer::{
+    Token::{self, Symbol, Word},
+    tokenize,
+};
+use std::collections::BTreeSet;
+
+/// Parse exactly one complete layer or drop. Locations in the returned
+/// diagnostics are relative to this directive, including any leading space.
+pub fn parse(text: &str) -> Result<Patch, ParseError> {
+    if text.len() > MAX_BYTES {
+        return Err(ParseError::too_large(text));
+    }
+    let tokens = tokenize(text).map_err(|errors| ParseError::from_errors(text, errors))?;
+    let input = tokens
+        .as_slice()
+        .map((text.len()..text.len()).into(), |(t, s)| (t, s));
+    grammar()
+        .parse(input)
+        .into_result()
+        .map_err(|errors| ParseError::from_errors(text, errors))
 }
-pub fn parse(text: &str) -> Result<Patch> {
-    ensure!(text.len() <= MAX_BYTES, "sheet exceeds {MAX_BYTES} bytes");
-    let mut p = Parser { text, pos: 0 };
-    let result = p.patch().and_then(|patch| {
-        ensure!(p.rest().is_empty(), "trailing input");
-        Ok(patch)
-    });
-    result.with_context(|| format!("FIS byte {}", p.pos))
+
+type Block = Vec<Spanned<Member>>;
+enum Member {
+    Property(String, Option<Value>),
+    Child(Element),
 }
-impl Parser<'_> {
-    fn rest(&mut self) -> &str {
-        let s = self.text[self.pos..].trim_start();
-        self.pos = self.text.len() - s.len();
-        s
-    }
-    fn eat(&mut self, s: &str) -> bool {
-        if self.rest().starts_with(s) {
-            self.pos += s.len();
-            true
-        } else {
-            false
-        }
-    }
-    fn need(&mut self, s: &str) -> Result<()> {
-        ensure!(self.eat(s), "expected {s}");
-        Ok(())
-    }
-    fn name(&mut self) -> Result<String> {
-        let s = self.rest();
-        ensure!(
-            s.starts_with(|c: char| c.is_ascii_alphabetic()),
-            "expected identifier"
-        );
-        let len = s
-            .bytes()
-            .take_while(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-            .count();
-        let v = s[..len].to_owned();
-        self.pos += len;
-        Ok(v)
-    }
-    fn id(&mut self) -> Result<String> {
-        self.need("#")?;
-        let mut id = self.name()?;
-        while self.eat(".") {
-            id.push('.');
-            id.push_str(&self.name()?);
-        }
-        Ok(id)
-    }
-    fn value(&mut self) -> Result<Value> {
-        if self.eat("\"") {
-            let mut text = String::new();
-            let mut escape = false;
-            for c in self.text[self.pos..].chars() {
-                self.pos += c.len_utf8();
-                ensure!(!c.is_control(), "control character in text");
-                if escape {
-                    ensure!(matches!(c, '"' | '\\'), "unsupported escape");
-                    escape = false;
-                } else if c == '\\' {
-                    escape = true;
-                    continue;
-                } else if c == '"' {
-                    return Ok(Value::Text(text));
+struct Element {
+    kind: String,
+    id: String,
+    body: Block,
+}
+type Issues<'t, 's> = Emitter<Rich<'t, Token<'s>>>;
+
+fn split(
+    body: Block,
+    params: Option<&[String]>,
+    issues: &mut Issues<'_, '_>,
+) -> (Properties, Vec<Element>) {
+    let mut props = Properties::new();
+    let mut children = Vec::new();
+    for Spanned { inner, span } in body {
+        match inner {
+            Member::Child(child) => children.push(child),
+            Member::Property(_, None) => {} // already reported by recovery
+            Member::Property(key, Some(value)) => {
+                if let Value::Parameter(p) = &value {
+                    match params {
+                        None => issues.emit(Rich::custom(span, "parameter outside component")),
+                        Some(args) if !args.contains(p) => {
+                            issues.emit(Rich::custom(span, format!("undeclared parameter %{p}")))
+                        }
+                        _ => {}
+                    }
                 }
-                text.push(c);
+                if props.insert(key.clone(), value).is_some() {
+                    issues.emit(Rich::custom(span, format!("duplicate property {key}")));
+                }
             }
-            bail!("unterminated text")
         }
-        if self.eat("%") {
-            return Ok(Value::Parameter(self.name()?));
-        }
-        if self.eat("$") {
-            return Ok(Value::Binding(self.name()?));
-        }
-        if self.eat("[") {
-            let mut v = vec![self.name()?];
-            while self.eat(",") {
-                v.push(self.name()?);
-            }
-            self.need("]")?;
-            return Ok(Value::Names(v));
-        }
-        let n = self.rest().bytes().take_while(u8::is_ascii_digit).count();
-        if n > 0 {
-            let v = self.text[self.pos..self.pos + n].parse()?;
-            self.pos += n;
-            return Ok(Value::Number(v));
-        }
-        let name = self.name()?;
-        if name == "count" && self.eat("(") {
-            self.need("$")?;
-            let binding = self.name()?;
-            self.need(")")?;
-            return Ok(Value::Count(binding));
-        }
-        Ok(Value::Name(name))
     }
-    fn property(&mut self, k: String, props: &mut Properties, template: bool) -> Result<()> {
-        let value = self.value()?;
-        ensure!(
-            template || !matches!(value, Value::Parameter(_)),
-            "parameter outside component"
-        );
-        ensure!(props.insert(k, value).is_none(), "duplicate property");
-        self.need(";")
-    }
-    fn props(&mut self) -> Result<Properties> {
-        self.need("{")?;
-        let mut props = Properties::new();
-        while !self.eat("}") {
-            let k = self.name()?;
-            self.need(":")?;
-            self.property(k, &mut props, false)?;
-        }
-        Ok(props)
-    }
-    // Inline children and the original "in #parent" syntax lower to the
-    // same ordered operations, so overrides and masks share one resolver.
-    fn element(
-        &mut self,
-        kind: String,
-        id: String,
+    (props, children)
+}
+
+impl Element {
+    // Inline children and "in #parent" have identical ordered layer semantics.
+    fn lower(
+        self,
         parent: Option<String>,
-        template: bool,
-        depth: usize,
-    ) -> Result<Vec<Rule>> {
-        ensure!(depth <= 12, "nesting limit exceeded");
-        self.need("{")?;
-        let mut props = Properties::new();
-        let mut children = vec![];
-        while !self.eat("}") {
-            let key = self.name()?;
-            if self.eat(":") {
-                self.property(key, &mut props, template)?;
-            } else {
-                self.need("#")?;
-                let child = self.name()?;
-                children.extend(self.element(key, child, Some(id.clone()), template, depth + 1)?);
-            }
-        }
-        let mut rules = vec![Rule::Create {
-            kind,
-            id,
+        params: Option<&[String]>,
+        rules: &mut Vec<Rule>,
+        issues: &mut Issues<'_, '_>,
+    ) {
+        let (props, children) = split(self.body, params, issues);
+        rules.push(Rule::Create {
+            kind: self.kind,
+            id: self.id.clone(),
             parent,
             props,
-        }];
-        rules.extend(children);
-        Ok(rules)
+        });
+        for child in children {
+            child.lower(Some(self.id.clone()), params, rules, issues);
+        }
     }
-    fn definition(&mut self) -> Result<Rule> {
-        let name = self.name()?;
-        ensure!(
-            name.starts_with(|c: char| c.is_ascii_uppercase()),
-            "component names start with an uppercase letter"
-        );
-        self.need("(")?;
-        let mut parameters = vec![];
-        if !self.eat(")") {
-            loop {
-                let p = self.name()?;
-                ensure!(!parameters.contains(&p), "duplicate parameter {p}");
-                parameters.push(p);
-                if self.eat(")") {
-                    break;
-                }
-                self.need(",")?;
-            }
-        }
-        self.need("{")?;
-        let root = self.name()?;
-        let body = self.element(root, String::new(), None, true, 1)?;
-        self.need("}")?;
-        for rule in &body {
-            if let Rule::Create { props, .. } = rule {
-                for value in props.values() {
-                    if let Value::Parameter(p) = value {
-                        ensure!(parameters.contains(p), "undeclared parameter %{p}")
-                    }
-                }
-            }
-        }
-        Ok(Rule::Define {
-            name,
-            parameters,
-            body,
+}
+
+fn grammar<'t, 's: 't, I>() -> impl Parser<'t, I, Patch, extra::Err<Rich<'t, Token<'s>>>>
+where
+    I: ValueInput<'t, Token = Token<'s>, Span = SimpleSpan>,
+{
+    let name = select! { Word(s) => s.to_owned() }.labelled("identifier");
+    let hash_id = just(Symbol('#')).ignore_then(name);
+    let selector = hash_id.clone().foldl(
+        just(Symbol('.')).ignore_then(name).repeated(),
+        |mut path, part| {
+            path.push('.');
+            path.push_str(&part);
+            path
+        },
+    );
+    let binding = just(Symbol('$')).ignore_then(name);
+    let count = just(Word("count"))
+        .ignore_then(
+            binding
+                .clone()
+                .delimited_by(just(Symbol('(')), just(Symbol(')'))),
+        )
+        .map(Value::Count);
+    let names = name
+        .separated_by(just(Symbol(',')))
+        .at_least(1)
+        .collect()
+        .delimited_by(just(Symbol('[')), just(Symbol(']')))
+        .map(Value::Names);
+    let number = select! {Token::Number(n) => n}.try_map(|n: &str, span| {
+        n.parse()
+            .map(Value::Number)
+            .map_err(|_| Rich::custom(span, "expected an unsigned 32-bit integer"))
+    });
+    let value = choice((
+        select! {Token::Text(s) => Value::Text(s)},
+        count,
+        name.map(Value::Name),
+        number,
+        binding.map(Value::Binding),
+        just(Symbol('%')).ignore_then(name).map(Value::Parameter),
+        names,
+    ))
+    .labelled("property value");
+
+    // Only recover after a property colon and never skip a block boundary.
+    let field = name
+        .then_ignore(just(Symbol(':')))
+        .then(
+            value
+                .then_ignore(just(Symbol(';')))
+                .map(Some)
+                .recover_with(skip_until(
+                    none_of([Symbol('{'), Symbol('}')]).ignored(),
+                    just(Symbol(';')).ignored(),
+                    || None,
+                )),
+        )
+        .map(|(key, v)| Member::Property(key, v))
+        .spanned()
+        .boxed();
+    let properties = field
+        .clone()
+        .repeated()
+        .collect::<Block>()
+        .delimited_by(just(Symbol('{')), just(Symbol('}')));
+
+    // Build a finite recursive grammar. Even unbalanced input cannot recurse
+    // beyond the FIS limit, so parsing needs no dynamic stack growth.
+    let mut block = empty()
+        .try_map(|_, span| -> Result<Block, _> {
+            Err(Rich::custom(span, "nesting limit exceeded"))
         })
+        .boxed();
+    for _ in 0..crate::MAX_DEPTH {
+        let child = name
+            .then(hash_id.clone())
+            .then(block)
+            .map(|((kind, id), body)| Member::Child(Element { kind, id, body }))
+            .spanned();
+        block = field
+            .clone()
+            .or(child)
+            .repeated()
+            .collect::<Block>()
+            .delimited_by(just(Symbol('{')), just(Symbol('}')))
+            .boxed();
     }
-    fn patch(&mut self) -> Result<Patch> {
-        self.need("@")?;
-        let directive = self.name()?;
-        let name = self.name()?;
-        if directive == "drop" {
-            self.need(";")?;
-            return Ok(Patch::Drop(name));
+
+    let create = just(Word("create"))
+        .ignore_then(name)
+        .then(hash_id)
+        .then(just(Word("in")).ignore_then(selector.clone()).or_not())
+        .then(block.clone())
+        .validate(|(((kind, id), parent), body), _, issues| {
+            let mut rules = vec![];
+            Element { kind, id, body }.lower(parent, None, &mut rules, issues);
+            rules
+        });
+    let remove = just(Word("remove"))
+        .ignore_then(selector.clone())
+        .then_ignore(just(Symbol(';')))
+        .map(|id| vec![Rule::Remove(id)]);
+    let set = selector.then(properties).validate(|(id, body), _, issues| {
+        let (props, _) = split(body, None, issues);
+        vec![Rule::Set(id, props)]
+    });
+    let component_name = name.try_map(|name: String, span| {
+        if name.starts_with(|c: char| c.is_ascii_uppercase()) {
+            Ok(name)
+        } else {
+            Err(Rich::custom(
+                span,
+                "component names start with an uppercase letter",
+            ))
         }
-        ensure!(directive == "layer", "expected @layer or @drop");
-        self.need("{")?;
-        let mut rules = Vec::new();
-        while !self.eat("}") {
-            if self.eat("@") {
-                match self.name()?.as_str() {
-                    "component" => rules.push(self.definition()?),
-                    "create" => {
-                        let kind = self.name()?;
-                        let id = self.id()?;
-                        let parent = if self.eat("in") {
-                            Some(self.id()?)
-                        } else {
-                            None
-                        };
-                        ensure!(
-                            !id.contains('.'),
-                            "qualified ids are reserved for components"
-                        );
-                        rules.extend(self.element(kind, id, parent, false, 1)?);
-                    }
-                    "remove" => {
-                        rules.push(Rule::Remove(self.id()?));
-                        self.need(";")?;
-                    }
-                    _ => bail!("expected @create or @remove"),
+    });
+    let params = name
+        .spanned()
+        .separated_by(just(Symbol(',')))
+        .collect::<Vec<_>>()
+        .delimited_by(just(Symbol('(')), just(Symbol(')')))
+        .validate(|params: Vec<Spanned<String>>, _, issues| {
+            let mut seen = BTreeSet::new();
+            for p in &params {
+                if !seen.insert(&p.inner) {
+                    issues.emit(Rich::custom(
+                        p.span,
+                        format!("duplicate parameter {}", p.inner),
+                    ));
                 }
-            } else {
-                rules.push(Rule::Set(self.id()?, self.props()?));
             }
-        }
-        ensure!(!rules.is_empty(), "empty layer");
-        Ok(Patch::Layer(name, rules))
-    }
+            params.into_iter().map(|p| p.inner).collect::<Vec<_>>()
+        });
+    let definition = just(Word("component"))
+        .ignore_then(component_name)
+        .then(params)
+        .then(
+            name.then(block)
+                .delimited_by(just(Symbol('{')), just(Symbol('}'))),
+        )
+        .validate(|((name, parameters), (kind, members)), _, issues| {
+            let mut body = vec![];
+            Element {
+                kind,
+                id: String::new(),
+                body: members,
+            }
+            .lower(None, Some(&parameters), &mut body, issues);
+            vec![Rule::Define {
+                name,
+                parameters,
+                body,
+            }]
+        });
+    let directive = just(Symbol('@')).ignore_then(choice((definition, create, remove)));
+    let layer = just(Word("layer"))
+        .ignore_then(name)
+        .then(
+            directive
+                .or(set)
+                .repeated()
+                .at_least(1)
+                .collect::<Vec<_>>()
+                .delimited_by(just(Symbol('{')), just(Symbol('}'))),
+        )
+        .map(|(name, rules)| Patch::Layer(name, rules.into_iter().flatten().collect()));
+    let drop = just(Word("drop"))
+        .ignore_then(name)
+        .then_ignore(just(Symbol(';')))
+        .map(Patch::Drop);
+    just(Symbol('@')).ignore_then(drop.or(layer))
 }

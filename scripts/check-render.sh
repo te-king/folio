@@ -35,6 +35,9 @@ bin=target/release/folio-calendar
 calendar calendar
 calendar focus --focus
 calendar compact --focus --compact
+# A preset may be dropped, re-applied and edited by file patches.
+calendar ordered --focus --patch apps/calendar/fis/04-dismiss.fis --focus --patch apps/calendar/fis/02-compact.fis
+cmp "$out/compact.png" "$out/ordered.png"
 calendar agenda --agenda
 calendar narrow --focus --size 390x844
 calendar calendar-plan --form

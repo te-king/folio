@@ -2,9 +2,9 @@ mod agent;
 mod model;
 mod sheet;
 mod view;
-use anyhow::{Result, bail, ensure};
+use anyhow::Result;
 use chrono::Local;
-use folio_components::{Launch, agent::Assistant};
+use folio_components::{Launch, Preset, agent::Assistant};
 use folio_ui::{App, Canvas, Command, Input, Key, NamedKey, Rect};
 use model::{Calendar, Date, Event, Group, Slot, View};
 use sheet::{BASE, COMPACT, FOCUS, Interface, RESTORE};
@@ -362,30 +362,50 @@ impl App for CalendarApp {
     }
 }
 
+#[derive(clap::Parser)]
+#[command(version, about = "Folio Calendar")]
+struct Options {
+    /// Select the initial date (defaults to today).
+    #[arg(long, value_name = "YYYY-MM-DD", value_parser = parse_date)]
+    date: Option<Date>,
+}
+
+fn parse_date(value: &str) -> Result<Date, &'static str> {
+    let date: Date = value
+        .parse()
+        .map_err(|_| "expected a valid date in YYYY-MM-DD format")?;
+    if !(1..=9999).contains(&chrono::Datelike::year(&date)) {
+        return Err("date out of range");
+    }
+    Ok(date)
+}
+
+const PRESETS: &[Preset] = &[
+    Preset {
+        flag: "form",
+        help: "Open the event planner",
+        source: sheet::FORM,
+    },
+    Preset {
+        flag: "focus",
+        help: "Highlight free two-hour blocks",
+        source: FOCUS,
+    },
+    Preset {
+        flag: "agenda",
+        help: "Show the event list",
+        source: sheet::AGENDA,
+    },
+    Preset {
+        flag: "compact",
+        help: "Shorten the focus panel after --focus",
+        source: COMPACT,
+    },
+];
+
 fn main() -> Result<()> {
-    let mut date = Local::now().date_naive();
-    let Some(launch) = Launch::parse(
-        BASE,
-        "folio-calendar [--form] [--date YYYY-MM-DD] [--focus [--compact] | --agenda]",
-        |a, value, patches| {
-            match a {
-                "--date" => date = value()?.parse()?,
-                "--form" => patches.push(sheet::FORM.into()),
-                "--focus" => patches.push(FOCUS.into()),
-                "--agenda" => patches.push(sheet::AGENDA.into()),
-                "--compact" => patches.push(COMPACT.into()),
-                _ => bail!("unknown option: {a}"),
-            }
-            Ok(())
-        },
-    )?
-    else {
-        return Ok(());
-    };
-    ensure!(
-        (1..=9999).contains(&chrono::Datelike::year(&date)),
-        "date out of range"
-    );
+    let (launch, options) = Launch::parse::<Options>(BASE, PRESETS)?;
+    let date = options.date.unwrap_or_else(|| Local::now().date_naive());
     let mut app = CalendarApp::new(&launch.base, date, launch.desktop)?;
     app.assistant.model = launch.model.clone();
     launch.start(app, "Folio Calendar", CalendarApp::patch)

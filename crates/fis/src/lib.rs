@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 
 mod expand;
 mod parse;
-pub use parse::parse;
+pub use parse::{Diagnostic, ParseError, parse};
 
 pub const MAX_BYTES: usize = 16 * 1024;
 pub const MAX_LAYERS: usize = 32;
+pub const MAX_DEPTH: usize = 12;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {

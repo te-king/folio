@@ -323,3 +323,13 @@ fn malformed_form_changes_retain_edits_and_focus() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn calendar_cli_checks_dates_before_opening_a_window() {
+    use clap::Parser;
+    let valid = Options::try_parse_from(["calendar", "--date", "2024-02-29"]).unwrap();
+    assert_eq!(valid.date.unwrap().to_string(), "2024-02-29");
+    for date in ["2026-02-29", "0000-01-01", "+10000-01-01", "tomorrow"] {
+        assert!(Options::try_parse_from(["calendar", "--date", date]).is_err());
+    }
+}

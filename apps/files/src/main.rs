@@ -4,13 +4,13 @@ mod sheet;
 mod storage;
 mod view;
 
-use anyhow::{Result, bail};
-use folio_components::{Launch, agent::Assistant, chrome::WindowAction};
+use anyhow::Result;
+use folio_components::{Launch, Preset, agent::Assistant, chrome::WindowAction};
 use folio_ui::{App, Canvas, Command, Input, Key, NamedKey, Rect};
 use model::{Browser, Location};
 use previews::Previews;
 use sheet::{Feed, Interface, Place, View};
-use std::path::Path;
+use std::path::PathBuf;
 use storage::{Kind, Source};
 
 #[derive(Clone, Copy)]
@@ -404,41 +404,64 @@ impl App for Files {
         })
     }
 }
+
+#[derive(clap::Parser)]
+#[command(version, about = "Folio Files")]
+struct Options {
+    /// Browse a local folder in read-only mode.
+    #[arg(long, value_name = "DIR")]
+    root: Option<PathBuf>,
+    /// Start in list view.
+    #[arg(long)]
+    list: bool,
+    /// Filter names in the current folder.
+    #[arg(
+        long,
+        value_name = "TEXT",
+        default_value = "",
+        hide_default_value = true
+    )]
+    query: String,
+}
+
+const PRESETS: &[Preset] = &[
+    Preset {
+        flag: "form",
+        help: "Open the file filter form",
+        source: sheet::FORM,
+    },
+    Preset {
+        flag: "images",
+        help: "Highlight images in the current folder",
+        source: sheet::IMAGES,
+    },
+    Preset {
+        flag: "largest",
+        help: "Show files sorted by size",
+        source: sheet::LARGEST,
+    },
+    Preset {
+        flag: "compact",
+        help: "Shorten the image panel after --images",
+        source: sheet::COMPACT,
+    },
+];
+
 fn main() -> Result<()> {
-    let mut root = None;
-    let mut view = View::Grid;
-    let mut query = String::new();
-    let Some(launch) = Launch::parse(
-        sheet::BASE,
-        "folio-files [--form] [--root DIR] [--list] [--query TEXT] [--images [--compact] | --largest]",
-        |key, value, patches| {
-            match key {
-                "--root" => root = Some(value()?),
-                "--list" => view = View::List,
-                "--query" => query = value()?,
-                "--form" => patches.push(sheet::FORM.into()),
-                "--images" => patches.push(sheet::IMAGES.into()),
-                "--largest" => patches.push(sheet::LARGEST.into()),
-                "--compact" => patches.push(sheet::COMPACT.into()),
-                _ => bail!("unknown option: {key}"),
-            }
-            Ok(())
-        },
-    )?
-    else {
-        return Ok(());
-    };
-    let source = if let Some(path) = root {
-        Source::disk(Path::new(&path))?
+    let (launch, options) = Launch::parse::<Options>(sheet::BASE, PRESETS)?;
+    let source = if let Some(path) = options.root {
+        Source::disk(&path)?
     } else {
         Source::Demo
     };
     let mut app = Files::new(&launch.base, source, launch.desktop)?;
     app.assistant.model = launch.model.clone();
-    app.data.view = view;
-    if !query.is_empty() {
+    if options.list {
+        app.data.view = View::List;
+    }
+    if !options.query.is_empty() {
         app.data.selection = None;
-        app.data.query = query;
+        app.data.query = options.query;
     }
     launch.start(app, "Folio Files", Files::patch)
 }

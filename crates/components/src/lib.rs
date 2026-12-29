@@ -4,7 +4,7 @@ pub use schema::*;
 pub mod agent;
 pub mod chrome;
 mod launch;
-pub use launch::Launch;
+pub use launch::{Launch, Preset};
 mod widgets;
 pub use widgets::{Fields, Panel, Type};
 mod forms;

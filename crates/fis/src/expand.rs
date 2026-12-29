@@ -2,7 +2,6 @@
 use super::*;
 use std::collections::BTreeSet;
 
-const MAX_DEPTH: usize = 12;
 const MAX_STEPS: usize = 2048;
 const MAX_EXPANDED_BYTES: usize = 1024 * 1024;
 

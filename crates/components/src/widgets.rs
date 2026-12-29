@@ -1,7 +1,7 @@
 //! Compile nested content and bind only actions the host understands.
 use crate::{Schema, binding, names, properties, schema::label};
 use anyhow::{Context, Result, bail, ensure};
-use folio_fis::{Node, Tree, Value};
+use folio_fis::{MAX_DEPTH, Node, Tree, Value};
 use std::collections::BTreeMap;
 
 #[derive(Debug, PartialEq)]
@@ -183,7 +183,10 @@ impl<F: Copy, I: Copy> Panel<F, I> {
         form: Option<usize>,
         depth: usize,
     ) -> Result<Vec<Widget<F>>> {
-        ensure!(depth <= 12, "layout nesting exceeds 12 levels");
+        ensure!(
+            depth <= MAX_DEPTH,
+            "layout nesting exceeds {MAX_DEPTH} levels"
+        );
         let mut nodes = vec![];
         for n in tree.children(&parent.id) {
             let leaf = || {

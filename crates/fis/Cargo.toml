@@ -5,4 +5,5 @@ version.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+chumsky.workspace = true
 anyhow.workspace = true

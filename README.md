@@ -17,6 +17,8 @@ cargo build --locked --workspace --release
 ./target/release/folio-calendar --date 2026-05-13 --focus
 ```
 
+Run either client with `--help` for its options and `--version` for its version. Both use [clap](https://docs.rs/clap/) with [shared launch options](crates/components/src/launch.rs). The clients apply built-in layers and each `--patch FILE` in command-line order, followed by directives from `--stdin`. For example, `folio-calendar --focus --patch apps/calendar/fis/02-compact.fis` first creates the focus panel, then edits it. Use either `--once` or `--snapshot FILE.png` for a single frame.
+
 The default desktop study shows the dock and wallpaper inside one OS window. Use `--window` for a standalone client with its own draggable title bar, edge resizing and window controls. The shell draws gradients and illustrative status indicators. Ask Folio opens local actions. The other dock icons are decorative. Narrow layouts use a horizontal navigation row and stack the auxiliary panel below the main content.
 
 ## Interactive FIS panels
@@ -159,7 +161,7 @@ The app sends the prompt, a fixed FIS guide and the previous assistant definitio
 
 ## Architecture and verification
 
-- `crates/fis` owns parsing, stream framing, bounded component expansion, ordered layer resolution and immutable candidate snapshots.
+- `crates/fis` frames complete directives and uses [Chumsky](https://docs.rs/chumsky/) for both [tokenisation](crates/fis/src/parse/lexer.rs) and [grammar](crates/fis/src/parse.rs). It also handles bounded component expansion, ordered layer resolution and immutable candidate snapshots. See [syntax diagnostics](docs/FIS.md#syntax-diagnostics) for error locations and recovery.
 - `crates/ui` owns the winit host, Vello/wgpu rendering, Parley text measurement and glyph shaping, Taffy box layout and PNG readback.
 - [`crates/components`](crates/components/src/schema.rs) compiles typed layouts and publishes each validated transaction in one step. It shares the window frame, toolbar slot, dock, responsive workspace, panel renderer, model adapter and launch options.
 - [Calendar](apps/calendar/src/sheet.rs) and [Files](apps/files/src/sheet.rs) implement `Schema`. A new client supplies its navigation binding, toolbar actions, sidebar, primary content, feed types and action signatures. The client converts each requested feed to `FeedData` with a typed row action. The shared renderer resolves each feed once per panel and counts before applying list limits. [Form state](crates/components/src/forms.rs) tracks drafts by layer and control ID. Both clients accept `--base FILE` and repeated `--patch FILE` arguments.

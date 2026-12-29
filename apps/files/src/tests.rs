@@ -1,6 +1,6 @@
 use super::*;
 use folio_components::agent;
-use std::{fs, os::unix::fs::symlink, time::Duration};
+use std::{fs, os::unix::fs::symlink, path::Path, time::Duration};
 
 fn app() -> Files {
     Files::new(sheet::BASE, Source::Demo, true).unwrap()
@@ -506,5 +506,23 @@ fn adding_a_field_to_a_live_instance_is_reversible() -> Result<()> {
         a.ui.answer("lookup.term"),
         Some(folio_components::Answer::Text("jpg".into()))
     );
+    Ok(())
+}
+
+#[test]
+fn files_cli_accepts_native_paths_and_unicode_queries() -> Result<()> {
+    use clap::Parser;
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+    let root = OsString::from_vec(b"/data/\xff".to_vec());
+    let options = Options::try_parse_from([
+        OsString::from("files"),
+        "--root".into(),
+        root.clone(),
+        "--list".into(),
+        "--query=étude".into(),
+    ])?;
+    assert_eq!(options.root, Some(PathBuf::from(root)));
+    assert_eq!(options.query, "étude");
+    assert!(options.list);
     Ok(())
 }

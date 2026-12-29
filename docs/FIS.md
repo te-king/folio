@@ -110,6 +110,32 @@ Use Tab to cycle through controls. Arrow keys change a choice. Space or Enter ac
 
 The host tracks draft values by the creating layer and scoped ID. Compatible fields keep their edits through property changes and temporary masks. A change that invalidates a selected option resets that choice. Dropping a layer clears its drafts, even if a replacement has the same name. Filters, saved session events and folder state belong to the host.
 
+## Syntax diagnostics
+
+`folio_fis::parse` accepts one complete directive and returns `Result<Patch, ParseError>`. Chumsky first splits the source into tokens with byte ranges, then parses those tokens. Valid input takes one pass through the lexer. If tokenisation fails, the same lexer runs again to collect detailed errors.
+
+For example, both of these properties are missing values.
+
+```css
+@layer demo {
+  #grid {
+    highlight: ;
+    events: ;
+  }
+}
+```
+
+The parser can resume at a semicolon within the same block and report both errors. It rejects the entire layer.
+
+```text
+FIS 3:16 (byte 39) — found ';' expected property value
+FIS 4:13 (byte 53) — found ';' expected property value
+```
+
+Each error in `ParseError.diagnostics` includes a message, a zero-based byte range with an exclusive end, and a one-based line and column. Columns count Unicode scalar values. The `expected` and `found` fields describe tokens when available. A result contains up to eight diagnostics. For streamed input, locations are relative to the individual directive.
+
+The app checks field signatures, actions and other schema constraints after parsing. For example, `limit: 42;` is a valid numeric property, but a list accepts only values from 1 through 10.
+
 ## Validation and model output
 
 Each complete `@layer` or `@drop` from stdin is a separate transaction. A later property overrides an earlier one. A removal masks a subtree until that layer is dropped. Drop dependent layers first. A failed parse, lookup, structural check or action signature check leaves the published interface and edits intact.
