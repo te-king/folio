@@ -6,7 +6,7 @@ mod view;
 
 use anyhow::Result;
 use folio_components::{Launch, Preset, agent::Assistant, chrome::WindowAction};
-use folio_ui::{App, Canvas, Command, Input, Key, NamedKey, Rect};
+use folio_ui::{App, Canvas, Command, Edit, Input, Key, NamedKey, Rect, TextEditor};
 use model::{Browser, Location};
 use previews::Previews;
 use sheet::{Feed, Interface, Place, View};
@@ -56,6 +56,7 @@ struct Files {
     previews: Previews,
     assistant: Assistant,
     overlay: Overlay,
+    editor: TextEditor,
     notice: String,
     searching: bool,
     panel_page: usize,
@@ -108,6 +109,7 @@ impl Files {
             previews: Previews::default(),
             assistant: Assistant::default(),
             overlay: Overlay::None,
+            editor: TextEditor::default(),
             notice: String::new(),
             searching: false,
             panel_page: 0,
@@ -153,6 +155,12 @@ impl Files {
     fn perform(&mut self, a: Action) -> Result<Command> {
         if !matches!(a, Action::Control(_) | Action::Scroll(_)) {
             self.ui.forms.blur()
+        }
+        if matches!(
+            a,
+            Action::Prompt | Action::Search | Action::ClearSearch | Action::Cancel
+        ) {
+            self.editor.blur();
         }
         match a {
             Action::Control(target) => {
@@ -268,20 +276,34 @@ impl Files {
             .map_or(0, |i| i.saturating_add_signed(delta).min(last));
         Some(Action::Select(ids[index]))
     }
+    fn edit(&mut self, edit: Edit) {
+        let text = match &mut self.overlay {
+            Overlay::Prompt(t) => t,
+            Overlay::None if self.searching => &mut self.data.query,
+            Overlay::None => return self.ui.form_edit(edit),
+            _ => return,
+        };
+        if self.editor.apply(text, 120, edit) && self.searching {
+            self.data.selection = None;
+            self.viewport.first = 0;
+            self.panel_page = 0;
+        }
+    }
     fn key(&mut self, k: Key) -> Option<Action> {
         use NamedKey::*;
-        let field = match &mut self.overlay {
-            Overlay::Prompt(s) => Some(s),
-            Overlay::Inspect { .. } | Overlay::Assistant => {
-                return match k {
-                    Key::Named(Escape | Enter | Space) => Some(Action::Cancel),
-                    _ => None,
-                };
+        if matches!(self.overlay, Overlay::Inspect { .. } | Overlay::Assistant) {
+            return match k {
+                Key::Named(Escape | Enter | Space) => Some(Action::Cancel),
+                _ => None,
+            };
+        }
+        if self.searching || matches!(self.overlay, Overlay::Prompt(_)) {
+            if self.editor.composing() {
+                if matches!(k, Key::Named(Escape)) {
+                    self.edit(Edit::Preedit(String::new(), None));
+                }
+                return None;
             }
-            Overlay::None if self.searching => Some(&mut self.data.query),
-            _ => None,
-        };
-        if let Some(text) = field {
             match k {
                 Key::Named(Escape) => {
                     return Some(if self.searching {
@@ -291,21 +313,11 @@ impl Files {
                     });
                 }
                 Key::Named(Enter) => return Some(Action::Submit),
-                Key::Named(Backspace) => {
-                    text.pop();
+                _ => {
+                    if let Some(edit) = Edit::key(&k) {
+                        self.edit(edit);
+                    }
                 }
-                Key::Named(Space) if text.chars().count() < 120 => text.push(' '),
-                Key::Character(t) => text.extend(
-                    t.chars()
-                        .filter(|c| !c.is_control())
-                        .take(120usize.saturating_sub(text.chars().count())),
-                ),
-                _ => return None,
-            }
-            if self.searching {
-                self.data.selection = None;
-                self.viewport.first = 0;
-                self.panel_page = 0;
             }
             return None;
         }
@@ -357,6 +369,10 @@ impl Files {
             {
                 let result = self.ui.form_key(&k)?;
                 self.invoke(result);
+                None
+            }
+            Input::Edit(edit) => {
+                self.edit(edit);
                 None
             }
             Input::Key(k) => self.key(k),

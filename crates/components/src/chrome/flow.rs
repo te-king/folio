@@ -272,7 +272,9 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
                                 unreachable!()
                             };
                             if focused {
-                                u.c.input(inset(field, 9.), &value, rgb(INK))
+                                state_ref
+                                    .editor
+                                    .paint(u.c, inset(field, 9.), &value, rgb(INK))
                             } else if value.is_empty() {
                                 u.text(inset(field, 9.), placeholder, 13, false, SOFT)
                             } else {

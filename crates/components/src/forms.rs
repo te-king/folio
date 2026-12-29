@@ -1,9 +1,9 @@
 //! Local form drafts outlive a layout pass. Values are never evaluated as FIS.
 use crate::{Interface, Schema, widgets::*};
 use anyhow::{Context, Result, bail, ensure};
+use folio_ui::{Edit, TextEditor};
 use folio_ui::{Key, NamedKey, Point, Rect};
 use std::collections::{BTreeMap, BTreeSet};
-use unicode_segmentation::UnicodeSegmentation;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -46,6 +46,7 @@ impl<I> Invocation<I> {
 pub struct FormState {
     edits: BTreeMap<Identity, Answer>,
     focus: Option<Identity>,
+    pub(crate) editor: TextEditor,
     pub(crate) reveal: bool,
     pub(crate) offset: f64,
     pub(crate) step: f64,
@@ -87,6 +88,7 @@ impl FormState {
         true
     }
     pub fn blur(&mut self) {
+        self.editor.blur();
         self.focus = None;
     }
     pub fn focused_id(&self) -> Option<&str> {
@@ -96,6 +98,9 @@ impl FormState {
         self.focus.as_ref() == Some(&c.key)
     }
     fn focus<I>(&mut self, c: &Control<I>) {
+        if !self.focused(c) {
+            self.editor.blur();
+        }
         self.focus = Some(c.key.clone());
         self.reveal = true;
     }
@@ -220,11 +225,33 @@ impl<S: Schema> Interface<S> {
                     .as_ref()
                     .is_some_and(|p| !p.controls.is_empty()))
     }
+    pub fn form_edit(&mut self, edit: Edit) {
+        let Some(panel) = &self.layout.panel else {
+            return;
+        };
+        let state = &mut self.forms;
+        let Some(c) = panel.controls.iter().find(|c| state.focused(c)) else {
+            return;
+        };
+        let Some(Answer::Text(mut text)) = state.value(c) else {
+            return;
+        };
+        if state.editor.apply(&mut text, 120, edit) {
+            state.edits.insert(c.key.clone(), Answer::Text(text));
+        }
+        state.reveal = true;
+    }
     pub fn form_key(&mut self, k: &Key) -> Result<Option<Invocation<S::Intent>>> {
         use NamedKey::*;
         let panel = self.layout.panel.as_ref().context("panel dismissed")?;
         let state = &mut self.forms;
         let current = panel.controls.iter().position(|c| state.focused(c));
+        if state.editor.composing() {
+            if matches!(k, Key::Named(Escape)) {
+                self.form_edit(Edit::Preedit(String::new(), None));
+            }
+            return Ok(None);
+        }
         if matches!(k, Key::Named(Tab)) {
             if !panel.controls.is_empty() {
                 let index = current.map_or(0, |i| (i + 1) % panel.controls.len());
@@ -251,25 +278,9 @@ impl<S: Schema> Interface<S> {
                     if matches!(k, Key::Named(Enter)) {
                         return state.submit(panel, c.form.context("missing form")?);
                     }
-                    let Some(Answer::Text(mut text)) = state.value(c) else {
-                        unreachable!()
-                    };
-                    match k {
-                        Key::Named(Backspace) => {
-                            if let Some((at, _)) = text.grapheme_indices(true).next_back() {
-                                text.truncate(at)
-                            }
-                        }
-                        Key::Named(Space) if text.chars().count() < 120 => text.push(' '),
-                        Key::Character(s) => text.extend(
-                            s.chars()
-                                .filter(|c| !c.is_control())
-                                .take(120usize.saturating_sub(text.chars().count())),
-                        ),
-                        _ => return Ok(None),
+                    if let Some(edit) = Edit::key(k) {
+                        self.form_edit(edit);
                     }
-                    state.edits.insert(c.key.clone(), Answer::Text(text));
-                    state.reveal = true;
                 }
                 Kind::Field {
                     field: Field::Choice(opts),

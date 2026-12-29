@@ -75,7 +75,7 @@ pub fn draw(app: &mut CalendarApp, c: &mut Canvas, w: f64, h: f64) {
     if matches!(app.overlay, Overlay::Assistant) {
         overlay::assistant(&mut u, screen, &app.ui, app.assistant.ready())
     } else if !matches!(app.overlay, Overlay::None) {
-        overlay::modal(&mut u, screen, &app.overlay, data)
+        overlay::modal(&mut u, screen, &app.overlay, data, &mut app.editor)
     }
 
     chrome::status(&mut u, screen, app.assistant.pending(), &app.notice);

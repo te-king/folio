@@ -1,4 +1,4 @@
-use super::{Canvas, Point, gpu};
+use super::{Canvas, Edit, Point, gpu};
 use anyhow::{Context, Result};
 use std::sync::Arc;
 use vello::{
@@ -8,10 +8,10 @@ use vello::{
 };
 use winit::{
     application::ApplicationHandler,
-    dpi::LogicalSize,
-    event::{ElementState, MouseButton, TouchPhase, WindowEvent},
+    dpi::{LogicalPosition, LogicalSize},
+    event::{ElementState, Ime, MouseButton, TouchPhase, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
-    keyboard::Key,
+    keyboard::{Key, ModifiersState},
     window::{CursorIcon, ResizeDirection, Window, WindowId},
 };
 
@@ -19,6 +19,7 @@ pub enum Input {
     Click(Point),
     Scroll(Point, f64),
     Key(Key),
+    Edit(Edit),
     Patch(String),
     Reply(Result<String>),
 }
@@ -43,6 +44,7 @@ struct Graphics {
     window: Arc<Window>,
     renderer: Renderer,
     context: RenderContext,
+    ime_allowed: bool,
 }
 impl Graphics {
     fn new(
@@ -71,6 +73,7 @@ impl Graphics {
             window,
             renderer,
             context,
+            ime_allowed: false,
         })
     }
     fn draw(&mut self, app: &mut impl App, c: &mut Canvas) -> Result<bool> {
@@ -99,6 +102,16 @@ impl Graphics {
         };
         c.clear();
         app.draw(c, w as f64 / scale, h as f64 / scale);
+        if self.ime_allowed != c.ime.is_some() {
+            self.ime_allowed = c.ime.is_some();
+            self.window.set_ime_allowed(self.ime_allowed);
+        }
+        if let Some((_, r)) = c.ime {
+            self.window.set_ime_cursor_area(
+                LogicalPosition::new(r.x0, r.y0),
+                LogicalSize::new(r.width().max(1.), r.height().max(1.)),
+            );
+        }
         let d = &self.context.devices[screen.dev_id];
         gpu::paint(&mut self.renderer, d, c, &screen.target_view, w, h, scale)?;
         let mut encoder = d.device.create_command_encoder(&Default::default());
@@ -146,6 +159,7 @@ struct Host<A> {
     graphics: Option<Graphics>,
     canvas: Canvas,
     pos: Point,
+    modifiers: ModifiersState,
     title: String,
     size: (u32, u32),
     decorated: bool,
@@ -168,6 +182,12 @@ impl<A: App> Host<A> {
             let _ = g.window.drag_resize_window(edge);
             return;
         }
+        let input = match input {
+            Input::Click(p) if self.canvas.ime.is_some_and(|(area, _)| area.contains(p)) => {
+                Input::Edit(Edit::Point(p))
+            }
+            other => other,
+        };
         let command = self.app.input(input);
         if let Some(g) = &self.graphics {
             match command {
@@ -260,8 +280,30 @@ impl<A: App> ApplicationHandler<Input> for Host<A> {
                 el,
                 Input::Click(Point::new(t.location.x / scale, t.location.y / scale)),
             ),
+            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
+            WindowEvent::Ime(Ime::Preedit(s, cursor)) => {
+                self.input(el, Input::Edit(Edit::Preedit(s, cursor)))
+            }
+            WindowEvent::Ime(Ime::Commit(s)) => self.input(el, Input::Edit(Edit::Insert(s))),
+            WindowEvent::Ime(Ime::Disabled) | WindowEvent::Focused(false) if g.ime_allowed => {
+                self.input(el, Input::Edit(Edit::Preedit(String::new(), None)))
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                self.input(el, Input::Key(event.logical_key))
+                let key = event.logical_key;
+                let input = if self.modifiers.control_key() && !self.modifiers.alt_key() {
+                    if !matches!(&key, Key::Character(s) if s.eq_ignore_ascii_case("a")) {
+                        return;
+                    }
+                    Input::Edit(Edit::SelectAll)
+                } else if g.ime_allowed
+                    && self.modifiers.shift_key()
+                    && let Some(Edit::Move(k, _)) = Edit::key(&key)
+                {
+                    Input::Edit(Edit::Move(k, true))
+                } else {
+                    Input::Key(key)
+                };
+                self.input(el, input)
             }
             WindowEvent::RedrawRequested => match g.draw(&mut self.app, &mut self.canvas) {
                 Ok(true) if self.once => {
@@ -307,6 +349,7 @@ pub fn run(
         graphics: None,
         canvas: Canvas::default(),
         pos: Point::ZERO,
+        modifiers: ModifiersState::default(),
         title: title.into(),
         size,
         decorated,

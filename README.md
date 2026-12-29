@@ -106,7 +106,7 @@ done | ./target/release/folio-files --stdin
 | N / Enter | New event or accept the current form |
 | Escape | Cancel, clear filter or dismiss the side panel |
 
-Click a free hour to start a one-hour event. In the event form, type a title and use the arrows to adjust the time. The week runs Monday to Friday. The sample uses local dates and whole hours from 9 am to 5 pm. Focus blocks are nonoverlapping pairs of free hours over the displayed period, including earlier days. The calendar starts with three sample entries in the starting week. Edits are in memory only. No external calendars, disk storage, notifications or real accounts are connected.
+Click a free hour to start a one-hour event. In the event form, use Left and Right to edit the title, and Up and Down or the on-screen arrows to adjust the time. The week runs Monday to Friday. The sample uses local dates and whole hours from 9 am to 5 pm. Focus blocks are nonoverlapping pairs of free hours over the displayed period, including earlier days. The calendar starts with three sample entries in the starting week. Edits are in memory only. No external calendars, disk storage, notifications or real accounts are connected.
 
 ## Send FIS
 

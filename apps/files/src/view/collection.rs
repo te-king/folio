@@ -88,22 +88,23 @@ pub(super) fn collection(
     v: &mut Viewport,
     thumbs: &mut Previews,
     highlight: Option<Feed>,
-    searching: bool,
+    editor: Option<&mut TextEditor>,
 ) {
     u.hit(r, Action::ClearSelection);
     let ids = d.feed(Feed::Entries);
     let footer_h = if r.height() < 230. { 32. } else { 42. };
     let bottom = rect(r.x0, r.y1 - footer_h, r.width(), footer_h);
     r.y1 = bottom.y0;
-    if searching || !d.query.is_empty() {
+    if editor.is_some() || !d.query.is_empty() {
         let b = rect(r.x0 + 10., r.y0 + 5., r.width() - 20., 32.);
         u.c.fill(b, 9., rgb(0xf3f4fa));
         u.c.icon(SEARCH, Point::new(b.x0 + 18., b.center().y), 17., rgb(SOFT));
         let field = rect(b.x0 + 35., b.y0, b.width() - 71., 32.);
-        if d.query.is_empty() {
-            u.text(field, "Filter this folder", 14, false, SOFT)
-        } else if searching {
-            u.c.input(field, &d.query, rgb(INK))
+        if let Some(editor) = editor {
+            if d.query.is_empty() && !editor.composing() {
+                u.text(field, "Filter this folder", 14, false, SOFT)
+            }
+            editor.paint(u.c, field, &d.query, rgb(INK))
         } else {
             u.text(field, &d.query, 14, false, INK)
         }

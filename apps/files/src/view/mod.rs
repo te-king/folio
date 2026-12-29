@@ -92,7 +92,7 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
             u.text(title, "Ask your Ollama model", 18, true, INK);
             let field = rect(x, y + 43., w - 40., 40.);
             u.c.border(field, 8., 1.5, rgb(0xaaa7df));
-            if t.is_empty() {
+            if t.is_empty() && !app.editor.composing() {
                 u.text(
                     inset(field, 8.),
                     "Show the three largest files",
@@ -100,9 +100,8 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
                     false,
                     SOFT,
                 )
-            } else {
-                u.c.input(inset(field, 8.), t, rgb(INK))
             }
+            app.editor.paint(u.c, inset(field, 8.), t, rgb(INK));
             u.chip(
                 rect(b.x1 - 128., b.y1 - 58., 108., 36.),
                 "Ask Folio",
@@ -201,7 +200,7 @@ pub fn paint(app: &mut Files, c: &mut Canvas, w: f64, h: f64) {
         &mut app.viewport,
         &mut app.previews,
         layout.body,
-        app.searching,
+        app.searching.then_some(&mut app.editor),
     );
     u.c.end_clip();
     overlay(&mut u, frame.screen, app);

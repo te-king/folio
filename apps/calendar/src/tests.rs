@@ -242,7 +242,7 @@ fn generated_draft_requires_confirmation_and_normal_conflict_checks() -> Result<
     assert_eq!(d.slot.duration, 2);
     assert_eq!(d.slot.date, a.data.date);
     assert_eq!(d.group, Group::Personal);
-    a.key(Key::Named(ArrowRight));
+    a.key(Key::Named(ArrowDown));
     assert!(matches!(&a.overlay, Overlay::Editor(d) if d.slot.hour == 10));
     assert_eq!(a.data.events.len(), before);
     a.key(Key::Named(Escape));
@@ -356,4 +356,36 @@ fn both_calendar_limits_are_navigable_and_renderable() {
     for invalid in ["2024-01-01T09:15", "-000001-01-01", "2024-09-30Z"] {
         assert!(parse_date(invalid).is_err());
     }
+}
+
+#[test]
+fn form_composition_never_leaks_to_a_new_layer_or_submits_early() {
+    let mut a = app();
+    a.perform(Action::Form);
+    a.key(Key::Named(NamedKey::Tab));
+    a.input(Input::Edit(Edit::Preedit("東京".into(), Some((6, 6)))));
+    a.key(Key::Named(NamedKey::Enter));
+    assert!(matches!(a.overlay, Overlay::None));
+    assert_eq!(
+        a.ui.answer("title"),
+        Some(folio_components::Answer::Text(String::new()))
+    );
+    a.patch("@drop plan;").unwrap();
+    a.input(Input::Edit(Edit::Insert("東京".into())));
+    a.perform(Action::Form);
+    assert_eq!(a.ui.forms.focused_id(), None);
+    assert_eq!(
+        a.ui.answer("title"),
+        Some(folio_components::Answer::Text(String::new()))
+    );
+}
+
+#[test]
+fn native_event_editor_separates_caret_and_time_navigation() {
+    let mut a = app();
+    a.key(Key::Character("n".into()));
+    a.input(Input::Edit(Edit::Insert("ABC".into())));
+    a.key(Key::Named(NamedKey::ArrowLeft));
+    a.key(Key::Named(NamedKey::Backspace));
+    assert!(matches!(a.overlay, Overlay::Editor(ref d) if d.title=="AC" && d.slot.hour==9));
 }

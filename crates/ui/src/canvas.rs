@@ -68,6 +68,7 @@ pub fn split(area: Rect, vertical: bool, sizes: &[Option<f64>]) -> Vec<Rect> {
 #[derive(Default)]
 pub struct Canvas {
     pub(crate) scene: Scene,
+    pub(crate) ime: Option<(Rect, Rect)>,
     fonts: FontContext,
     layout: LayoutContext<()>,
     cache: HashMap<(String, u16, bool), Layout<()>>,
@@ -75,6 +76,7 @@ pub struct Canvas {
 impl Canvas {
     pub fn clear(&mut self) {
         self.scene.reset();
+        self.ime = None;
         if self.cache.len() > 512 {
             self.cache.clear()
         }
@@ -211,12 +213,6 @@ impl Canvas {
         }
         best
     }
-    pub fn input(&mut self, r: Rect, s: &str, color: Color) {
-        let label = self.fitted(s, 14, false, r.width() - 5., true);
-        let x = r.x0 + f64::from(self.shape(&label, 14, false).width()) + 2.;
-        self.text(r, &label, 14, false, color, false);
-        self.fill(rect(x, r.center().y - 8., 1., 16.), 0., color)
-    }
     pub fn text(&mut self, r: Rect, s: &str, size: u16, bold: bool, color: Color, center: bool) {
         if s.is_empty() || r.width() <= 0. || r.height() <= 0. {
             return;
@@ -232,11 +228,14 @@ impl Canvas {
             r.x0
         };
         let y = r.center().y - layout.height() as f64 / 2.;
+        Self::glyphs(&mut self.scene, layout, x, y, color);
+    }
+    pub(crate) fn glyphs(scene: &mut Scene, layout: &Layout<()>, x: f64, y: f64, color: Color) {
         for line in layout.lines() {
             for item in line.items() {
                 if let PositionedLayoutItem::GlyphRun(g) = item {
                     let run = g.run();
-                    self.scene
+                    scene
                         .draw_glyphs(run.font())
                         .font_size(run.font_size())
                         .normalized_coords(run.normalized_coords())

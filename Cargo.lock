@@ -682,7 +682,6 @@ dependencies = [
  "folio-fis",
  "folio-ui",
  "serde_json",
- "unicode-segmentation",
  "ureq",
 ]
 

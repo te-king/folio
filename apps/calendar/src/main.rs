@@ -4,7 +4,7 @@ mod sheet;
 mod view;
 use anyhow::Result;
 use folio_components::{Launch, Preset, agent::Assistant};
-use folio_ui::{App, Canvas, Command, Input, Key, NamedKey, Rect};
+use folio_ui::{App, Canvas, Command, Edit, Input, Key, NamedKey, Rect, TextEditor};
 use jiff::ZonedDateTime;
 use model::{Calendar, Date, Event, Group, Slot, View};
 use sheet::{BASE, COMPACT, FOCUS, Interface, RESTORE};
@@ -53,6 +53,7 @@ struct CalendarApp {
     data: Calendar,
     ui: Interface,
     overlay: Overlay,
+    editor: TextEditor,
     hits: Vec<(Rect, Action)>,
     desktop: bool,
     notice: String,
@@ -65,6 +66,7 @@ impl CalendarApp {
             data: Calendar::example(today),
             ui: Interface::new(base)?,
             overlay: Overlay::None,
+            editor: TextEditor::default(),
             hits: vec![],
             desktop,
             notice: String::new(),
@@ -106,7 +108,7 @@ impl CalendarApp {
             Intent::Today => self.data.date = self.data.today,
             Intent::Draft => {
                 let title = value.text("title");
-                if title.is_empty() || title.chars().count() > 48 {
+                if title.is_empty() || folio_ui::character_count(title) > 48 {
                     self.notice = "Enter an event name of 1 to 48 characters".into();
                     return;
                 }
@@ -121,6 +123,7 @@ impl CalendarApp {
                     duration: if value.checked("long") { 2 } else { 1 },
                 };
                 // User confirmation and conflict checks remain in the native editor.
+                self.editor.blur();
                 self.overlay = Overlay::Editor(Draft {
                     slot,
                     title: title.into(),
@@ -133,6 +136,9 @@ impl CalendarApp {
         self.notice.clear();
         if !matches!(a, Action::Control(_)) {
             self.ui.forms.blur()
+        }
+        if matches!(a, Action::Prompt | Action::Search | Action::Cancel) {
+            self.editor.blur();
         }
         match a {
             Action::Form => self.panel(Some(("plan", sheet::FORM))),
@@ -171,6 +177,7 @@ impl CalendarApp {
             }
             Action::Search => self.overlay = Overlay::Search,
             Action::New(slot) => {
+                self.editor.blur();
                 self.overlay = Overlay::Editor(Draft {
                     slot,
                     title: if slot.duration == 2 {
@@ -241,6 +248,18 @@ impl CalendarApp {
         self.page = 0;
         Command::Redraw
     }
+    fn edit(&mut self, edit: Edit) {
+        let text = match &mut self.overlay {
+            Overlay::Prompt(t) => t,
+            Overlay::Editor(d) => &mut d.title,
+            Overlay::Search => &mut self.data.query,
+            Overlay::None => return self.ui.form_edit(edit),
+            _ => return,
+        };
+        if self.editor.apply(text, 48, edit) {
+            self.notice.clear();
+        }
+    }
     fn key(&mut self, k: Key) -> Command {
         use NamedKey::*;
         if matches!(self.overlay, Overlay::None) && self.ui.takes_key(&k) {
@@ -249,39 +268,31 @@ impl CalendarApp {
             self.invoke(result);
             return Command::Redraw;
         }
-        if matches!(self.overlay, Overlay::Editor(_)) {
-            match k {
-                Key::Named(ArrowLeft) => return self.perform(Action::Hour(-1)),
-                Key::Named(ArrowRight) => return self.perform(Action::Hour(1)),
-                _ => {}
+        if matches!(
+            self.overlay,
+            Overlay::Editor(_) | Overlay::Prompt(_) | Overlay::Search
+        ) {
+            if self.editor.composing() {
+                if matches!(k, Key::Named(Escape)) {
+                    self.edit(Edit::Preedit(String::new(), None));
+                }
+                return Command::Redraw;
             }
-        }
-        let field = match &mut self.overlay {
-            Overlay::Prompt(t) => Some(t),
-            Overlay::Editor(d) => Some(&mut d.title),
-            Overlay::Search => Some(&mut self.data.query),
-            _ => None,
-        };
-        if let Some(s) = field {
             match k {
                 Key::Named(Enter) => return self.perform(Action::Save),
                 Key::Named(Escape) => return self.perform(Action::Cancel),
-                Key::Named(Backspace) => {
-                    s.pop();
+                Key::Named(ArrowUp) if matches!(self.overlay, Overlay::Editor(_)) => {
+                    return self.perform(Action::Hour(-1));
                 }
-                Key::Named(Space) => {
-                    if s.chars().count() < 48 {
-                        s.push(' ')
+                Key::Named(ArrowDown) if matches!(self.overlay, Overlay::Editor(_)) => {
+                    return self.perform(Action::Hour(1));
+                }
+                _ => {
+                    if let Some(edit) = Edit::key(&k) {
+                        self.edit(edit)
                     }
                 }
-                Key::Character(t) => s.extend(
-                    t.chars()
-                        .filter(|c| !c.is_control())
-                        .take(48usize.saturating_sub(s.chars().count())),
-                ),
-                _ => {}
             }
-            self.notice.clear();
             return Command::Redraw;
         }
         if matches!(self.overlay, Overlay::Inspect(_)) {
@@ -334,6 +345,7 @@ impl App for CalendarApp {
                 }
                 self.ui.forms.blur();
             }
+            Input::Edit(edit) => self.edit(edit),
             Input::Key(k) => {
                 self.hits.clear();
                 return self.key(k);

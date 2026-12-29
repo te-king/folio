@@ -64,7 +64,13 @@ pub(super) fn panel(
         },
     );
 }
-pub(super) fn modal(u: &mut Ui, screen: Rect, overlay: &Overlay, data: &Calendar) {
+pub(super) fn modal(
+    u: &mut Ui,
+    screen: Rect,
+    overlay: &Overlay,
+    data: &Calendar,
+    editor: &mut TextEditor,
+) {
     u.hits.clear();
     u.c.fill(screen, 0., rgba(0x202144, 75));
     let w = (screen.width() - 26.).min(400.);
@@ -162,11 +168,10 @@ pub(super) fn modal(u: &mut Ui, screen: Rect, overlay: &Overlay, data: &Calendar
     if let Some((s, placeholder)) = field {
         let f = rect(x, y + 43., width, 40.);
         u.c.border(f, 8., 1.5, rgb(0xa7a6df));
-        if s.is_empty() {
+        if s.is_empty() && !editor.composing() {
             u.text(inset(f, 8.), placeholder, 14, false, SOFT)
-        } else {
-            u.c.input(inset(f, 8.), s, rgb(INK))
         }
+        editor.paint(u.c, inset(f, 8.), s, rgb(INK));
         u.chip(
             rect(x, b.y1 - 59., 98., 36.),
             "Cancel",

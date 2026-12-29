@@ -540,3 +540,17 @@ fn modification_dates_use_utc_and_handle_invalid_timestamps() {
         assert_eq!(entry.date(), label);
     }
 }
+
+#[test]
+fn search_only_filters_committed_input_and_backspace_removes_a_grapheme() {
+    let mut a = app();
+    press(&mut a, Key::Character("/".into()));
+    a.input(Input::Edit(Edit::Preedit("👩‍🎨".into(), None)));
+    assert!(a.data.query.is_empty());
+    a.input(Input::Edit(Edit::Insert("a👩‍🎨".into())));
+    press(&mut a, Key::Named(NamedKey::Backspace));
+    assert_eq!(a.data.query, "a");
+    a.input(Input::Edit(Edit::SelectAll));
+    a.input(Input::Edit(Edit::Insert("海".into())));
+    assert_eq!(a.data.query, "海");
+}

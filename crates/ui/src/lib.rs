@@ -8,3 +8,5 @@ pub use platform::{App, Command, Input, Source, run};
 pub use vello::kurbo::{Point, Rect, Vec2};
 pub use vello::peniko::Color;
 pub use winit::keyboard::{Key, NamedKey};
+mod editor;
+pub use editor::{Edit, TextEditor, character_count};
