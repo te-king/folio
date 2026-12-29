@@ -10,3 +10,6 @@ pub use vello::peniko::Color;
 pub use winit::keyboard::{Key, NamedKey};
 mod editor;
 pub use editor::{Edit, TextEditor, character_count};
+mod access;
+pub use access::{Accessibility, bounds, node_id};
+pub use accesskit;

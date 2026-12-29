@@ -1,6 +1,7 @@
 //! A single-line editor. A field owns the committed string. The active editing
 //! session owns selection, shaping and IME preedit, none of which enter FIS.
 use crate::{Canvas, Color, Key, NamedKey, Point, Rect, rect, rgb};
+use accesskit::{Action, ActionData, ActionRequest, Node, NodeId, Role, TextSelection};
 use parley::{FontContext, FontWeight, LayoutContext, PlainEditor, StyleProperty};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -12,6 +13,8 @@ pub fn character_count(s: &str) -> usize {
 #[derive(Debug)]
 pub enum Edit {
     Insert(String),
+    SetValue(String),
+    Select(TextSelection),
     Preedit(String, Option<(usize, usize)>),
     SelectAll,
     Point(Point),
@@ -21,6 +24,19 @@ pub enum Edit {
 }
 
 impl Edit {
+    pub fn access(request: &ActionRequest) -> Option<Self> {
+        match (&request.action, &request.data) {
+            (Action::SetValue, Some(ActionData::Value(s))) => Some(Self::SetValue(s.to_string())),
+            (Action::ReplaceSelectedText, Some(ActionData::Value(s))) => {
+                Some(Self::Insert(s.to_string()))
+            }
+            (Action::SetTextSelection, Some(ActionData::SetTextSelection(s))) => {
+                Some(Self::Select(*s))
+            }
+            _ => None,
+        }
+    }
+
     pub fn key(key: &Key) -> Option<Self> {
         use NamedKey::*;
         Some(match key {
@@ -38,6 +54,7 @@ impl Edit {
 pub struct TextEditor(Option<Box<Session>>);
 
 struct Session {
+    id: NodeId,
     editor: PlainEditor<()>,
     fonts: FontContext,
     layout: LayoutContext<()>,
@@ -52,6 +69,7 @@ impl Session {
             .edit_styles()
             .insert(StyleProperty::FontWeight(FontWeight::new(450.)));
         let mut session = Self {
+            id: crate::node_id(),
             editor,
             fonts: FontContext::default(),
             layout: LayoutContext::default(),
@@ -94,6 +112,9 @@ impl TextEditor {
 
     /// Apply an edit, returning whether the committed value changed.
     pub fn apply(&mut self, text: &mut String, limit: usize, edit: Edit) -> bool {
+        if matches!(&edit, Edit::Preedit(value,_) if value.is_empty()) && !self.composing() {
+            return false;
+        }
         let s = self.session(text);
         if let Edit::Preedit(value, cursor) = edit {
             if value.is_empty() {
@@ -108,6 +129,10 @@ impl TextEditor {
             return false;
         }
         s.cancel(text);
+        let replacing = matches!(edit, Edit::SetValue(_));
+        if replacing {
+            s.driver().select_all();
+        }
         let range = s.editor.raw_selection().text_range();
         match edit {
             Edit::Preedit(..) => unreachable!(),
@@ -131,7 +156,8 @@ impl TextEditor {
                     _ => {}
                 }
             }
-            Edit::Insert(value) => {
+            Edit::Select(selection) => s.driver().select_from_accesskit(&selection),
+            Edit::Insert(value) | Edit::SetValue(value) => {
                 let available = limit.saturating_sub(
                     character_count(&text[..range.start]) + character_count(&text[range.end..]),
                 );
@@ -140,7 +166,7 @@ impl TextEditor {
                     .filter(|g| !g.contains(char::is_control))
                     .take(available)
                     .collect();
-                if !insert.is_empty() {
+                if !insert.is_empty() || value.is_empty() {
                     s.driver().insert_or_replace_selection(&insert);
                 }
             }
@@ -165,6 +191,39 @@ impl TextEditor {
         }
         next.clone_into(text);
         true
+    }
+
+    pub fn access_edit(&self, request: &ActionRequest) -> Option<Edit> {
+        if request.target_node == self.0.as_ref()?.id {
+            Edit::access(request)
+        } else {
+            None
+        }
+    }
+    /// Provide Parley's text runs and selection for the focused input.
+    pub fn expose(&mut self, access: &mut crate::Accessibility, node: &mut Node) {
+        let Some(s) = self.0.as_mut() else { return };
+        let p = s.origin;
+        s.driver().accessibility(
+            &mut access.update,
+            node,
+            crate::node_id,
+            p.x,
+            p.y,
+            |_, _| {},
+        );
+    }
+    pub fn native(&mut self, canvas: &mut Canvas, r: Rect, label: &str, text: &str, color: Color) {
+        self.paint(canvas, r, text, color);
+        let id = self.session(text).id;
+        let mut node = Node::new(Role::TextInput);
+        node.set_label(label);
+        node.set_bounds(crate::bounds(r));
+        node.set_value(text);
+        node.add_action(Action::SetValue);
+        node.add_action(Action::ReplaceSelectedText);
+        self.expose(&mut canvas.access, &mut node);
+        canvas.access.push(id, node, true);
     }
 
     /// Paint the same shaped line used for cursor movement and hit testing.

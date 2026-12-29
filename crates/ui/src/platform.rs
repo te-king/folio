@@ -1,4 +1,5 @@
 use super::{Canvas, Edit, Point, gpu};
+use accesskit_winit::{Adapter, Event as AccessEvent, WindowEvent as AccessEventKind};
 use anyhow::{Context, Result};
 use std::sync::Arc;
 use vello::{
@@ -15,8 +16,20 @@ use winit::{
     window::{CursorIcon, ResizeDirection, Window, WindowId},
 };
 
+enum HostEvent {
+    Input(Input),
+    Access(AccessEvent),
+}
+impl From<AccessEvent> for HostEvent {
+    fn from(event: AccessEvent) -> Self {
+        Self::Access(event)
+    }
+}
 pub enum Input {
+    Access(accesskit::ActionRequest),
     Click(Point),
+    /// Native accessibility activation uses the exact registered hit region.
+    Activate(crate::Rect),
     Scroll(Point, f64),
     Key(Key),
     Edit(Edit),
@@ -40,6 +53,7 @@ pub trait App {
     fn input(&mut self, event: Input) -> Command;
 }
 struct Graphics {
+    adapter: Adapter,
     surface: RenderSurface<'static>,
     window: Arc<Window>,
     renderer: Renderer,
@@ -49,16 +63,20 @@ struct Graphics {
 impl Graphics {
     fn new(
         event_loop: &ActiveEventLoop,
+        proxy: winit::event_loop::EventLoopProxy<HostEvent>,
         title: &str,
         size: (u32, u32),
         decorated: bool,
     ) -> Result<Self> {
         let attributes = Window::default_attributes()
             .with_title(title)
+            .with_visible(false)
             .with_decorations(decorated)
             .with_min_inner_size(LogicalSize::new(360, 480))
             .with_inner_size(LogicalSize::new(size.0, size.1));
         let window = Arc::new(event_loop.create_window(attributes)?);
+        let adapter = Adapter::with_event_loop_proxy(event_loop, &window, proxy);
+        window.set_visible(true);
         let mut context = RenderContext::new();
         let s = window.inner_size();
         let surface = pollster::block_on(context.create_surface(
@@ -69,6 +87,7 @@ impl Graphics {
         ))?;
         let renderer = gpu::renderer(&context.devices[surface.dev_id])?;
         Ok(Self {
+            adapter,
             surface,
             window,
             renderer,
@@ -112,6 +131,13 @@ impl Graphics {
                 LogicalSize::new(r.width().max(1.), r.height().max(1.)),
             );
         }
+        self.adapter.update_if_active(|| {
+            c.access.tree(
+                &self.window.title(),
+                crate::rect(0., 0., w as f64 / scale, h as f64 / scale),
+                scale,
+            )
+        });
         let d = &self.context.devices[screen.dev_id];
         gpu::paint(&mut self.renderer, d, c, &screen.target_view, w, h, scale)?;
         let mut encoder = d.device.create_command_encoder(&Default::default());
@@ -154,7 +180,7 @@ fn resize_edge(pos: Point, w: f64, h: f64) -> Option<ResizeDirection> {
 }
 
 struct Host<A> {
-    proxy: winit::event_loop::EventLoopProxy<Input>,
+    proxy: winit::event_loop::EventLoopProxy<HostEvent>,
     app: A,
     graphics: Option<Graphics>,
     canvas: Canvas,
@@ -194,7 +220,7 @@ impl<A: App> Host<A> {
                 Command::Task(task) => {
                     let proxy = self.proxy.clone();
                     std::thread::spawn(move || {
-                        let _ = proxy.send_event(Input::Reply(task()));
+                        let _ = proxy.send_event(HostEvent::Input(Input::Reply(task())));
                     });
                     g.window.request_redraw();
                 }
@@ -209,10 +235,16 @@ impl<A: App> Host<A> {
         }
     }
 }
-impl<A: App> ApplicationHandler<Input> for Host<A> {
+impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.graphics.is_none() {
-            match Graphics::new(el, &self.title, self.size, self.decorated) {
+            match Graphics::new(
+                el,
+                self.proxy.clone(),
+                &self.title,
+                self.size,
+                self.decorated,
+            ) {
                 Ok(g) => {
                     if !self.once {
                         let window = Arc::downgrade(&g.window);
@@ -239,13 +271,37 @@ impl<A: App> ApplicationHandler<Input> for Host<A> {
     fn suspended(&mut self, _: &ActiveEventLoop) {
         self.graphics = None
     }
-    fn user_event(&mut self, el: &ActiveEventLoop, source: Input) {
-        self.input(el, source)
+    fn user_event(&mut self, el: &ActiveEventLoop, source: HostEvent) {
+        let event = match source {
+            HostEvent::Access(event) => event,
+            HostEvent::Input(input) => return self.input(el, input),
+        };
+        let Some(g) = &self.graphics else { return };
+        if event.window_id != g.window.id() {
+            return;
+        }
+        match event.window_event {
+            AccessEventKind::InitialTreeRequested => g.window.request_redraw(),
+            AccessEventKind::AccessibilityDeactivated => {}
+            AccessEventKind::ActionRequested(request)
+                if request.target_tree == accesskit::TreeId::ROOT =>
+            {
+                if request.action == accesskit::Action::Click
+                    && let Some(area) = self.canvas.access.click(request.target_node)
+                {
+                    self.input(el, Input::Activate(area));
+                } else {
+                    self.input(el, Input::Access(request));
+                }
+            }
+            _ => {}
+        }
     }
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
         let Some(g) = self.graphics.as_mut() else {
             return;
         };
+        g.adapter.process_event(&g.window, &event);
         let scale = g.window.scale_factor();
         match event {
             WindowEvent::CloseRequested => el.exit(),
@@ -285,7 +341,10 @@ impl<A: App> ApplicationHandler<Input> for Host<A> {
                 self.input(el, Input::Edit(Edit::Preedit(s, cursor)))
             }
             WindowEvent::Ime(Ime::Commit(s)) => self.input(el, Input::Edit(Edit::Insert(s))),
-            WindowEvent::Ime(Ime::Disabled) | WindowEvent::Focused(false) if g.ime_allowed => {
+            WindowEvent::Ime(Ime::Disabled) => {
+                self.input(el, Input::Edit(Edit::Preedit(String::new(), None)))
+            }
+            WindowEvent::Focused(false) if g.ime_allowed => {
                 self.input(el, Input::Edit(Edit::Preedit(String::new(), None)))
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
@@ -332,14 +391,16 @@ pub fn run(
     once: bool,
     source: Option<Source>,
 ) -> Result<()> {
-    let el = EventLoop::<Input>::with_user_event()
+    let el = EventLoop::<HostEvent>::with_user_event()
         .build()
         .context("Start a Wayland/X11 session or use --snapshot")?;
     if let Some(source) = source {
         let proxy = el.create_proxy();
         std::thread::spawn(move || {
             source(Box::new(move |frame| {
-                proxy.send_event(Input::Patch(frame)).is_ok()
+                proxy
+                    .send_event(HostEvent::Input(Input::Patch(frame)))
+                    .is_ok()
             }))
         });
     }

@@ -67,6 +67,7 @@ pub fn split(area: Rect, vertical: bool, sizes: &[Option<f64>]) -> Vec<Rect> {
 
 #[derive(Default)]
 pub struct Canvas {
+    pub access: crate::Accessibility,
     pub(crate) scene: Scene,
     pub(crate) ime: Option<(Rect, Rect)>,
     fonts: FontContext,
@@ -180,9 +181,8 @@ impl Canvas {
             l
         })
     }
-    // Measure shaped text, never cut through a grapheme. Input fields keep the
-    // trailing end visible while ordinary labels keep their beginning.
-    fn fitted(&mut self, s: &str, size: u16, bold: bool, width: f64, tail: bool) -> String {
+    // Truncate labels at grapheme boundaries. Editors scroll their own layout.
+    fn fitted(&mut self, s: &str, size: u16, bold: bool, width: f64) -> String {
         use unicode_segmentation::UnicodeSegmentation;
         let fits =
             |canvas: &mut Self, t: &str| f64::from(canvas.shape(t, size, bold).width()) <= width;
@@ -199,11 +199,7 @@ impl Canvas {
         let mut best = String::new();
         while lo < hi {
             let count = (lo + hi) / 2;
-            let candidate = if tail {
-                format!("…{}", &s[boundaries[last - count]..])
-            } else {
-                format!("{}…", &s[..boundaries[count]])
-            };
+            let candidate = format!("{}…", &s[..boundaries[count]]);
             if fits(self, &candidate) {
                 best = candidate;
                 lo = count + 1;
@@ -217,7 +213,7 @@ impl Canvas {
         if s.is_empty() || r.width() <= 0. || r.height() <= 0. {
             return;
         }
-        let label = self.fitted(s, size, bold, r.width(), false);
+        let label = self.fitted(s, size, bold, r.width());
         if label.is_empty() {
             return;
         }
@@ -262,11 +258,10 @@ mod tests {
     fn short_labels_keep_whole_graphemes() {
         let mut canvas = Canvas::default();
         let label = "e\u{301}cole de design";
-        let short = canvas.fitted(label, 14, false, 52., false);
+        let short = canvas.fitted(label, 14, false, 52.);
         assert!(short.starts_with("e\u{301}"));
         assert!(short.ends_with('…'));
-        assert!(canvas.fitted(label, 14, false, 52., true).ends_with("gn"));
-        assert_eq!(canvas.fitted("hi", 14, false, 1., false), "");
+        assert_eq!(canvas.fitted("hi", 14, false, 1.), "");
     }
 }
 

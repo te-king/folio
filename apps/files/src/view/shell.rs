@@ -10,7 +10,18 @@ pub(super) fn header(u: &mut Ui, f: &Frame, d: &Browser, layout: &Layout<FilesSc
     ] {
         let b = rect(x, y - 19., step, 38.);
         if enabled {
-            u.icon(b, icon, 19., WHITE, a)
+            u.icon(
+                if matches!(a, Action::Back) {
+                    "Back"
+                } else {
+                    "Forward"
+                },
+                b,
+                icon,
+                19.,
+                WHITE,
+                a,
+            )
         } else {
             u.c.icon(icon, b.center(), 19., rgba(WHITE, 125))
         }
@@ -32,7 +43,18 @@ pub(super) fn header(u: &mut Ui, f: &Frame, d: &Browser, layout: &Layout<FilesSc
             u.c.fill(b, 9., rgba(WHITE, 47));
             u.c.border(b, 9., 1., rgba(WHITE, 140))
         }
-        u.icon(b, icon, if f.mobile { 17. } else { 19. }, WHITE, action);
+        u.icon(
+            match t {
+                Tool::Search => "Search files",
+                Tool::View(View::Grid) => "Grid view",
+                Tool::View(View::List) => "List view",
+            },
+            b,
+            icon,
+            if f.mobile { 17. } else { 19. },
+            WHITE,
+            action,
+        );
     }
     x += if f.mobile { 1. } else { 14. };
     if let Some(parent) = d.location.parent() {
@@ -41,12 +63,19 @@ pub(super) fn header(u: &mut Ui, f: &Frame, d: &Browser, layout: &Layout<FilesSc
             let width = (name.chars().count() as f64 * 11. + 8.).min((right - x) * 0.36);
             let b = rect(x, y - 19., width, 38.);
             u.text(b, &name, 18, false, WHITE);
-            u.hit(b, Action::Up);
+            u.button(b, &name, Action::Up);
             x += width;
             u.centered(rect(x, y - 19., 26., 38.), "/", 19, false, WHITE);
             x += 30.;
         } else {
-            u.icon(rect(x, y - 19., 28., 38.), UP, 16., WHITE, Action::Up);
+            u.icon(
+                "Parent folder",
+                rect(x, y - 19., 28., 38.),
+                UP,
+                16.,
+                WHITE,
+                Action::Up,
+            );
             x += 31.;
         }
     }
@@ -114,7 +143,7 @@ pub(super) fn sidebar(u: &mut Ui, frame: &Frame, d: &Browser, places: &[Place], 
             u.c.fill(b, 9., rgba(WHITE, 46))
         }
         if frame.mobile {
-            u.icon(b, icon, 19., WHITE, a);
+            u.icon(&location.name(), b, icon, 19., WHITE, a);
         } else {
             u.c.icon(icon, Point::new(b.x0 + 20., b.center().y), 20., rgb(WHITE));
             u.text(
@@ -124,7 +153,7 @@ pub(super) fn sidebar(u: &mut Ui, frame: &Frame, d: &Browser, places: &[Place], 
                 false,
                 WHITE,
             );
-            u.hit(b, a);
+            u.button(b, &location.name(), a);
             y += line;
         }
     }
@@ -137,7 +166,7 @@ pub(super) fn sidebar(u: &mut Ui, frame: &Frame, d: &Browser, places: &[Place], 
         u.c.fill(b, 9., rgba(WHITE, 44))
     }
     if frame.mobile {
-        u.icon(b, SPARK, 19., WHITE, Action::Ask)
+        u.icon("Ask Folio", b, SPARK, 19., WHITE, Action::Ask)
     } else {
         u.c.icon(SPARK, Point::new(b.x0 + 20., b.center().y), 19., rgb(WHITE));
         u.text(
@@ -147,6 +176,6 @@ pub(super) fn sidebar(u: &mut Ui, frame: &Frame, d: &Browser, places: &[Place], 
             false,
             WHITE,
         );
-        u.hit(b, Action::Ask)
+        u.button(b, "Ask Folio", Action::Ask)
     }
 }

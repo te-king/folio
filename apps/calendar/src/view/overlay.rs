@@ -72,6 +72,7 @@ pub(super) fn modal(
     editor: &mut TextEditor,
 ) {
     u.hits.clear();
+    u.c.begin_modal();
     u.c.fill(screen, 0., rgba(0x202144, 75));
     let w = (screen.width() - 26.).min(400.);
     let h = match overlay {
@@ -101,6 +102,7 @@ pub(super) fn modal(
                 INK,
             );
             u.icon(
+                "Earlier",
                 rect(x, y + 105., 32., 32.),
                 BACK,
                 16.,
@@ -108,6 +110,7 @@ pub(super) fn modal(
                 Action::Hour(-1),
             );
             u.icon(
+                "Later",
                 rect(x + width - 32., y + 105., 32., 32.),
                 NEXT,
                 16.,
@@ -171,7 +174,12 @@ pub(super) fn modal(
         if s.is_empty() && !editor.composing() {
             u.text(inset(f, 8.), placeholder, 14, false, SOFT)
         }
-        editor.paint(u.c, inset(f, 8.), s, rgb(INK));
+        let label = match overlay {
+            Overlay::Editor(_) => "Event name",
+            Overlay::Prompt(_) => "Ask Folio",
+            _ => "Search events",
+        };
+        editor.native(u.c, inset(f, 8.), label, s, rgb(INK));
         u.chip(
             rect(x, b.y1 - 59., 98., 36.),
             "Cancel",

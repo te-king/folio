@@ -13,6 +13,7 @@ pub(super) fn header(u: &mut Ui, frame: &Frame, d: &Calendar, layout: &Layout) {
         134.
     };
     u.icon(
+        "Previous period",
         rect(x, y - 18., step, 36.),
         BACK,
         18.,
@@ -36,7 +37,14 @@ pub(super) fn header(u: &mut Ui, frame: &Frame, d: &Calendar, layout: &Layout) {
         WHITE,
     );
     x += label;
-    u.icon(rect(x, y - 18., step, 36.), NEXT, 18., WHITE, Action::Go(1));
+    u.icon(
+        "Next period",
+        rect(x, y - 18., step, 36.),
+        NEXT,
+        18.,
+        WHITE,
+        Action::Go(1),
+    );
     x += step;
     for tool in layout.tools.iter().rev() {
         match tool {
@@ -44,7 +52,7 @@ pub(super) fn header(u: &mut Ui, frame: &Frame, d: &Calendar, layout: &Layout) {
                 if right - x > 56. {
                     let b = rect(x, y - 17., 56., 34.);
                     u.centered(b, "Today", 14, false, WHITE);
-                    u.hit(b, Action::Today)
+                    u.button(b, "Today", Action::Today)
                 }
             }
             Tool::Search => {
@@ -53,7 +61,7 @@ pub(super) fn header(u: &mut Ui, frame: &Frame, d: &Calendar, layout: &Layout) {
                 if !d.query.is_empty() {
                     u.c.fill(b, 10., rgba(WHITE, 60))
                 }
-                u.icon(b, SEARCH, 19., WHITE, Action::Search);
+                u.icon("Search events", b, SEARCH, 19., WHITE, Action::Search);
             }
             Tool::NewEvent => {
                 let size = if !frame.show_title && r.width() < 453. {
@@ -65,8 +73,9 @@ pub(super) fn header(u: &mut Ui, frame: &Frame, d: &Calendar, layout: &Layout) {
                 let b = rect(right, y - 15., size, 30.);
                 u.c.border(b, 10., 1., rgba(WHITE, 205));
                 u.centered(b, if size < 50. { "+" } else { "+ Event" }, 14, true, WHITE);
-                u.hit(
+                u.button(
                     b,
+                    "New event",
                     Action::New(Slot {
                         date: d.date,
                         hour: 9,
@@ -104,7 +113,7 @@ pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], mobile: boo
             u.text(rect(b.x0 + 42., y, 85., 36.), v.name(), 15, false, WHITE);
             y += 40.;
         }
-        u.hit(b, Action::View(v));
+        u.button(b, v.name(), Action::View(v));
     }
     if !mobile {
         y += 23.;
@@ -133,6 +142,7 @@ pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], mobile: boo
             u.text(rect(b.x0 + 41., y, 94., 34.), g.name(), 14, false, WHITE);
             y += 34.
         }
+        u.c.access.toggle(g.name(), b, d.visible[i]);
         u.hit(b, Action::Filter(g));
     }
     let b = if mobile {
@@ -153,5 +163,5 @@ pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], mobile: boo
             WHITE,
         )
     }
-    u.hit(b, Action::Focus)
+    u.button(b, "Focus time", Action::Focus)
 }

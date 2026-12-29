@@ -554,3 +554,35 @@ fn search_only_filters_committed_input_and_backspace_removes_a_grapheme() {
     a.input(Input::Edit(Edit::Insert("海".into())));
     assert_eq!(a.data.query, "海");
 }
+
+#[test]
+fn accessible_files_form_filters_without_triggering_navigation() {
+    use folio_ui::accesskit::{Action as A, ActionData, ActionRequest, TreeId};
+    let mut a = app();
+    a.perform(Action::Form).unwrap();
+    let mut c = Canvas::default();
+    a.draw(&mut c, 1100., 720.);
+    let tree = c
+        .access
+        .tree("Files", folio_ui::rect(0., 0., 1100., 720.), 1.);
+    let request = |label: &str, action, value: Option<&str>| {
+        Input::Access(ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node: tree
+                .nodes
+                .iter()
+                .find(|(_, n)| n.label() == Some(label))
+                .unwrap()
+                .0,
+            data: value.map(|v| ActionData::Value(v.into())),
+        })
+    };
+    a.input(request("Name contains", A::SetValue, Some("jpg")));
+    a.input(request("list", A::Click, None));
+    a.input(request("Apply filter", A::Click, None));
+    assert_eq!(a.data.query, "jpg");
+    assert_eq!(a.data.view, View::List);
+    assert!(a.data.selection.is_none());
+    assert!(a.notice.is_empty());
+}

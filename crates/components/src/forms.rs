@@ -2,6 +2,7 @@
 use crate::{Interface, Schema, widgets::*};
 use anyhow::{Context, Result, bail, ensure};
 use folio_ui::{Edit, TextEditor};
+mod access;
 use folio_ui::{Key, NamedKey, Point, Rect};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -44,8 +45,10 @@ impl<I> Invocation<I> {
 
 #[derive(Default)]
 pub struct FormState {
+    access: access::Nodes,
     edits: BTreeMap<Identity, Answer>,
     focus: Option<Identity>,
+    option: Option<String>,
     pub(crate) editor: TextEditor,
     pub(crate) reveal: bool,
     pub(crate) offset: f64,
@@ -58,6 +61,8 @@ impl FormState {
         panel: Option<&Panel<F, I>>,
         retained: &BTreeSet<String>,
     ) {
+        self.access.reconcile(panel, retained);
+        self.option = None;
         self.edits.retain(|key, _| retained.contains(&key.owner));
         if let Some(panel) = panel {
             for control in &panel.controls {
@@ -90,6 +95,7 @@ impl FormState {
     pub fn blur(&mut self) {
         self.editor.blur();
         self.focus = None;
+        self.option = None;
     }
     pub fn focused_id(&self) -> Option<&str> {
         self.focus.as_ref().map(|k| k.id.as_str())
@@ -101,6 +107,7 @@ impl FormState {
         if !self.focused(c) {
             self.editor.blur();
         }
+        self.option = None;
         self.focus = Some(c.key.clone());
         self.reveal = true;
     }
@@ -236,6 +243,9 @@ impl<S: Schema> Interface<S> {
         let Some(Answer::Text(mut text)) = state.value(c) else {
             return;
         };
+        if matches!(&edit,Edit::Preedit(s,_) if s.is_empty()) && !state.editor.composing() {
+            return;
+        }
         if state.editor.apply(&mut text, 120, edit) {
             state.edits.insert(c.key.clone(), Answer::Text(text));
         }
@@ -289,13 +299,26 @@ impl<S: Schema> Interface<S> {
                     let Some(Answer::Choice(old)) = state.value(c) else {
                         unreachable!()
                     };
-                    let at = opts.iter().position(|s| s == &old).unwrap_or(0);
+                    let at = opts
+                        .iter()
+                        .position(|s| s == state.option.as_ref().unwrap_or(&old))
+                        .unwrap_or(0);
                     let delta = if matches!(k, Key::Named(ArrowLeft)) {
                         opts.len() - 1
                     } else {
                         1
                     };
                     return self.activate(Target::Option(i, (at + delta) % opts.len()));
+                }
+                Kind::Field {
+                    field: Field::Choice(opts),
+                    ..
+                } if matches!(k, Key::Named(Space | Enter)) && state.option.is_some() => {
+                    let j = opts
+                        .iter()
+                        .position(|s| Some(s) == state.option.as_ref())
+                        .context("missing option")?;
+                    return self.activate(Target::Option(i, j));
                 }
                 _ if matches!(k, Key::Named(Space | Enter)) => {
                     return self.activate(Target::Control(i));

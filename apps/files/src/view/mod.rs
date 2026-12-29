@@ -66,6 +66,7 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
         _ => {}
     }
     u.hits.clear();
+    u.c.begin_modal();
     u.hit(screen, Action::Cancel);
     u.c.fill(screen, 0., rgba(INK, 74));
     let w = (screen.width() - 36.).min(500.);
@@ -81,6 +82,7 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
     let y = b.y0 + 14.;
     let title = rect(x, y, w - 76., 30.);
     u.icon(
+        "Close",
         rect(b.x1 - 47., y, 34., 32.),
         CLOSE,
         17.,
@@ -101,7 +103,8 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
                     SOFT,
                 )
             }
-            app.editor.paint(u.c, inset(field, 8.), t, rgb(INK));
+            app.editor
+                .native(u.c, inset(field, 8.), "Ask Folio", t, rgb(INK));
             u.chip(
                 rect(b.x1 - 128., b.y1 - 58., 108., 36.),
                 "Ask Folio",

@@ -31,11 +31,20 @@ impl<A> Ui<'_, A> {
     pub fn centered(&mut self, r: Rect, s: &str, pt: u16, bold: bool, col: u32) {
         self.c.text(r, s, pt, bold, rgb(col), true)
     }
-    pub fn icon(&mut self, r: Rect, path: &str, size: f64, col: u32, a: A) {
+    pub fn button(&mut self, r: Rect, label: &str, a: A) {
+        self.c.access.button(label, r);
+        self.hit(r, a);
+    }
+    pub fn icon(&mut self, label: &str, r: Rect, path: &str, size: f64, col: u32, a: A) {
+        self.c.access.button(label, r);
         self.c.icon(path, r.center(), size, rgb(col));
         self.hit(r, a)
     }
     pub fn chip(&mut self, r: Rect, s: &str, primary: bool, a: A) {
+        self.c.access.button(s, r);
+        self.draw_chip(r, s, primary, a);
+    }
+    fn draw_chip(&mut self, r: Rect, s: &str, primary: bool, a: A) {
         self.c
             .fill(r, 9., rgb(if primary { INK } else { 0xf0f1f8 }));
         self.centered(r, s, 13, true, if primary { WHITE } else { INK });
@@ -81,6 +90,7 @@ pub struct Chrome<'a, A> {
 impl Frame {
     pub fn paint<A>(u: &mut Ui<A>, w: f64, h: f64, chrome: Chrome<A>) -> Self {
         u.hits.clear();
+        u.c.begin_frame();
         let desktop = chrome.desktop;
         let screen = rect(0., 0., w, h);
 
@@ -154,6 +164,12 @@ impl Frame {
             ] {
                 right -= 38.;
                 u.icon(
+                    match a {
+                        WindowAction::Close => "Close window",
+                        WindowAction::Maximize => "Maximize window",
+                        WindowAction::Minimize => "Minimize window",
+                        WindowAction::Drag => unreachable!(),
+                    },
                     rect(right, y - 17., 38., 34.),
                     path,
                     17.,
@@ -167,6 +183,7 @@ impl Frame {
         } else if !desktop {
             right -= 28.;
             u.icon(
+                "Close window",
                 rect(right, y - 18., 28., 36.),
                 CLOSE,
                 17.,
@@ -318,6 +335,7 @@ fn dock<A>(u: &mut Ui<A>, s: Rect, active: bool, icon: &str, ask_action: A) {
             rgb(INK),
         )
     }
+    u.c.access.button("Ask Folio", ask);
     u.hit(ask, ask_action);
     let end = if small { r.x1 - 83. } else { r.x1 - 257. };
     for xx in [ask.x1, end] {
@@ -424,8 +442,16 @@ pub fn panel<A: Copy, F: Copy + Eq, I: Copy>(
         true,
         INK,
     );
+    u.c.access
+        .label(&panel.title, rect(left, r.y0, r.width() - 85., hi));
+
     if let Some((compact, toggle)) = state.compact {
         u.icon(
+            if compact {
+                "Expand panel"
+            } else {
+                "Compact panel"
+            },
             rect(r.x1 - 74., r.y0, 35., hi),
             if compact {
                 "M9 3H4V8M15 3H20V8M9 21H4V16M15 21H20V16"
@@ -438,6 +464,7 @@ pub fn panel<A: Copy, F: Copy + Eq, I: Copy>(
         );
     }
     u.icon(
+        "Dismiss panel",
         rect(r.x1 - 38., r.y0, 34., hi),
         CLOSE,
         16.,
@@ -492,6 +519,7 @@ pub fn panel<A: Copy, F: Copy + Eq, I: Copy>(
     *state.page = page;
     if paged {
         u.icon(
+            "Previous page",
             rect(r.x1 - 70., y, 30., 21.),
             BACK,
             15.,
@@ -500,6 +528,7 @@ pub fn panel<A: Copy, F: Copy + Eq, I: Copy>(
         );
         if page < last {
             u.icon(
+                "Next page",
                 rect(r.x1 - 39., y, 30., 21.),
                 NEXT,
                 15.,
@@ -559,6 +588,7 @@ pub fn panel<A: Copy, F: Copy + Eq, I: Copy>(
             rgb(0x378976),
         );
         u.c.fill(rect(left, b.y1 - 1., b.width(), 1.), 0., rgb(LINE));
+        u.c.access.button(&format!("{title}, {detail}"), b);
         u.hit(b, *action);
         y += line;
     }
@@ -572,6 +602,7 @@ pub fn assistant<A: Copy>(
     cancel: A,
 ) {
     u.hits.clear();
+    u.c.begin_modal();
     let w = (screen.width() - 32.).min(430.);
     let x = (screen.center().x - 350.).max(16.);
     let extra = (options.len() as f64 - 3.) * 44.;
@@ -589,7 +620,14 @@ pub fn assistant<A: Copy>(
         true,
         INK,
     );
-    u.icon(rect(b.x1 - 47., y + 9., 38., 38.), CLOSE, 18., SOFT, cancel);
+    u.icon(
+        "Close assistant",
+        rect(b.x1 - 47., y + 9., 38., 38.),
+        CLOSE,
+        18.,
+        SOFT,
+        cancel,
+    );
     u.text(
         rect(x + 20., y + 48., w - 40., 29.),
         "Local FIS actions",
@@ -607,7 +645,8 @@ pub fn assistant<A: Copy>(
             true,
             INK,
         );
-        u.icon(rect(r.x1 - 34., r.y0, 30., 38.), NEXT, 15., SOFT, a);
+        u.c.icon(NEXT, Point::new(r.x1 - 19., r.center().y), 15., rgb(SOFT));
+        u.c.access.button(label, r);
         u.hit(r, a)
     }
     u.text(
@@ -623,11 +662,13 @@ pub fn status<A>(u: &mut Ui<A>, screen: Rect, pending: bool, notice: &str) {
     let w = screen.width();
     if pending {
         let b = rect(w / 2. - 112., 10., 224., 33.);
+        u.c.access.status("Waiting for local model", b);
         u.c.fill(b, 16., rgb(INK));
         u.centered(b, "Waiting for local model…", 13, true, WHITE)
     }
     if !notice.is_empty() {
         let banner = rect(w * 0.08, 10., w * 0.84, 40.);
+        u.c.access.status(notice, banner);
         u.c.fill(banner, 10., rgb(0x8e354b));
         u.centered(inset(banner, 5.), notice, 14, true, WHITE)
     }

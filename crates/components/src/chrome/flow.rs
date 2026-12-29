@@ -201,7 +201,18 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
         {
             let b = rect(viewport.x1 - 74. + 38. * i as f64, y, 34., 30.);
             if enabled {
-                u.icon(b, path, 17., INK, (state.target)(Target::Scroll(delta)))
+                u.icon(
+                    if delta < 0 {
+                        "Scroll up"
+                    } else {
+                        "Scroll down"
+                    },
+                    b,
+                    path,
+                    17.,
+                    INK,
+                    (state.target)(Target::Scroll(delta)),
+                )
             } else {
                 u.c.icon(path, b.center(), 17., rgb(0xc1c4d5))
             }
@@ -212,13 +223,19 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
     for placed in flow.placed {
         let b = placed.area - Vec2::new(0., state_ref.offset);
         if b.y0 >= viewport.y1 || b.y1 <= viewport.y0 {
+            if let Item::Control(i) = placed.item {
+                state_ref.expose(&mut u.c.access, &panel.controls[i], b, viewport);
+            }
             continue;
         }
         match placed.item {
             Item::Text(s, h) => {
+                u.c.access.label(s, b.intersect(viewport));
                 u.text(b, s, if h { 15 } else { 13 }, h, if h { INK } else { SOFT })
             }
             Item::Metric(s, count) => {
+                u.c.access
+                    .label(&format!("{count} {s}"), b.intersect(viewport));
                 u.c.fill(b, 9., rgb(0xdff3ec));
                 u.text(inset(b, 9.), &format!("{count}  {s}"), 13, true, 0x245c51);
             }
@@ -244,6 +261,8 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
                     rgb(0x378976),
                 );
                 u.c.fill(rect(b.x0, b.y1 - 1., b.width(), 1.), 0., rgb(LINE));
+                u.c.access
+                    .button(&format!("{title}, {detail}"), b.intersect(viewport));
                 u.hit(b, action);
             }
             Item::Control(i) => {
@@ -259,7 +278,7 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
                 let field = rect(b.x0, b.y0 + 24., b.width(), 36.);
                 match &c.kind {
                     Kind::Button { primary, .. } => {
-                        u.chip(b, &c.label, *primary, action);
+                        u.draw_chip(b, &c.label, *primary, action);
                         ring(u, b);
                     }
                     Kind::Field { field: kind, .. } => match kind {
@@ -332,10 +351,12 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
                         }
                     },
                 }
+                state_ref.expose(&mut u.c.access, c, b, viewport);
             }
         }
     }
     u.c.end_clip();
+    u.c.clip_editor(viewport);
     // A label can be in view while all of its choice targets are clipped.
     let mut index = start;
     while index < u.hits.len() {

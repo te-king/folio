@@ -39,7 +39,7 @@ pub(super) fn paint(u: &mut Ui, r: Rect, data: &Calendar, blocks: &[Slot]) {
             },
         );
         if !month {
-            u.hit(b, Action::Day(d))
+            u.button(b, &d.to_string(), Action::Day(d))
         }
     }
     for i in 0..rows {
@@ -80,7 +80,7 @@ pub(super) fn paint(u: &mut Ui, r: Rect, data: &Calendar, blocks: &[Slot]) {
             u.c.fill(rect(b.x0, y, cw, 1.), 0., rgb(LINE));
             u.c.fill(rect(b.x0, y, 1., rh), 0., rgb(LINE));
             if month {
-                u.hit(b, Action::Day(date));
+                u.button(b, &date.to_string(), Action::Day(date));
                 u.centered(
                     rect(b.x0, y, cw, rh.min(24.)),
                     &date.day().to_string(),
@@ -150,7 +150,11 @@ pub(super) fn paint(u: &mut Ui, r: Rect, data: &Calendar, blocks: &[Slot]) {
         u.c.fill(b, 6., rgb(WHITE));
         u.c.fill(b, 6., rgba(fg, 64));
         u.c.fill(rect(b.x0, b.y0, 4., b.height()), 2., rgb(fg));
-        u.hit(b, Action::Inspect(id));
+        u.button(
+            b,
+            &format!("{}, {}, {}", e.title, e.slot.date, e.slot.label()),
+            Action::Inspect(id),
+        );
         let size = if cw < 110. { 11 } else { 13 };
         let show_time = b.height() > 40. && cw > 112.;
         let h = if show_time {

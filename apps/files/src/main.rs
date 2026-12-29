@@ -354,6 +354,7 @@ impl Files {
     }
     fn dispatch(&mut self, event: Input) -> Result<Command> {
         let action = match event {
+            Input::Activate(area) => self.hits.iter().find(|(r, _)| *r == area).map(|(_, a)| *a),
             Input::Click(p) => {
                 self.ui.forms.blur();
                 self.hits
@@ -369,6 +370,19 @@ impl Files {
             {
                 let result = self.ui.form_key(&k)?;
                 self.invoke(result);
+                None
+            }
+            Input::Access(request) => {
+                if matches!(self.overlay, Overlay::None)
+                    && self.ui.is_form_target(request.target_node)
+                {
+                    self.searching = false;
+                    self.editor.blur();
+                    let result = self.ui.form_access(&request)?;
+                    self.invoke(result);
+                } else if let Some(edit) = self.editor.access_edit(&request) {
+                    self.edit(edit)
+                }
                 None
             }
             Input::Edit(edit) => {

@@ -55,6 +55,12 @@ Use **Tab** to move through controls. Press **Enter** in a text field to submit 
 
 Close the panel to drop the layer. Your dates, filters, folder and selection belong to the application and survive layer changes.
 
+## Shared editing and accessibility
+
+The native fields and generated forms share a single-line Parley editor. Move with Left, Right, Home and End. Hold Shift to extend a selection or press Ctrl+A to select all. Backspace and Delete respect grapheme boundaries. Click or tap inside an active field to position the caret. Input method composition is kept separate from the committed value.
+
+AccessKit exposes form controls, actions, focus, errors and text selections to Linux assistive technology over AT-SPI. Try `--form` in either app with a screen reader. Moving focus into a clipped control scrolls the panel to reveal it. The screen reader can invoke the same validated actions as the keyboard. Calendar still requires a separate confirmation before saving an event.
+
 ## Files
 
 The [Files base sheet](apps/files/fis/files.fis) starts with an in-memory sample of the Spring launch project. Its four thumbnail assets come from the original Files design. The sample PDF is a placeholder. Use `--root DIR` to browse a real folder in **read-only mode**. Home stays at that folder. Documents and Downloads appear if present. Pinned shows up to three other top-level directories. Recents holds up to 50 inspected files for this session.

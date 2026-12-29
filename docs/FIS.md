@@ -106,7 +106,9 @@ Dropping `display` removes the choice. The applied view remains. Calendar reject
 
 ## Input and lifetime
 
-Use Tab to cycle through controls. Arrow keys change a choice. Space or Enter activates a focused button or toggle. Enter in a text field submits the form. Text fields accept up to 120 Unicode characters. Backspace removes one grapheme. Escape leaves the control. Use the wheel or the panel arrows for overflow. Page Up and Page Down work with a focused control.
+Use Tab to cycle through controls. Arrow keys change a choice. Space or Enter activates a focused button or toggle. Enter in a text field submits the form. Text fields accept up to 120 grapheme clusters. Left and Right move the caret. Shift extends selections. Backspace and Delete remove a selection or a whole grapheme. IME composition is provisional until commit. Escape leaves the control. Use the wheel or the panel arrows for overflow. Page Up and Page Down work with a focused control.
+
+The host derives accessible names, roles, required flags and actions from the validated controls. Use distinct labels, including in reusable components. A choice exposes a radio group, a toggle exposes a switch and an input exposes editable text. Offscreen controls remain discoverable. Dropping a layer retires its accessibility IDs and cancels any composition in its fields.
 
 The host tracks draft values by the creating layer and scoped ID. Compatible fields keep their edits through property changes and temporary masks. A change that invalidates a selected option resets that choice. Dropping a layer clears its drafts, even if a replacement has the same name. Filters, saved session events and folder state belong to the host.
 

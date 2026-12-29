@@ -389,3 +389,85 @@ fn native_event_editor_separates_caret_and_time_navigation() {
     a.key(Key::Named(NamedKey::Backspace));
     assert!(matches!(a.overlay, Overlay::Editor(ref d) if d.title=="AC" && d.slot.hour==9));
 }
+
+#[test]
+fn accessible_controls_follow_layout_and_layer_lifetimes() -> Result<()> {
+    use folio_components::Answer;
+    use folio_ui::accesskit::{Action as A, ActionData, ActionRequest, Role, TreeId, TreeUpdate};
+    let mut a = app();
+    a.perform(Action::Form);
+    let mut c = Canvas::default();
+    let render = |a: &mut CalendarApp, c: &mut Canvas, w, h| {
+        c.clear();
+        a.draw(c, w, h);
+        c.access.tree("Calendar", folio_ui::rect(0., 0., w, h), 1.5)
+    };
+    let find = |tree: &TreeUpdate, name: &str| {
+        tree.nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some(name))
+            .unwrap()
+            .0
+    };
+    let request = |target_node, action, value: Option<&str>| {
+        Input::Access(ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data: value.map(|v| ActionData::Value(v.into())),
+        })
+    };
+    let first = render(&mut a, &mut c, 360., 480.);
+    let field = find(&first, "Event name");
+    let submit = find(&first, "Review event");
+    let toggle = find(&first, "Reserve two hours");
+    let studio = find(&first, "studio");
+    let node = &first.nodes.iter().find(|(id, _)| *id == field).unwrap().1;
+    assert_eq!(node.role(), Role::TextInput);
+    assert!(node.is_required());
+    assert!(node.supports_action(A::SetValue));
+    a.input(request(submit, A::Focus, None));
+    let next = render(&mut a, &mut c, 360., 480.);
+    assert_eq!(next.focus, submit);
+    let button = &next.nodes.iter().find(|(id, _)| *id == submit).unwrap().1;
+    assert!(button.bounds().is_some());
+    a.input(request(submit, A::Click, None));
+    assert!(a.notice.contains("required"));
+    a.input(request(field, A::SetValue, Some("A visit")));
+    let typed = render(&mut a, &mut c, 1200., 800.);
+    assert_eq!(typed.focus, field);
+    let node = &typed.nodes.iter().find(|(id, _)| *id == field).unwrap().1;
+    assert_eq!(node.value(), Some("A visit"));
+    assert!(node.text_selection().is_some());
+    assert!(!node.children().is_empty());
+    a.input(request(studio, A::Focus, None));
+    assert_eq!(render(&mut a, &mut c, 1200., 800.).focus, studio);
+    assert_eq!(a.ui.answer("group"), Some(Answer::Choice("work".into())));
+    a.input(request(studio, A::Click, None));
+    a.input(request(toggle, A::Click, None));
+    a.input(request(submit, A::Click, None));
+    assert!(
+        matches!(&a.overlay,Overlay::Editor(d) if d.group==Group::Studio && d.slot.duration==2 && d.title=="A visit")
+    );
+    let modal = render(&mut a, &mut c, 1200., 800.);
+    assert!(
+        !modal
+            .nodes
+            .iter()
+            .any(|(id, _)| *id == field || *id == submit)
+    );
+    assert_eq!(modal.focus, find(&modal, "Event name"));
+    a.perform(Action::Cancel);
+    a.ui.transaction(&["@drop plan;", sheet::FORM])?;
+    a.input(request(field, A::SetValue, Some("stale")));
+    a.input(request(toggle, A::Click, None));
+    let fresh = render(&mut a, &mut c, 1200., 800.);
+    assert_ne!(field, find(&fresh, "Event name"));
+    assert_eq!(a.ui.answer("title"), Some(Answer::Text(String::new())));
+    assert_eq!(a.ui.answer("long"), Some(Answer::Toggle(false)));
+    a.patch("@drop plan;")?;
+    let base = render(&mut a, &mut c, 1200., 800.);
+    assert_eq!(base.focus, base.tree.unwrap().root);
+    assert!(!base.nodes.iter().any(|(_, n)| n.role() == Role::TextInput));
+    Ok(())
+}

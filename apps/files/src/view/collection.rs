@@ -23,6 +23,7 @@ fn footer(u: &mut Ui, r: Rect, d: &Browser, count: usize, v: &Viewport) {
         };
         let x = right - track - 37.;
         u.icon(
+            "Zoom in",
             rect(right - 32., y - 16., 32., 32.),
             "M4 12H20M12 4V20",
             17.,
@@ -30,6 +31,7 @@ fn footer(u: &mut Ui, r: Rect, d: &Browser, count: usize, v: &Viewport) {
             Action::Zoom(d.zoom + 1),
         );
         u.icon(
+            "Zoom out",
             rect(x - 37., y - 16., 32., 32.),
             "M4 12H20",
             17.,
@@ -58,6 +60,7 @@ fn footer(u: &mut Ui, r: Rect, d: &Browser, count: usize, v: &Viewport) {
     if pages > v.rows {
         right -= 70.;
         u.icon(
+            "Previous page",
             rect(right, y - 15., 32., 30.),
             BACK,
             16.,
@@ -65,6 +68,7 @@ fn footer(u: &mut Ui, r: Rect, d: &Browser, count: usize, v: &Viewport) {
             Action::Scroll(-(v.rows as isize)),
         );
         u.icon(
+            "Next page",
             rect(right + 35., y - 15., 32., 30.),
             NEXT,
             16.,
@@ -104,12 +108,13 @@ pub(super) fn collection(
             if d.query.is_empty() && !editor.composing() {
                 u.text(field, "Filter this folder", 14, false, SOFT)
             }
-            editor.paint(u.c, field, &d.query, rgb(INK))
+            editor.native(u.c, field, "Search files", &d.query, rgb(INK))
         } else {
             u.text(field, &d.query, 14, false, INK)
         }
         u.hit(b, Action::Search);
         u.icon(
+            "Clear search",
             rect(b.x1 - 35., b.y0, 35., 32.),
             CLOSE,
             15.,
@@ -272,8 +277,9 @@ pub(super) fn collection(
                 SOFT,
             );
         }
-        u.hit(
+        u.button(
             b,
+            &format!("{}, {}", e.name, e.size()),
             if selected || e.kind == Kind::Folder {
                 Action::Open(id)
             } else {

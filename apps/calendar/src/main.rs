@@ -338,12 +338,28 @@ impl App for CalendarApp {
                     self.hits.clear();
                 }
             }
+            Input::Activate(area) => {
+                if let Some((_, action)) = self.hits.iter().find(|(r, _)| *r == area).copied() {
+                    self.hits.clear();
+                    return self.perform(action);
+                }
+            }
             Input::Click(p) => {
                 if let Some((_, a)) = self.hits.iter().rev().find(|(r, _)| r.contains(p)).copied() {
                     self.hits.clear();
                     return self.perform(a);
                 }
                 self.ui.forms.blur();
+            }
+            Input::Access(request) => {
+                self.hits.clear();
+                self.notice.clear();
+                if matches!(self.overlay, Overlay::None) {
+                    let result = self.ui.form_access(&request);
+                    self.invoke(result);
+                } else if let Some(edit) = self.editor.access_edit(&request) {
+                    self.edit(edit)
+                }
             }
             Input::Edit(edit) => self.edit(edit),
             Input::Key(k) => {
