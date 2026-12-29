@@ -3,6 +3,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
 
+mod expand;
 mod parse;
 pub use parse::parse;
 
@@ -12,6 +13,7 @@ pub const MAX_LAYERS: usize = 32;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
     Text(String),
+    Parameter(String),
     Number(u32),
     Name(String),
     Binding(String),
@@ -22,6 +24,11 @@ pub type Properties = BTreeMap<String, Value>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rule {
+    Define {
+        name: String,
+        parameters: Vec<String>,
+        body: Vec<Rule>,
+    },
     Create {
         kind: String,
         id: String,
@@ -61,16 +68,21 @@ impl Tree {
     fn resolve(layers: &[(String, Vec<Rule>)]) -> Result<Self> {
         let mut tree = Tree::default();
         let mut owners = BTreeMap::new();
+        let mut definitions = expand::Definitions::default();
         for (owner, rules) in layers {
-            for rule in rules {
+            for rule in &definitions.expand(rules)? {
                 match rule {
+                    Rule::Define { .. } => unreachable!("definition in expanded rules"),
                     Rule::Create {
                         kind,
                         id,
                         parent,
                         props,
                     } => {
-                        ensure!(owners.insert(id, owner).is_none(), "duplicate id #{id}");
+                        ensure!(
+                            owners.insert(id.clone(), owner).is_none(),
+                            "duplicate id #{id}"
+                        );
                         if let Some(p) = parent {
                             ensure!(
                                 tree.find(p).is_some(),
@@ -180,6 +192,7 @@ pub fn read_stream(
     let mut buf = Vec::new();
     let mut depth = 0usize;
     let mut quoted = false;
+    let mut escaped = false;
     for byte in reader.bytes() {
         let b = byte?;
         if buf.is_empty() && b.is_ascii_whitespace() {
@@ -190,10 +203,18 @@ pub fn read_stream(
             "streamed patch exceeded {MAX_BYTES} bytes"
         );
         buf.push(b);
-        if b == b'"' {
-            quoted = !quoted
-        }
         if quoted {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                quoted = false;
+            }
+            continue;
+        }
+        if b == b'"' {
+            quoted = true;
             continue;
         }
         match b {
