@@ -60,7 +60,10 @@ impl<'a> Definitions<'a> {
                     id,
                     parent,
                     props,
-                } => self.emit(kind, id.clone(), parent.clone(), props, 0, &mut result)?,
+                } => {
+                    let values = self.bind(props, None)?;
+                    self.emit(kind, id.clone(), parent.clone(), values, 0, &mut result)?;
+                }
                 other => result.push(other.clone()),
             }
         }
@@ -77,12 +80,37 @@ impl<'a> Definitions<'a> {
         );
         Ok(body)
     }
+    // Charge each substitution before allocating. A single large argument
+    // can be referenced many times by a comparatively small template.
+    fn bind(&mut self, values: &Properties, args: Option<&Properties>) -> Result<Properties> {
+        let mut bound = Properties::new();
+        for (key, expr) in values {
+            let value = if let Value::Parameter(p) = expr {
+                args.and_then(|a| a.get(p)).context("missing parameter")?
+            } else {
+                expr
+            };
+            self.bytes += key.len()
+                + match value {
+                    Value::Text(s)
+                    | Value::Binding(s)
+                    | Value::Count(s)
+                    | Value::Name(s)
+                    | Value::Parameter(s) => s.len(),
+                    Value::Number(_) => 4,
+                    Value::Names(names) => names.iter().map(String::len).sum(),
+                };
+            ensure!(self.bytes <= MAX_EXPANDED_BYTES, "expanded sheet too large");
+            bound.insert(key.clone(), value.clone());
+        }
+        Ok(bound)
+    }
     fn emit(
         &mut self,
         kind: &str,
         id: String,
         parent: Option<String>,
-        props: &Properties,
+        props: Properties,
         depth: usize,
         out: &mut Vec<Rule>,
     ) -> Result<()> {
@@ -93,25 +121,13 @@ impl<'a> Definitions<'a> {
             "component expansion limit exceeded"
         );
         self.bytes += id.len() + kind.len() + parent.as_ref().map_or(0, String::len);
-        for (k, v) in props {
-            self.bytes += k.len()
-                + match v {
-                    Value::Text(s)
-                    | Value::Binding(s)
-                    | Value::Count(s)
-                    | Value::Name(s)
-                    | Value::Parameter(s) => s.len(),
-                    Value::Number(_) => 4,
-                    Value::Names(names) => names.iter().map(String::len).sum(),
-                };
-        }
         ensure!(self.bytes <= MAX_EXPANDED_BYTES, "expanded sheet too large");
         if !is_component(kind) {
             out.push(Rule::Create {
                 kind: kind.into(),
                 id,
                 parent,
-                props: props.clone(),
+                props,
             });
             return Ok(());
         }
@@ -122,7 +138,7 @@ impl<'a> Definitions<'a> {
                 format!("{id}.{local}")
             }
         };
-        for item in self.lookup(kind, props)? {
+        for item in self.lookup(kind, &props)? {
             let Rule::Create {
                 kind,
                 id: local,
@@ -132,17 +148,9 @@ impl<'a> Definitions<'a> {
             else {
                 unreachable!()
             };
-            let mut bound = Properties::new();
-            for (k, v) in values {
-                let value = if let Value::Parameter(param) = v {
-                    props.get(param).context("missing parameter")?
-                } else {
-                    v
-                };
-                bound.insert(k.clone(), value.clone());
-            }
+            let bound = self.bind(values, Some(&props))?;
             let p = ancestor.as_deref().map(scoped).or_else(|| parent.clone());
-            self.emit(kind, scoped(local), p, &bound, depth + 1, out)?;
+            self.emit(kind, scoped(local), p, bound, depth + 1, out)?;
         }
         Ok(())
     }

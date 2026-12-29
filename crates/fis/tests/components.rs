@@ -111,3 +111,20 @@ fn reject_ambiguous_and_unbounded_definitions() {
     fan.push_str("@create C11#big in #win {} }");
     assert!(parse(&fan).unwrap().expanded().is_err());
 }
+
+#[test]
+fn cumulative_parameter_copies_have_a_budget() {
+    let args = (0..160).map(|n| format!("p{n}:%copy;")).collect::<String>();
+    let big = "a".repeat(8000);
+    let patch = format!(
+        "@layer x {{ @component Fan(copy) {{ text {{ {args} }} }} @create Fan#f in #win {{copy:\"{big}\";}} }}"
+    );
+    assert!(
+        parse(&patch)
+            .unwrap()
+            .expanded()
+            .unwrap_err()
+            .to_string()
+            .contains("too large")
+    );
+}
