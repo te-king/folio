@@ -201,3 +201,25 @@ fn case_selection_is_explicit() {
         3
     );
 }
+
+#[test]
+fn disallowed_remote_models_never_count_as_bad_fis() {
+    let out = Command::new(BIN)
+        .args([
+            "run",
+            "--ollama",
+            "test:CLOUD",
+            "--case",
+            "files.search",
+            "--json",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(3));
+    let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(data["summary"]["transport_errors"], 1);
+    assert_eq!(data["summary"]["blocked"], 2);
+    assert_eq!(data["summary"]["fis_replies"], 0);
+    assert!(data["summary"]["median_ms"].is_null());
+}

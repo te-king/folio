@@ -221,3 +221,59 @@ impl Capture {
             .ok_or_else(|| anyhow::anyhow!("missing response for {id}, turn {}", i + 1))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn row(outcome: Outcome, ms: u64, tokens: Option<u64>) -> ResultRow {
+        let received = !matches!(outcome, Outcome::Transport | Outcome::Blocked);
+        ResultRow {
+            prompt: "test",
+            response: received.then(String::new),
+            elapsed_ms: (outcome != Outcome::Blocked).then_some(ms),
+            ollama: received.then(|| {
+                serde_json::from_value(json!({
+                    "eval_count": tokens, "prompt_eval_count": 12
+                }))
+                .unwrap()
+            }),
+            score: Score::new(outcome),
+        }
+    }
+
+    #[test]
+    fn timings_and_token_counts_describe_only_received_generations() {
+        let mut runs = [
+            Run {
+                id: "test",
+                app: App::Files,
+                turns: vec![
+                    row(Outcome::Pass, 300, Some(9)),
+                    row(Outcome::Mismatch, 10, Some(2)),
+                    row(Outcome::Blocked, 0, None),
+                ],
+            },
+            Run {
+                id: "offline",
+                app: App::Calendar,
+                turns: vec![row(Outcome::Transport, 90_000, None)],
+            },
+        ];
+        let summary = Summary::collect(&runs);
+        assert_eq!((summary.median_ms, summary.p95_ms), (Some(155), Some(300)));
+        assert_eq!(summary.follow_ups_attempted, 1);
+        assert_eq!(summary.follow_ups, 2);
+        assert_eq!(summary.transport_errors, 1);
+        assert_eq!(summary.generated_tokens, Some(11));
+        assert_eq!(summary.prompt_tokens, Some(24));
+
+        runs[1].turns[0] = row(Outcome::ExpectedRefusal, 120, None);
+        let summary = Summary::collect(&runs);
+        assert_eq!(summary.completed, 1);
+        assert_eq!(summary.median_ms, Some(120));
+        assert_eq!(summary.generated_tokens, None);
+        assert_eq!(summary.prompt_tokens, Some(36));
+    }
+}
