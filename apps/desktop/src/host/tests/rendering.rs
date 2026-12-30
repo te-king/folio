@@ -259,3 +259,101 @@ fn two_files_windows_keep_drafts_and_selection_independent() {
     assert!(c.state.layer(other).is_none());
     assert_eq!(c.state.browser(App::Files).files.query(), "Fern");
 }
+
+#[test]
+fn number_controls_rebind_lists_and_duplicate_outputs() {
+    let mut c = client(Mode::Files, 1280, 800);
+    c.state
+        .install(
+            App::Files,
+            include_str!("../../../../../examples/collection.html").into(),
+        )
+        .unwrap();
+    c.update();
+    c.dom.resolve_at_time_origin();
+    assert_eq!(
+        c.dom.get_node(c.node(".panel ol")).unwrap().children.len(),
+        3
+    );
+    c.click("[data-action='increase:limit']");
+    assert_eq!(
+        c.dom.get_node(c.node(".panel ol")).unwrap().children.len(),
+        4
+    );
+    assert!(c.dom.query_selector(".panel p").unwrap().is_none());
+    c.state
+        .install(
+            App::Files,
+            include_str!("../../../../../examples/collection.html").replace(
+                "</aside>",
+                "<output data-calc='limit'>A</output><output data-calc='limit'>A</output></aside>",
+            ),
+        )
+        .unwrap();
+    c.update();
+    c.dom.resolve_at_time_origin();
+    c.click("[data-action='decrease:limit']");
+    assert_eq!(
+        c.state.layer(App::Files).unwrap().values.get("limit"),
+        Some(3)
+    );
+    assert_eq!(c.dom.get_node(c.node(".panel")).unwrap().children.len(), 6);
+}
+
+#[test]
+fn rename_preview_retains_editor_then_reviews_and_undoes() {
+    let mut c = client(Mode::Files, 1280, 880);
+    c.state
+        .install(App::Files, crate::state::RENAME.into())
+        .unwrap();
+    c.update();
+    c.dom.resolve_at_time_origin();
+    c.click("#files-prefix");
+    let field = c.node("#files-prefix");
+    c.send(UiEventData::Paste("May".into()));
+    assert_eq!(field, c.node("#files-prefix"));
+    assert_eq!(c.dom.get_focussed_node_id(), Some(field));
+    c.click(".name-row");
+    c.click("[data-action='increase:start']");
+    let b = &c.state.browser(App::Files).files;
+    let preview = c.state.layer(App::Files).unwrap().plan_names(b).unwrap();
+    assert_eq!(preview.changes(), 3);
+    let second = &preview.rows()[1];
+    assert!(second.to.as_ref().unwrap().ends_with("-002.jpg"));
+    assert_ne!(
+        b.entry(second.id).unwrap().name,
+        *second.to.as_ref().unwrap()
+    );
+    c.click("[data-action=review-names]");
+    c.click("[data-action=apply-names]");
+    assert_eq!(
+        &c.state.browser(App::Files).files.entries()[second.id.index].name,
+        second.to.as_ref().unwrap()
+    );
+    c.click("[data-action=undo-names]");
+    assert_eq!(
+        c.state.browser(App::Files).files.entries()[second.id.index].name,
+        second.from
+    );
+}
+
+#[test]
+fn real_root_can_review_but_cannot_apply_names() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let file = temp.path().join("sample.jpg");
+    std::fs::write(&file, b"no writes")?;
+    let mut d = Desktop::new(
+        Mode::Files,
+        "2026-05-13".parse()?,
+        Source::disk(temp.path())?,
+        None,
+        false,
+    )?;
+    d.install(App::Files, crate::state::RENAME.into())?;
+    d.command(App::Files, "review-names", "")?;
+    assert!(!crate::view::page(&d).contains("apply-names"));
+    assert!(d.command(App::Files, "apply-names", "").is_err());
+    assert_eq!(std::fs::read(&file)?, b"no writes");
+    assert_eq!(std::fs::read_dir(temp.path())?.count(), 1);
+    Ok(())
+}

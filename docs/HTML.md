@@ -25,7 +25,7 @@ Return `<aside hidden></aside>` to dismiss the panel or `REFUSE` for an unsuppor
 
 ## Allowed HTML
 
-The maximum size is 4,096 UTF-8 bytes. An aside needs a nonempty accessible name and one to four children. Each child type may appear once. Order is preserved. Text is plain and escaped when displayed. The host rejects unknown attributes, duplicate attributes, invalid nesting, additional roots, custom elements, styles, scripts and external resources. Only `input` is void.
+The maximum size is 4,096 UTF-8 bytes. An aside needs a nonempty accessible name and one to sixteen children. A plain paragraph, count, list and form may each appear once. Labeled numbers, calculations and conditional paragraphs may repeat. Order is preserved. Text is plain and escaped when displayed. The host rejects unknown attributes, duplicate attributes, invalid nesting, additional roots, custom elements, styles, scripts and external resources. Only `input` is void.
 
 | Element | Meaning |
 | --- | --- |
@@ -37,7 +37,7 @@ The maximum size is 4,096 UTF-8 bytes. An aside needs a nonempty accessible name
 
 Calendar exposes `gaps` for available two-hour blocks and `events` for matching events in the current view. Files exposes `entries`, `folders`, `images` and `largest` under the current filter. The optional `data-highlight` attribute on the aside accepts `gaps` for Calendar and `images` or `folders` for Files.
 
-A form contains exactly one input followed by one button. A filter input has `name="query"` and a nonempty placeholder. A draft has `name="title"`, a placeholder and `required`. Button text is required. The only optional button attribute is `type="submit"`. The host owns each input value, identified by app and field name.
+A form contains exactly one input followed by one button. A filter input has `name="query"` and a nonempty placeholder. A draft has `name="title"`, a placeholder and `required`. Button text is required. The only optional button attribute is `type="submit"`. The host owns each input value, identified by window and field name.
 
 ```html
 <aside aria-label="Find a file">
@@ -50,3 +50,23 @@ A form contains exactly one input followed by one button. A filter input has `na
 ```
 
 See [the example fragments](../examples) and [the validator](../crates/html/src/lib.rs).
+
+## Local bindings
+
+Declare numbers before using them. Folio renders a stepper for each labeled number. A name starts with a lowercase ASCII letter, followed by lowercase letters, digits or underscores, up to 24 characters. Field names are unique and cannot shadow feeds or form fields. The minimum and maximum are inclusive integers within ±1,000,000. The positive step must divide the range and the initial value must align. Compatible named values survive replacement of a panel within a window.
+
+~~~html
+<aside aria-label="Cost">
+  <label>Seats<input type="number" name="seats" min="1" max="10" step="1" value="3"></label>
+  <output data-calc="seats * 55">Total</output>
+  <p data-if="seats > 6">Group rate available</p>
+</aside>
+~~~
+
+Calculations accept integer literals, earlier numeric fields, granted collection counts, parentheses, unary minus, arithmetic with + - * / and comparisons with == != &lt; &gt; &lt;= &gt;=. Division truncates toward zero. Expressions use checked 64-bit arithmetic and at most 96 ASCII bytes with bounded nesting. Division by zero and overflow render a dash and suppress conditional text. A nonzero result displays the paragraph. A list limit can name a numeric field whose entire range fits 1–10. All updates run in the host without model calls.
+
+[Ticket forecast](../examples/tickets.html) and [Image shortlist](../examples/collection.html) demonstrate calculations and collection bindings.
+
+## Number photos
+
+[The Files example](../examples/rename.html) uses a rename form with a prefix and a reference to a positive starting number. It previews the first ten filtered images in one folder. Toggle a photo to exclude it from numbering. Review checks names against the current listing. The only available apply operation changes display names in the current demo browser. Undo is available until the listing changes. The demo keeps the original paths as asset keys. A disk root offers a read-only plan and rejects apply even if invoked directly.

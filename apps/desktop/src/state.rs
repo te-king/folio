@@ -27,6 +27,8 @@ use folio_html::Panel;
 use futures_util::task::AtomicWaker;
 use std::sync::{Arc, mpsc};
 
+pub const TICKETS: &str = include_str!("../../../examples/tickets.html");
+pub const RENAME: &str = include_str!("../../../examples/rename.html");
 pub const FOCUS: &str = include_str!("../../../examples/focus.html");
 pub const AGENDA: &str = include_str!("../../../examples/agenda.html");
 pub const IMAGES: &str = include_str!("../../../examples/images.html");
@@ -37,6 +39,29 @@ pub struct Layer {
     pub panel: Panel,
     pub source: String,
     pub draft: Option<String>,
+    pub values: folio_html::Values,
+    pub excluded: Vec<EntryId>,
+}
+impl Layer {
+    pub fn plan_names(
+        &self,
+        files: &folio_files::model::Browser,
+    ) -> Result<folio_files::rename::RenamePlan> {
+        let (start, initial) = self
+            .panel
+            .blocks
+            .iter()
+            .find_map(|b| match b {
+                folio_html::Block::Rename { start, initial, .. } => Some((start, initial)),
+                _ => None,
+            })
+            .context("No rename control")?;
+        files.plan_names(
+            self.draft.as_ref().unwrap_or(initial),
+            self.values.get(start).context("Unknown starting number")?,
+            &self.excluded,
+        )
+    }
 }
 pub enum Dialog {
     Search,
@@ -44,6 +69,7 @@ pub enum Dialog {
     Draft(Slot, String),
     Event(EventId),
     File(EntryId),
+    Names(folio_files::rename::RenamePlan),
     Review(String, Option<Panel>),
 }
 pub enum Message {
@@ -154,6 +180,7 @@ impl Desktop {
     fn publish(&mut self, app: App, source: String, parsed: Option<Panel>) {
         let previous = self.layers.remove(&app);
         if let Some(panel) = parsed {
+            let values = folio_html::Values::new(&panel, previous.as_ref().map(|l| &l.values));
             let draft = previous
                 .filter(|old| old.panel.field() == panel.field())
                 .and_then(|old| old.draft);
@@ -163,6 +190,8 @@ impl Desktop {
                     panel,
                     source,
                     draft,
+                    values,
+                    excluded: vec![],
                 },
             );
         }
@@ -350,6 +379,46 @@ impl Desktop {
             action => {
                 match action {
                     A::Activate => {}
+                    A::Adjust(name, up) => {
+                        let layer = self.layers.get_mut(&app).context("Missing panel")?;
+                        layer.values.adjust(&layer.panel, &name, up)?;
+                    }
+                    A::ToggleName(id) => {
+                        let browser = &self.browsers.get(&app).context("Missing browser")?.files;
+                        let layer = self.layers.get_mut(&app).context("Missing panel")?;
+                        ensure!(
+                            layer.plan_names(browser)?.rows().iter().any(|r| r.id == id),
+                            "Stale image"
+                        );
+                        layer.excluded.retain(|e| e.snapshot == id.snapshot);
+                        if let Some(i) = layer.excluded.iter().position(|e| *e == id) {
+                            layer.excluded.remove(i);
+                        } else {
+                            layer.excluded.push(id);
+                        }
+                    }
+                    A::ReviewNames => {
+                        let browser = &self.browsers.get(&app).context("Missing browser")?.files;
+                        let plan = self
+                            .layer(app)
+                            .context("Missing panel")?
+                            .plan_names(browser)?;
+                        ensure!(plan.changes() > 0, "Choose a photo");
+                        self.dialog = Some(Dialog::Names(plan));
+                    }
+                    A::ApplyNames | A::UndoNames => {
+                        let c = self.browsers.get_mut(&app).context("Missing browser")?;
+                        if matches!(action, A::UndoNames) {
+                            c.files.undo_names()?;
+                        } else {
+                            let Some(Dialog::Names(plan)) = &self.dialog else {
+                                bail!("Review the names first")
+                            };
+                            c.files.apply_names(plan)?;
+                        }
+                        c.page = 0;
+                        self.cancel();
+                    }
                     A::Accept => {
                         if let Some(Dialog::Review(src, panel)) = self.dialog.take() {
                             self.publish(app, src, panel)

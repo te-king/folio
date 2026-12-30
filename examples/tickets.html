@@ -1,0 +1,7 @@
+<aside aria-label="Ticket forecast">
+  <label>Attendance<input type="number" name="guests" min="0" max="600" step="10" value="380"></label>
+  <label>Ticket price<input type="number" name="price" min="5" max="120" step="5" value="55"></label>
+  <output data-calc="guests * price">Revenue</output>
+  <output data-calc="guests * (price - 5) - 18000">Net income</output>
+  <p data-if="guests * (price - 5) &lt; 18000">Below break-even</p>
+</aside>

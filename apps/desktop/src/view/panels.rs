@@ -76,6 +76,23 @@ pub struct PanelView {
 #[derive(PartialEq)]
 pub enum PanelBlock {
     Heading(String),
+    Number {
+        label: String,
+        name: String,
+        value: i64,
+    },
+    Calculated(Option<i64>, String),
+    Prefix {
+        app: App,
+        value: String,
+        placeholder: String,
+    },
+    Names {
+        plan: Result<folio_files::rename::RenamePlan, String>,
+        submit: String,
+        undo: bool,
+        demo: bool,
+    },
     Paragraph(String),
     Count(usize, String),
     List(Vec<(String, String, String)>),
@@ -94,6 +111,49 @@ impl PanelBlock {
             Self::Heading(title) => html! {
                 div.heading{strong{(title)} button data-action="dismiss" aria-label="Dismiss panel"{(dark("close"))}}
             },
+            Self::Number { label, name, value } => html! {
+                div.number{
+                    span{(label)}
+                    div.stepper{
+                        button data-action=(format!("decrease:{name}")) aria-label=(format!("Decrease {label}")){"−"}
+                        strong aria-live="polite"{(value)}
+                        button data-action=(format!("increase:{name}")) aria-label=(format!("Increase {label}")){"+"}
+                    }
+                }
+            },
+            Self::Calculated(value, label) => {
+                html! {output aria-live="polite"{(value.map_or_else(||"—".into(),|v|v.to_string()))"  "(label)}}
+            }
+            Self::Prefix {
+                app,
+                value,
+                placeholder,
+            } => {
+                let field = format!("{}-prefix", app.key());
+                html! {input value=(value) id=(field) data-field=(field) data-enter="review-names" aria-label=(placeholder) placeholder=(placeholder);}
+            }
+            Self::Names {
+                plan,
+                submit,
+                undo,
+                demo,
+            } => html! {div.names{
+                @if *undo {button.primary data-action="undo-names"{"Undo demo rename"}}
+                @match plan{
+                  Err(reason)=>p{(reason)},
+                  Ok(plan)=>{
+                    p{(plan.changes())" of "(plan.total())" photos" @if plan.total()>plan.rows().len(){" · first "(plan.rows().len())" shown"}}
+                    @for row in plan.rows(){
+                        button.name-row data-action=(format!("toggle-name:{}:{}",row.id.snapshot,row.id.index)) aria-pressed=(row.to.is_some().to_string()){
+                           small{(row.from)}
+                           strong{(row.to.as_deref().unwrap_or("Excluded"))}
+                        }
+                    }
+                    @if !demo{small{"Read-only preview"}}
+                    @if plan.changes()>0{button.primary data-action="review-names"{(submit)}}
+                  }
+                }
+            }},
             Self::Paragraph(text) => html! {p{(text)}},
             Self::Count(count, label) => html! {output{(count)"  "(label)}},
             Self::List(items) => html! {ol{
@@ -134,8 +194,45 @@ impl PanelView {
 pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> PanelView {
     let p = &layer.panel;
     let mut blocks = vec![PanelBlock::Heading(p.title.clone())];
+    let count = |feed| rows(s, app, feed, 0).0;
     for block in &p.blocks {
-        blocks.push(match block {
+        let rendered = match block {
+            Block::Number(n) => PanelBlock::Number {
+                label: n.label.clone(),
+                name: n.name.clone(),
+                value: layer.values.get(&n.name).unwrap(),
+            },
+            Block::Calculation(expr, label) => {
+                PanelBlock::Calculated(expr.evaluate(&layer.values, &count), label.clone())
+            }
+            Block::Conditional(expr, text) => {
+                if expr.evaluate(&layer.values, &count).is_none_or(|v| v == 0) {
+                    continue;
+                }
+                PanelBlock::Paragraph(text.clone())
+            }
+            Block::BoundList(feed, name) => {
+                PanelBlock::List(rows(s, app, *feed, layer.values.get(name).unwrap() as usize).1)
+            }
+            Block::Rename {
+                initial,
+                placeholder,
+                submit,
+                ..
+            } => {
+                blocks.push(PanelBlock::Prefix {
+                    app,
+                    value: layer.draft.as_ref().unwrap_or(initial).clone(),
+                    placeholder: placeholder.clone(),
+                });
+                let files = &s.browser(app).files;
+                PanelBlock::Names {
+                    plan: layer.plan_names(files).map_err(|e| e.to_string()),
+                    submit: submit.clone(),
+                    undo: files.can_undo_names(),
+                    demo: files.demo(),
+                }
+            }
             Block::Paragraph(text) => PanelBlock::Paragraph(text.clone()),
             Block::Count(feed, label) => PanelBlock::Count(rows(s, app, *feed, 0).0, label.clone()),
             Block::List(feed, n) => PanelBlock::List(rows(s, app, *feed, *n).1),
@@ -161,7 +258,8 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
                     submit: submit.clone(),
                 }
             }
-        });
+        };
+        blocks.push(rendered);
     }
     PanelView {
         title: p.title.clone(),
@@ -179,7 +277,8 @@ impl Scene {
                 && let Some(panel) = &mut body.panel
             {
                 for block in &mut panel.blocks {
-                    if let PanelBlock::Form { value, .. } = block {
+                    if let PanelBlock::Form { value, .. } | PanelBlock::Prefix { value, .. } = block
+                    {
                         text.clone_into(value);
                         return;
                     }
@@ -208,6 +307,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         Dialog::Draft(..)=>{"New event"}
                         Dialog::Event(_)=>{"Event details"}
                         Dialog::File(_)=>{"Quick look"}
+                        Dialog::Names(_)=>{"Review photo names"}
                         Dialog::Review(_,_)=>{"Review suggestion"}
                     }
                 }
@@ -218,7 +318,8 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     p{"For " (if cal{"Calendar"}else{"Files"})}
                     div.actions{
                         @if cal{button data-action="focus"{"Focus time"} button data-action="agenda"{"Agenda"}}
-                        @else{button data-action="images"{"Images"} button data-action="largest"{"Largest files"} button data-action="refine"{"Quick search"}}
+                        @else{button data-action="images"{"Images"} button data-action="largest"{"Largest files"} button data-action="refine"{"Quick search"} button data-action="rename"{"Number photos"}}
+                        button data-action="tickets"{"Ticket forecast"}
                     }
                     @if s.pending.is_some(){p{"Waiting for local model…"}}
                     @else if s.model.is_some(){(editor("","Describe a panel…","generate","Generate"))}
@@ -239,6 +340,16 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     p{(e.kind.label())" · "(e.size())" · "(e.date())}
                     @if e.kind==Kind::Image && let Some(src)=browser.previews.get(&e.path){img src=(src.as_ref()) alt=(e.name);}
                     @if let Some(body)=&browser.text{pre{(body)}}@else if e.kind==Kind::Text{p{(if browser.reads.busy(){"Loading…"}else{"Preview unavailable"})}}
+                }
+                Dialog::Names(plan)=>{
+                    @for row in plan.rows(){
+                        @if let Some(to)=&row.to{p{(row.from)" → "strong{(to)}}}
+                    }
+                    @if s.browser(s.context).files.demo(){
+                        button.primary data-action="apply-names"{"Apply to demo"}
+                    }@else{
+                        p{"Read-only folder. No files will be changed."}
+                    }
                 }
                 Dialog::Review(source,panel)=>{
                     p{(if panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}

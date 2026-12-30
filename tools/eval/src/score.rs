@@ -46,7 +46,12 @@ fn matches_panel(app: App, p: &folio_html::Panel, expected: &Panel) -> bool {
     let mut form = None;
     for block in &p.blocks {
         match block {
-            Block::Paragraph(_) => return false,
+            Block::Paragraph(_)
+            | Block::Number(_)
+            | Block::BoundList(..)
+            | Block::Conditional(..)
+            | Block::Calculation(..)
+            | Block::Rename { .. } => return false,
             Block::Count(f, _) => count = Some(name(*f)),
             Block::List(f, n) => list = Some((name(*f), *n)),
             Block::Draft { submit, .. } => form = Some(("draft", "title", true, submit.as_str())),

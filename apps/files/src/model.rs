@@ -1,3 +1,4 @@
+pub mod rename;
 use crate::storage::{Entry, Kind, Source, display};
 use anyhow::{Context, Result};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -150,6 +151,7 @@ pub struct Navigation {
 }
 
 pub struct Browser {
+    demo_names: crate::rename::DemoNames,
     query_revision: u64,
     snapshot: u64,
     pub source: Source,
@@ -170,6 +172,7 @@ impl Browser {
     pub fn empty(source: Source) -> Self {
         Self {
             source,
+            demo_names: Default::default(),
             snapshot: 0,
             query_revision: 0,
             location: Location::home(),
@@ -248,7 +251,10 @@ impl Browser {
         }
         self.install(Location::Recents, travel, self.recent.clone());
     }
-    fn install(&mut self, target: Location, travel: Travel, entries: Vec<Entry>) {
+    fn install(&mut self, target: Location, travel: Travel, mut entries: Vec<Entry>) {
+        if self.demo() {
+            self.restore_names(&mut entries);
+        }
         if target == Location::home() {
             self.update_places(&entries);
         }

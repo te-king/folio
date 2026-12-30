@@ -424,6 +424,7 @@ impl Document for Client {
                 {
                     self.previous.record_edit(app, &value);
                     self.state.edit(app, value);
+                    self.update();
                 }
                 return;
             }

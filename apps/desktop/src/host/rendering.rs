@@ -140,8 +140,8 @@ fn patch_app(
     changed
 }
 
-/// These are bounded, unique children. The grammar allows one of each
-/// panel block, and every file item carries its listing and entry IDs.
+/// Match each occurrence once. Multiple expressions can legitimately
+/// produce identical output, and keep doing so as their values change.
 /// Keep a form intact even when another block moves in front of it.
 fn patch_children<T: PartialEq>(
     dom: &mut BaseDocument,
@@ -152,17 +152,25 @@ fn patch_children<T: PartialEq>(
 ) {
     let nodes = dom.get_node(parent).unwrap().children.clone();
     debug_assert_eq!(nodes.len(), old.len());
-    for (&node, item) in nodes.iter().zip(old) {
-        if !new.contains(item) {
+    let mut used = vec![false; old.len()];
+    let retained: Vec<_> = new
+        .iter()
+        .map(|item| {
+            let (i, _) = old
+                .iter()
+                .enumerate()
+                .find(|(i, previous)| !used[*i] && *previous == item)?;
+            used[i] = true;
+            Some(nodes[i])
+        })
+        .collect();
+    for (&node, keep) in nodes.iter().zip(used) {
+        if !keep {
             dom.mutate().remove_and_drop_node(node);
         }
     }
-    for (i, item) in new.iter().enumerate() {
-        let node = if let Some(j) = old.iter().position(|other| other == item) {
-            nodes[j]
-        } else {
-            append(dom, parent, &html(item))
-        };
+    for (i, (node, item)) in retained.into_iter().zip(new).enumerate() {
+        let node = node.unwrap_or_else(|| append(dom, parent, &html(item)));
         place(dom, parent, i, node);
     }
 }

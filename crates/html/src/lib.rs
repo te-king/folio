@@ -1,6 +1,8 @@
 //! The untrusted part of a Folio document. Validate tokens before any browser
 //! error recovery, then let the host render only typed, app-scoped content.
+mod bindings;
 use anyhow::{Context, Result, bail, ensure};
+pub use bindings::{Expression, Number, Values};
 use html5ever::tokenizer::{BufferQueue, StartTag, Token, TokenSink, TokenSinkResult, Tokenizer};
 use std::{cell::RefCell, collections::BTreeMap};
 
@@ -54,10 +56,26 @@ impl Capabilities {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Block {
     Paragraph(String),
+    Number(Number),
+    Calculation(Expression, String),
+    Conditional(Expression, String),
+    BoundList(Feed, String),
+    Rename {
+        start: String,
+        initial: String,
+        placeholder: String,
+        submit: String,
+    },
     Count(Feed, String),
     List(Feed, usize),
-    Filter { placeholder: String, submit: String },
-    Draft { placeholder: String, submit: String },
+    Filter {
+        placeholder: String,
+        submit: String,
+    },
+    Draft {
+        placeholder: String,
+        submit: String,
+    },
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct Panel {
@@ -69,6 +87,7 @@ impl Panel {
     pub fn field(&self) -> Option<&'static str> {
         self.blocks.iter().find_map(|b| match b {
             Block::Draft { .. } => Some("title"),
+            Block::Rename { .. } => Some("prefix"),
             Block::Filter { .. } => Some("query"),
             _ => None,
         })
@@ -97,19 +116,21 @@ impl Capabilities {
 <form data-action="draft"><input name="title" placeholder="Event title" required><button>Review</button></form>"#
             }
             Self::Files => {
-                r#"Optional attribute on aside: data-highlight="images" (or "folders")."#
+                r#"Optional attribute on aside: data-highlight="images" (or "folders"). To preview numbering up to ten images declare a positive number field called start, then <form data-action="rename" data-start="start"><input name="prefix" placeholder="Prefix" value="Photo"><button>Review names</button></form>. Disk files are read-only."#
             }
         };
         Instructions {
             system: format!(
                 r#"Return only a complete HTML aside for {self:?}. Available collections: {names}.
 Example: <aside aria-label="Results"><output data-count="{example}">Total</output><ol data-feed="{example}" data-limit="3"></ol></aside>
-Use any of these children once each, in any order. Use only the requested controls.
+Use only requested controls. One list, form, plain paragraph and count per panel. Up to 16 children.
 <p>Short description</p>
 <output data-count="{example}">Label</output>
 <ol data-feed="{example}" data-limit="3"></ol>
 <form data-action="filter"><input name="query" placeholder="Search"><button>Filter</button></form>
 {extras}
+For local calculations declare numbers first: <label>Seats<input type="number" name="seats" min="1" max="10" step="1" value="3"></label>
+Use earlier numbers or collection counts by name in <output data-calc="seats * 50">Cost</output> or <p data-if="seats > 5">Large group</p>. Integer + - * / and comparisons only. A list limit can also use an earlier number bounded to 1–10.
 Use a limit from 1 to {MAX_ROWS}. The app fills the list and count. Never make up records. Keep existing controls on edits unless asked to remove them. No other attributes, links, scripts, styles or markdown. To dismiss return <aside hidden></aside>. For unsupported requests return REFUSE."#
             ),
             format: None,
@@ -198,6 +219,10 @@ fn clean(s: &str, max: usize) -> Result<String> {
     );
     Ok(s.to_owned())
 }
+fn expression_attr(mut attrs: Attrs, key: &str) -> Result<String> {
+    ensure!(attrs.len() == 1, "Expected only {key}");
+    attrs.remove(key).context("Missing expression")
+}
 fn only(attrs: Attrs, key: &str) -> Result<String> {
     ensure!(attrs.len() == 1, "Expected only {key}");
     clean(attrs.get(key).context("Missing attribute")?, 48)
@@ -226,23 +251,77 @@ pub fn parse(app: Capabilities, html: &str) -> Result<Option<Panel>> {
         let mut seen = std::collections::HashSet::new();
         while let Some(Part::Open(tag, _)) = f.0.peek() {
             let tag = tag.clone();
-            ensure!(seen.insert(tag.clone()), "Repeated <{tag}>");
+            ensure!(blocks.len() < 16, "Too many controls");
             let mut attrs = f.open(&tag)?;
+            if tag != "label" && !attrs.contains_key("data-calc") && !attrs.contains_key("data-if")
+            {
+                ensure!(seen.insert(tag.clone()), "Repeated <{tag}>");
+            }
             blocks.push(match tag.as_str() {
+                "label" if attrs.is_empty() => {
+                    let Some(Part::Text(text)) = f.0.next() else {
+                        bail!("Expected a field label")
+                    };
+                    let number = Number::parse(clean(&text, 40)?, f.open("input")?, app, &blocks)?;
+                    f.close("label")?;
+                    Block::Number(number)
+                }
+                "output" if attrs.contains_key("data-calc") => {
+                    let expr =
+                        Expression::parse(&expression_attr(attrs, "data-calc")?, app, &blocks)?;
+                    Block::Calculation(expr, f.label("output", 40)?)
+                }
+                "p" if attrs.contains_key("data-if") => {
+                    let expr =
+                        Expression::parse(&expression_attr(attrs, "data-if")?, app, &blocks)?;
+                    Block::Conditional(expr, f.label("p", 160)?)
+                }
                 "p" if attrs.is_empty() => Block::Paragraph(f.label("p", 160)?),
                 "output" => Block::Count(
                     app.feed(&only(attrs, "data-count")?)?,
                     f.label("output", 40)?,
                 ),
                 "ol" => {
-                    let n = attrs
-                        .remove("data-limit")
-                        .context("Missing list limit")?
-                        .parse()?;
-                    ensure!((1..=MAX_ROWS).contains(&n), "Invalid list limit");
+                    let limit = attrs.remove("data-limit").context("Missing list limit")?;
                     let feed = app.feed(&only(attrs, "data-feed")?)?;
                     f.close("ol")?;
-                    Block::List(feed, n)
+                    if let Some(n) = bindings::field(&blocks, &limit) {
+                        ensure!(
+                            n.min >= 1 && n.max <= MAX_ROWS as i64,
+                            "Limit field outside row budget"
+                        );
+                        Block::BoundList(feed, limit)
+                    } else {
+                        let n = limit.parse()?;
+                        ensure!((1..=MAX_ROWS).contains(&n), "Invalid list limit");
+                        Block::List(feed, n)
+                    }
+                }
+                "form" if attrs.get("data-action").is_some_and(|a| a == "rename") => {
+                    ensure!(app == Capabilities::Files, "Files only");
+                    attrs.remove("data-action");
+                    let start = only(attrs, "data-start")?;
+                    ensure!(
+                        bindings::field(&blocks, &start)
+                            .is_some_and(|n| n.min >= 1 && n.max <= 9999),
+                        "Expected a positive starting number"
+                    );
+                    let mut input = f.open("input")?;
+                    ensure!(
+                        input.remove("name").as_deref() == Some("prefix"),
+                        "Expected prefix"
+                    );
+                    let initial = clean(&input.remove("value").context("Missing prefix")?, 32)?;
+                    let placeholder = only(input, "placeholder")?;
+                    ensure!(f.open("button")?.is_empty(), "Unexpected button attributes");
+                    let submit = f.label("button", 24)?;
+                    f.close("form")?;
+                    Block::Rename {
+                        start,
+                        initial,
+                        placeholder,
+                        submit,
+                    }
                 }
                 "form" => {
                     let draft = match only(attrs, "data-action")?.as_str() {

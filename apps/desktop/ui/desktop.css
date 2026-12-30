@@ -364,3 +364,14 @@ main.grid {--heading:48px;--inset:10px}
 .choice span {flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .choice.selected {background:white;box-shadow:0 2px 6px rgba(44,48,103,.1)}
 .choice i {width:8px;height:8px;border-radius:50%;background:#ff715f}
+
+/* Local number controls and collection previews */
+.number {display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:14px;margin-bottom:12px}
+.stepper {display:flex;align-items:center;border-radius:9px;background:white;border:1px solid var(--rule)}
+.stepper button {width:30px;height:34px;font-weight:bold;color:#525997}
+.stepper strong {min-width:36px;text-align:center}
+.panel output + output {margin-top:6px}
+.names .primary {width:100%;margin-top:10px}
+.name-row {display:flex;flex-direction:column;align-items:flex-start;width:100%;gap:2px;text-align:left;padding:7px;overflow-wrap:anywhere}
+.name-row strong {font-size:14px;color:#484b91}
+.name-row[aria-pressed=false] strong {font-weight:normal;color:var(--muted)}

@@ -31,6 +31,9 @@ render files-images --app files --panel examples/images.html
 render files-narrow --app files --size 390x844
 render search --app files --panel examples/search.html --size 390x844
 render draft --app calendar --panel examples/plan.html
+render tickets --app calendar --panel examples/tickets.html
+render rename --app files --panel examples/rename.html
+render collection --app files --panel examples/collection.html
 render cleared --app calendar --panel examples/dismiss.html
 cmp "$out/calendar.png" "$out/cleared.png"
 if cmp -s "$out/calendar.png" "$out/focus.png" || cmp -s "$out/files.png" "$out/files-images.png"; then
