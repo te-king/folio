@@ -99,20 +99,33 @@ class Prepared:
 
 
 class Session:
-    def __init__(self, provider):
+    def __init__(self, provider, *, live=False):
+        self.live = live
+        self.dirty = False
         self.provider = provider
         self.pid = None
         self.revision = None
         self.current = None
         self.prepared = None
 
+    def invalidate(self):
+        """Revoke reviews immediately, emitting at most one notice per revision."""
+        if not self.live or self.current is None or self.dirty:
+            return None
+        self.dirty = True
+        self.prepared = None
+        return encode(0, dict(op="changed", revision=self.revision))
+
     def publish(self, reading):
         self.current = reading.frozen()
+        self.dirty = False
         self.revision = secrets.token_hex(16)
         self.prepared = None
         snapshot = dict(op="snapshot", revision=self.revision, title=reading.title,
                         context=reading.context, facts=reading.facts,
                         reversible=reading.reversible, metrics=reading.metrics)
+        if self.live:
+            snapshot["live"] = True
         if reading.properties or reading.collections or reading.actions:
             snapshot.update(properties=reading.fields(), collections=reading.collections,
                             actions=reading.actions)
@@ -134,6 +147,15 @@ class Session:
                 raise Rejected("Invalid application target.")
             self.pid = pid
             return self.publish(self.provider.read(pid))
+        if op == "refresh":
+            if not self.live or not self.dirty or body.get("revision") != self.revision:
+                raise Rejected("No matching live update.")
+            updated = self.provider.read(self.pid)
+            if updated.identity != self.current.identity:
+                raise Rejected("The target changed. Inspect the app again.")
+            return self.publish(updated)
+        if self.dirty:
+            raise Rejected("The app changed. Review the new values.")
         self.check(body.get("revision"))
         action = None
         if op in ("prepare_action", "apply_action"):
@@ -178,11 +200,15 @@ class Session:
         except Exception:
             # Never echo document contents, tracebacks or arbitrary D-Bus errors.
             result = dict(op="error", message="Provider unavailable. Check the app and refresh.")
-        data = json.dumps(dict(id=request["id"], version=VERSION, body=result),
-                          ensure_ascii=False, allow_nan=False).encode() + b"\n"
-        if len(data) > MAX_FRAME:
-            raise ValueError("Reply too large")
-        return data
+        return encode(request["id"], result)
+
+
+def encode(request_id, body):
+    data = json.dumps(dict(id=request_id, version=VERSION, body=body),
+                      ensure_ascii=False, allow_nan=False).encode() + b"\n"
+    if len(data) > MAX_FRAME:
+        raise ValueError("Reply too large")
+    return data
 
 
 def serve(provider, process=None):
@@ -211,26 +237,46 @@ def serve(provider, process=None):
 
 
 def serve_glib(glib, session):
-    """Keep all widget reads and writes on the application's main thread."""
+    """Return a main-thread callback for native changes on a live session."""
     channel = socket.socket(fileno=int(os.environ.pop("FOLIO_INTERACTION_FD")))
     channel.set_inheritable(False)
     channel.setblocking(False)
     buffer = bytearray()
 
+    responding = False
+
+    def changed(*_):
+        # Synchronous signals from the provider's own write are covered by
+        # the readback in its receipt. Do not invalidate the new revision.
+        if responding or channel.fileno() == -1:
+            return
+        notice = session.invalidate()
+        if notice is not None:
+            try:
+                channel.sendall(notice)
+            except OSError:
+                glib.source_remove(watch)
+                channel.close()
+
     def receive(_fd, _condition):
+        nonlocal responding
         try:
             data = channel.recv(MAX_FRAME + 1)
             buffer.extend(data)
             if data and len(buffer) <= MAX_FRAME:
                 if b"\n" not in buffer:
                     return True
+                responding = True
                 channel.sendall(session.respond(bytes(buffer)))
                 buffer.clear()
                 return True
         except (OSError, ValueError, KeyError):
             pass
+        finally:
+            responding = False
         channel.close()
         return False
 
-    glib.io_add_watch(channel.fileno(), glib.PRIORITY_DEFAULT,
-                      glib.IO_IN | glib.IO_HUP | glib.IO_ERR, receive)
+    watch = glib.io_add_watch(channel.fileno(), glib.PRIORITY_DEFAULT,
+                              glib.IO_IN | glib.IO_HUP | glib.IO_ERR, receive)
+    return changed

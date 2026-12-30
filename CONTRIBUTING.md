@@ -88,3 +88,5 @@ dbus-run-session -- cargo test --locked -p folio-desktop --lib interaction_ -- -
 These tests exercise real GTK and LibreOffice windows through the popup, reject an ambiguous accessibility target, verify stale proposals and read back the spreadsheet formula. They use disposable documents.
 
 `crates/interaction/tests/typed.rs` tests schema validation and matching receipts. The Print Studio test exercises typed drafts, selection, undo and action cancellation. Set `FOLIO_PROOF_PREVIEW` to an absolute PNG output path when running that integration test to export the review dialog.
+
+The live-update tests in `apps/desktop/src/state/interaction/tests/subscriptions.rs` use real local streams. The GTK test sends Alt+C through the Wayland seat twice and checks that selection updates preserve native keyboard focus. The Python suite covers notification coalescing, target changes and revocation even when an edit is reverted.

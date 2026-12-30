@@ -47,7 +47,8 @@ copies.get_accessible().set_name("Copies")
 row(copies)
 duplex = Gtk.CheckButton(label="Double-sided", active=True)
 sections = {"cover": ("Cover", 4), "pages": ("Pages", 12)}
-checks = {key: Gtk.CheckButton(label=text, active=True) for key, (text, _) in sections.items()}
+checks = {key: Gtk.CheckButton(label="_" + text, use_underline=True, active=True)
+          for key, (text, _) in sections.items()}
 row(duplex, *checks.values())
 total = label("")
 proofs = []
@@ -136,6 +137,12 @@ if "FOLIO_INTERACTION_FD" in os.environ:
             self.preview_action(reading, action, arguments)
             make_proof(arguments)
 
-    serve_glib(GLib, Session(Booklet()))
+    changed = serve_glib(GLib, Session(Booklet(), live=True))
+    for widget in [duplex, *checks.values()]:
+        widget.connect("toggled", changed)
+    copies.connect("value-changed", changed)
+    paper.connect("changed", changed)
+    name.connect("changed", changed)
+    latest.connect("notify::label", changed)
 
 Gtk.main()

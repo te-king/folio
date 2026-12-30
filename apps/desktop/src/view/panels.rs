@@ -252,8 +252,15 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
     }
     if let Some(binding) = &layer.binding {
         let snapshot = &binding.snapshot;
+        let status = if binding.stale {
+            " · Updating…"
+        } else if snapshot.live {
+            " · Live"
+        } else {
+            ""
+        };
         blocks.push(PanelBlock::Context(
-            snapshot.context.clone(),
+            format!("{}{status}", snapshot.context),
             snapshot.facts.clone(),
         ));
     }

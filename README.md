@@ -68,9 +68,11 @@ cargo run --locked -p folio-desktop -- --plugin 1=./plugins/folio-atspi --inspec
 cargo run --locked -p folio-desktop -- --plugin 1=app --inspect 1 --embed ./plugins/folio-calc
 ```
 
+For [live updates](docs/Interactions.md#live-updates), click inside the native Print Studio window and press **Alt+C** to toggle Cover. The panel follows the selection and leaves the keyboard in Print Studio. A native change resets pending drafts and closes any stale review.
+
 In Print Studio, try **Create proof** after changing Copies to 13. Review the exact settings and choose **Run in app**. The app records an in-memory proof without sending a print job or updating its settings. [See the typed popup](previews/print-interaction.png) and [review dialog](previews/proof-review.png).
 
-See [dependencies, protocol and examples](docs/Interactions.md). Omit `--inspect 1` to open the popup later from **Ask Folio → App controls**. Use **Refresh** after changing the selection. **Apply in app** modifies the live application. Save spreadsheets in Calc before exiting Folio.
+See [dependencies, protocol and examples](docs/Interactions.md). Omit `--inspect 1` to open the popup later from **Ask Folio → App controls**. Use **Refresh** with Calc and AT-SPI after changing the selection. **Apply in app** modifies the live application. Save spreadsheets in Calc before exiting Folio.
 
 ![Ticket forecast bound to the selected cells of LibreOffice Calc](previews/calc-interaction.png)
 

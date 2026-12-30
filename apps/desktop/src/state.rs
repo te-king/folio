@@ -380,6 +380,21 @@ impl Desktop {
         {
             return Ok(LayoutEffect::Unchanged);
         }
+        if self.binding(app).is_some_and(|b| b.stale)
+            && matches!(
+                action,
+                A::Adjust(..)
+                    | A::OpenProperty(_)
+                    | A::EditProperty(..)
+                    | A::SaveProperty
+                    | A::Preview(_)
+                    | A::Confirm
+                    | A::Generate
+                    | A::Accept
+            )
+        {
+            bail!("App controls are refreshing")
+        }
         self.error = None;
         let target = app.owner();
         match action {
@@ -410,6 +425,13 @@ impl Desktop {
             A::GuestFocus(id) => self.windows.activate(Content::Native(id)),
             A::GuestHide(id) => self.windows.hide(Content::Native(id)),
             A::Cancel => {
+                // Inspection can issue a fresh revision even if the UI stops
+                // waiting. Never leave the superseded panel actionable.
+                if matches!(self.dialog, Some(Dialog::Waiting(_, Job::Inspect)))
+                    && self.binding(app).is_some()
+                {
+                    self.discard(app);
+                }
                 self.cancel();
                 return Ok(LayoutEffect::Unchanged);
             }

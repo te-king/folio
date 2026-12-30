@@ -1,6 +1,7 @@
 //! Opt-in app channels and out-of-process adapters. A registration is
 //! consumed by one launch and expires with its first native toplevel.
 mod binding;
+mod live;
 use super::*;
 pub use binding::{Binding, Edit};
 use folio_interaction::{Connection, Reply, Request, Snapshot, Values};
@@ -77,7 +78,11 @@ pub struct Channels {
 pub struct Plugin {
     pid: u32,
     connection: Connection,
-    busy: Option<u64>,
+    busy: Option<Flight>,
+}
+enum Flight {
+    Foreground(u64),
+    Refresh(u64),
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum ChangeMode {
@@ -157,7 +162,7 @@ impl Desktop {
         self.revision += 1;
         let id = self.revision;
         plugin.connection.send(id, request)?;
-        plugin.busy = Some(id);
+        plugin.busy = Some(Flight::Foreground(id));
         self.context = app;
         self.dialog = Some(Dialog::Waiting(id, job));
         Ok(())
@@ -198,32 +203,17 @@ impl Desktop {
         };
         self.submit(app, Job::Apply(change), request)
     }
-    pub(super) fn plugin_reply(&mut self, app: App, id: u64, result: Result<Reply>) -> Result<()> {
-        let Some(plugin) = self.plugins.get_mut(&app) else {
-            return Ok(());
-        };
-        if plugin.busy != Some(id) {
-            return Ok(());
-        }
-        plugin.busy = None;
-        if result.is_err() {
-            self.plugins.remove(&app);
-        }
+    fn complete_job(&mut self, app: App, id: u64, reply: Reply) -> Result<()> {
         if app != self.context || !matches!(self.dialog,Some(Dialog::Waiting(n,_)) if n==id) {
             return Ok(());
         }
         let Some(Dialog::Waiting(_, job)) = self.dialog.take() else {
             unreachable!()
         };
-        let reply = result.context(if matches!(job, Job::Apply(_)) {
-            "Lost contact during apply. Check the app before retrying"
-        } else {
-            "Plugin disconnected. Reopen the app to reconnect"
-        })?;
         match (job, reply) {
             (_, Reply::Error { message }) => bail!("{message}"),
             (Job::Inspect, Reply::Snapshot(snapshot)) => {
-                self.show_binding(app, Binding::new(snapshot, None), false)?
+                self.show_binding(app, Binding::new(snapshot, None))?
             }
             (
                 Job::Prepare(change),
@@ -267,11 +257,7 @@ impl Desktop {
                     }
                     _ => bail!("Unexpected receipt. Check the app and refresh"),
                 };
-                ensure!(
-                    old.same_schema(&snapshot) && old.revision != snapshot.revision,
-                    "Target changed. Check the app and refresh"
-                );
-                self.show_binding(app, Binding::new(snapshot, undo), true)?;
+                self.replace_binding(app, Binding::new(snapshot, undo))?;
             }
             _ => bail!("Unexpected provider response"),
         }
@@ -294,6 +280,7 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
+    mod subscriptions;
     use super::*;
     use folio_wayland::WindowId;
 

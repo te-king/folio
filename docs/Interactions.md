@@ -16,6 +16,8 @@ On Debian or Ubuntu, install `python3-gi gir1.2-gtk-3.0` for [Print Studio](../e
 | ![Typed Print Studio panel](../previews/print-interaction.png) | ![The same Copies slider through AT-SPI](../previews/atspi-interaction.png) |
 | The app supplies typed settings, selectable sections, the latest proof and a proof action. | The adapter discovers a labelled slider and exposes it as `value1`. |
 
+In the direct app example, click inside Print Studio and press **Alt+C** to toggle Cover. Watch the selected sections change in the **Live** panel. Press the shortcut again to restore the original selection. You can also change the paper size or move the native slider. The AT-SPI adapter and Calc still use manual refresh.
+
 Increase Copies. The native slider stays at 12 until you select **Review changes** and then **Apply in app**. Try **Review undo** to put it back. This example never prints anything.
 
 With the app API, change the project, paper, double-sided setting and sections. Try **Create proof** with a draft of 13 copies. Review the proposed 104 sheets and choose **Run in app** to make a local proof, or cancel to leave the app untouched. The latest proof appears as a read-only collection. This action leaves the print settings alone.
@@ -66,7 +68,7 @@ Use `serve_glib(GLib, Session(provider))` on a GTK main loop or `serve(provider)
 
 ### Wire version 1
 
-Use one UTF-8 JSON object per line, up to 32 KiB including the newline. Flush after each reply. There is one outstanding request per connection. Echo `version` and the unsigned request `id`. Unknown fields, invalid replies, an unexpected message or an eight-second timeout close the channel. Keep errors recoverable with `{"op":"error","message":"Choose a range and refresh."}` as the reply body.
+Use one UTF-8 JSON object per line, up to 32 KiB including the newline. Flush after each reply. There is one outstanding request per connection. Echo `version` and the nonzero unsigned request `id`. ID zero is reserved for a [live change notice](#live-updates). Unknown fields, invalid replies, an unexpected message or an eight-second timeout close the channel. Keep errors recoverable with `{"op":"error","message":"Choose a range and refresh."}` as the reply body.
 
 This example uses the original integer controls. Each adjacent pair below is one host request followed by the provider's reply. Identifiers are abbreviated for readability.
 
@@ -84,6 +86,35 @@ This example uses the original integer controls. Each adjacent pair below is one
 * Optional `facts` holds up to eight strings of 120 characters. Optional `metrics` holds up to four labelled calculations with 96-character ASCII expressions in the [local arithmetic language](HTML.md). Metric labels have the same limit as control labels. Folio evaluates them only for the default panel. No provider markup runs.
 * Recheck identity, revision, current values and restrictions during both preparation and application. `prepare` contains every writable input, including unchanged values. Issue a fresh opaque token of up to 128 characters, bound to those exact values and revision, with a note of up to 240 characters. Error messages have the same limit. Consume the token once and invalidate it on any intervening request. Cancellation in Folio drops the review and sends no apply request.
 * After a successful write, return a fresh revision, the same target and control definitions, and the actual resulting values. Folio compares the result with the proposal. It never retries an uncertain write automatically. When `reversible` is true on both snapshots, undo uses a new prepare, confirmation and apply with the previous values.
+
+### Live updates
+
+A provider can opt in by setting `live: true` on the snapshot it returns to **App controls**. The default is off. Each live snapshot grants one change notice for its exact revision. Only the issuing window and channel can use it. A notice contains no values, row IDs, HTML, commands or new permissions.
+
+In GTK, connect the callback returned by `serve_glib` to native signals for every change that affects the snapshot. Include changes to row membership and selection. Keep these signals on the GTK main thread.
+
+```python
+changed = serve_glib(GLib, Session(provider, live=True))
+copies.connect("value-changed", changed)
+for checkbox in checks.values():
+    checkbox.connect("toggled", changed)
+```
+
+For a provider in another language, the exchange after inspection looks like this. The host requests updated data only while it still has the matching panel.
+
+```jsonl
+{"version":1,"id":1,"body":{"op":"snapshot","revision":"r1","live":true,"title":"Booklet","context":"A5","properties":[{"type":"boolean","name":"cover","label":"Cover","value":true}]}}
+{"version":1,"id":0,"body":{"op":"changed","revision":"r1"}}
+{"version":1,"id":2,"body":{"op":"refresh","revision":"r1"}}
+{"version":1,"id":2,"body":{"op":"snapshot","revision":"r2","live":true,"title":"Booklet","context":"A5","properties":[{"type":"boolean","name":"cover","label":"Cover","value":false}]}}
+```
+
+1. Immediately revoke any prepared token when the native state changes, even if it changes back. Send one `changed` notice. Coalesce further changes until the next snapshot. A notice can arrive during a request. The provider still owes the matching reply.
+2. Reject writes based on the invalidated revision. On `refresh`, verify the revision, private target identity and current permissions, then read the latest state. Return a fresh revision with the same schema or an error. A change of target or grants requires explicit inspection. Successful writes include their own readback, so suppress signals caused by that write.
+3. Folio cancels stale reviews and resets drafts and undo while retaining the validated layout and keyboard focus. A confirmed write still awaits its receipt and is never retried automatically. A changed selection or updated row membership is allowed within the same collection definitions.
+4. Dismissing a panel stops further refreshes. One last revision-only notice may arrive and is ignored. A late refresh cannot reopen a panel. A disconnect, malformed frame, duplicate notice or wrong revision revokes the channel. The app keeps running. Reopen it to reconnect.
+
+Live updates require a host that understands this extension. Providers using the original request/reply protocol can omit `live` and continue using explicit inspection.
 
 ## Typed interaction API
 

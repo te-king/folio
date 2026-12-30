@@ -1233,6 +1233,7 @@ name = "folio-interaction"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "rustix",
  "serde",
  "serde_json",
 ]

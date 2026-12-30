@@ -1,5 +1,6 @@
 """Run with /usr/bin/python3 tests/interaction/providers.py."""
 from pathlib import Path
+import json
 import runpy
 import sys
 import tempfile
@@ -68,6 +69,46 @@ class Protocol(unittest.TestCase):
         self.session.handle(dict(op="inspect", pid=999))
         self.assertRaises(Rejected, self.apply, token)
         self.assertEqual(self.provider.commits, 0)
+
+
+class LiveProtocol(unittest.TestCase):
+    def setUp(self):
+        self.app = Settings()
+        self.session = Session(self.app, live=True)
+
+    def test_scoped_one_shot_and_latest_read(self):
+        self.assertIsNone(self.session.invalidate())
+        plain = Session(self.app)
+        self.assertNotIn("live", plain.handle(dict(op="inspect", pid=999)))
+        self.assertIsNone(plain.invalidate())
+        first = self.session.handle(dict(op="inspect", pid=999))
+        self.assertTrue(first["live"])
+        refresh = dict(op="refresh", revision=first["revision"])
+        self.assertRaises(Rejected, self.session.handle, refresh)
+        self.app.current = 3
+        self.assertEqual(json.loads(self.session.invalidate()),
+                         dict(id=0, version=1, body=dict(op="changed", revision=first["revision"])))
+        self.app.current = 7
+        self.assertIsNone(self.session.invalidate())
+        self.assertRaises(Rejected, self.session.handle, dict(op="refresh", revision="wrong"))
+        latest = self.session.handle(refresh)
+        self.assertEqual(latest["controls"][0]["value"], 7)
+        self.assertNotEqual(first["revision"], latest["revision"])
+        self.assertRaises(Rejected, self.session.handle, refresh)
+        self.app.identity += 1
+        self.assertIsNotNone(self.session.invalidate())
+        self.assertRaises(Rejected, self.session.handle, dict(op="refresh", revision=latest["revision"]))
+
+    def test_reverted_change_still_revokes_token(self):
+        rev = self.session.handle(dict(op="inspect", pid=999))["revision"]
+        prepared = self.session.handle(dict(op="prepare", revision=rev, values=dict(zoom=9)))
+        self.app.current = 3
+        self.session.invalidate()
+        self.app.current = 5
+        self.assertIsNone(self.session.prepared)
+        self.assertRaises(Rejected, self.session.handle,
+                          dict(op="apply", revision=rev, token=prepared["token"]))
+        self.assertEqual(self.app.commits, 0)
 
 
 class Proofs:

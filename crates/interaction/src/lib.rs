@@ -10,6 +10,8 @@ pub use transport::Connection;
 
 pub const VERSION: u32 = 1;
 pub const MAX_FRAME: usize = 32 * 1024;
+/// Reserved for provider notifications and idle channel failures.
+pub const EVENT_ID: u64 = 0;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -23,6 +25,9 @@ pub struct Envelope<T> {
 pub enum Request {
     Inspect {
         pid: u32,
+    },
+    Refresh {
+        revision: String,
     },
     Prepare {
         revision: String,
@@ -48,6 +53,9 @@ pub enum Request {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Reply {
     Snapshot(Snapshot),
+    Changed {
+        revision: String,
+    },
     Executed {
         action: String,
         token: String,
@@ -75,6 +83,10 @@ impl Reply {
         match (request, self) {
             (_, Self::Error { message }) => ensure!(text(message, 240), "Invalid provider error"),
             (Request::Inspect { .. }, Self::Snapshot(s)) => s.validate()?,
+            (Request::Refresh { revision }, Self::Snapshot(s)) => {
+                s.validate()?;
+                ensure!(s.live && s.revision != *revision, "Invalid live refresh");
+            }
             (Request::Apply { revision, .. }, Self::Snapshot(s)) => {
                 s.validate()?;
                 ensure!(

@@ -230,3 +230,58 @@ fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
     assert!(c.state.command(app, "confirm-change", "").is_err());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires GTK3 and PyGObject"]
+fn interaction_native_selection_updates_without_moving_focus() -> Result<()> {
+    use folio_interaction::Value;
+    use folio_wayland::Input;
+    let mut c = client(Mode::Calendar, 1400, 1050);
+    c.state.windows.launch(["Print Studio".into()], false);
+    c.state.registrations = Registrations::parse(vec!["1=app".into()], None, 1)?;
+    c.update();
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/print-studio");
+    c.embed(&[&[program.into()]])?;
+    c.session.as_ref().unwrap().snapshot()?;
+    c.read_guest();
+    c.dom.resolve_at_time_origin();
+    let app = App::Guest(FIRST);
+    c.click(".ask");
+    c.click("[data-action=inspect]");
+    wait_for_provider(&mut c);
+    c.click("#wayland-0-0");
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    for expected in [vec!["pages"], vec!["cover", "pages"]] {
+        let old = c.state.binding(app).unwrap().snapshot.revision.clone();
+        // Alt+C activates GTK's Cover mnemonic through the native Wayland seat.
+        let control = c.session.as_ref().unwrap().display.control(FIRST);
+        for (code, down) in [(56, true), (46, true), (46, false), (56, false)] {
+            control.input(Input::Key { code, down });
+        }
+        let start = Instant::now();
+        loop {
+            c.read_guest();
+            if c.state.poll() {
+                c.update();
+            }
+            assert!(c.state.error.is_none(), "{:?}", c.state.error);
+            let b = c.state.binding(app).unwrap();
+            if b.snapshot.revision != old {
+                assert_eq!(
+                    b.snapshot.values()["sections"],
+                    Value::Selection(expected.into_iter().map(String::from).collect())
+                );
+                assert!(b.undo.is_none() && !b.stale);
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(6),
+                "No live GTK update"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(c.state.dialog.is_none());
+        assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    }
+    Ok(())
+}

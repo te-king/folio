@@ -8,6 +8,7 @@ pub struct Binding {
     pub snapshot: Snapshot,
     pub undo: Option<Values>,
     pub draft: Values,
+    pub stale: bool,
 }
 impl Binding {
     pub fn new(snapshot: Snapshot, undo: Option<Values>) -> Self {
@@ -16,6 +17,7 @@ impl Binding {
             snapshot,
             undo,
             draft,
+            stale: false,
         }
     }
     pub fn grants(&self) -> Vec<Grant> {
@@ -197,27 +199,20 @@ impl Desktop {
         self.cancel();
         Ok(())
     }
-    pub(super) fn show_binding(&mut self, app: App, binding: Binding, reuse: bool) -> Result<()> {
+    pub(super) fn show_binding(&mut self, app: App, binding: Binding) -> Result<()> {
         let grants = binding.grants();
-        let mut default = String::from("<aside aria-label=\"App controls\">");
+        let mut source = String::from("<aside aria-label=\"App controls\">");
         if grants.is_empty() {
-            default.push_str("<p>Read-only view</p>");
+            source.push_str("<p>Read-only view</p>");
         }
         for grant in &grants {
-            default.push_str(&grant.markup());
+            source.push_str(&grant.markup());
         }
-        default.push_str("</aside>");
-        let source = if reuse {
-            self.layer(app).context("Missing panel")?.source.clone()
-        } else {
-            default.clone()
-        };
+        source.push_str("</aside>");
         let mut panel = folio_html::parse_granted(&source, &grants)?.context("Missing panel")?;
-        if source == default {
-            panel.title.clone_from(&binding.snapshot.title);
-            for metric in &binding.snapshot.metrics {
-                panel.add_local_metric(&metric.expression, metric.label.clone())?;
-            }
+        panel.title.clone_from(&binding.snapshot.title);
+        for metric in &binding.snapshot.metrics {
+            panel.add_local_metric(&metric.expression, metric.label.clone())?;
         }
         self.publish(app, source, Some(panel));
         let layer = self.layers.get_mut(&app).unwrap();
@@ -225,6 +220,27 @@ impl Desktop {
         layer.binding = Some(binding);
         self.context = app;
         self.windows.activate(self.panel_target(app));
+        Ok(())
+    }
+    /// Keep the validated layout, expressions and focus. A fresh revision
+    /// replaces all drafts. Only integer defaults live inside the panel.
+    pub(super) fn replace_binding(&mut self, app: App, binding: Binding) -> Result<()> {
+        let layer = self.layers.get_mut(&app).context("Missing panel")?;
+        let old = layer.binding.as_ref().context("Missing grant")?;
+        ensure!(
+            old.snapshot.same_schema(&binding.snapshot)
+                && old.snapshot.revision != binding.snapshot.revision,
+            "Target changed. Check the app and refresh"
+        );
+        for block in &mut layer.panel.blocks {
+            if let folio_html::Block::Number(n) = block
+                && let Some(Value::Integer(value)) = binding.draft.get(&n.name)
+            {
+                n.initial = *value;
+            }
+        }
+        layer.values = folio_html::Values::new(&layer.panel, None);
+        layer.binding = Some(binding);
         Ok(())
     }
     pub(in crate::state) fn parse_proposal(&self, app: App, html: &str) -> Result<Option<Panel>> {

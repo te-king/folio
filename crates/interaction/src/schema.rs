@@ -20,6 +20,9 @@ pub struct Snapshot {
     pub title: String,
     pub context: String,
     pub revision: String,
+    /// Arm one revision-only invalidation for this snapshot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub live: bool,
     #[serde(default, alias = "controls", deserialize_with = "properties")]
     pub properties: Vec<Property>,
     #[serde(default)]
@@ -392,7 +395,8 @@ impl Snapshot {
     /// Named actions can change the members of a collection. The target,
     /// allowed operations and their input types must stay the same.
     pub fn same_schema(&self, next: &Self) -> bool {
-        self.title == next.title
+        self.live == next.live
+            && self.title == next.title
             && self.context == next.context
             && self.metrics == next.metrics
             && self.actions == next.actions
