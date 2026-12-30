@@ -6,7 +6,7 @@ pub use capabilities::*;
 mod schema;
 pub use schema::*;
 pub mod widgets;
-pub use widgets::{Fields, MAX_LIST_ROWS, Panel, Type};
+pub use widgets::{MAX_LIST_ROWS, Panel, Type};
 mod forms;
 use anyhow::Result;
 use folio_fis::Sheet;

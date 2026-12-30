@@ -72,24 +72,17 @@ pub fn catalog<S: Schema>() -> Value {
             })
         })
         .collect();
-    let actions: Vec<_> = caps.actions.iter().map(|a| {
-        let fields = a.fields.map(|fields| fields.iter().map(|field| {
-            let mut spec = json!({"name":field.name, "label":field.label, "optional":field.optional});
-            match field.kind {
-                Type::Text => {
-                    spec["kind"] = json!("input");
-                    spec["default_required"] = json!(field.require_value);
-                }
-                Type::Toggle => spec["kind"] = json!("toggle"),
-                Type::Choice(names) => {
-                    spec["kind"] = json!("choice");
-                    spec["options"] = json!(names);
-                }
-            }
-            spec
-        }).collect::<Vec<_>>());
-        json!({"name":a.name, "label":a.label, "kind": if fields.is_some() {"form"} else {"button"}, "fields":fields})
-    }).collect();
+    let actions: Vec<_> = caps
+        .actions
+        .iter()
+        .map(|a| {
+            let fields = a
+                .fields
+                .map(|fields| fields.iter().map(field_schema).collect::<Vec<_>>());
+            let kind = if fields.is_some() { "form" } else { "button" };
+            json!({"name":a.name, "label":a.label, "kind":kind, "fields":fields})
+        })
+        .collect();
     json!({
         "app": caps.app, "restrictions":caps.restrictions,
         "layer":"assistant","panel":{"id":PANEL_ID, "parent":PANEL_PARENT, "components":caps.components},
@@ -97,6 +90,22 @@ pub fn catalog<S: Schema>() -> Value {
         "limits":{"label":MAX_LABEL,"rows":MAX_LIST_ROWS},
         "feeds":feeds, "actions":actions
     })
+}
+
+fn field_schema(field: &folio_runtime::FieldSpec) -> Value {
+    let mut spec = json!({"name":field.name, "label":field.label, "optional":field.optional});
+    match field.kind {
+        Type::Text => {
+            spec["kind"] = json!("input");
+            spec["default_required"] = json!(field.require_value);
+        }
+        Type::Toggle => spec["kind"] = json!("toggle"),
+        Type::Choice(names) => {
+            spec["kind"] = json!("choice");
+            spec["options"] = json!(names);
+        }
+    }
+    spec
 }
 
 // FIS only supports escaping a quote and a backslash. Once controls are

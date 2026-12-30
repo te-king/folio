@@ -2,7 +2,7 @@
 mod interface;
 use folio_runtime::widgets;
 pub use folio_runtime::{
-    Answer, Fields, Invocation, Layout, MAX_LIST_ROWS, Panel, Schema, SchemaError, Type, Values,
+    Answer, Invocation, Layout, MAX_LIST_ROWS, Panel, Schema, SchemaError, Type, Values,
 };
 pub use interface::Interface;
 pub mod agent;

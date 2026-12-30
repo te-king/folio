@@ -100,7 +100,7 @@ pub enum Type<'a> {
     Toggle,
 }
 #[derive(Default)]
-pub struct Fields<'a>(BTreeMap<&'a str, &'a Field>);
+pub(crate) struct Fields<'a>(BTreeMap<&'a str, &'a Field>);
 impl Fields<'_> {
     pub(crate) fn check(&self, signature: &[crate::FieldSpec]) -> Result<()> {
         for spec in signature.iter().filter(|s| !s.optional) {

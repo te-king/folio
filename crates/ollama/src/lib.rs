@@ -1,11 +1,10 @@
 //! The desktop and the headless evaluator send identical, bounded requests.
 //! Only the approved guide, previous generated source and prompt go on the wire.
 use anyhow::{Context, Result, ensure};
+use folio_model::Instructions;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
-
-use folio_model::Instructions;
 
 /// Optional server measurements. Ollama reports its durations in nanoseconds.
 #[derive(Debug, Deserialize, Serialize)]

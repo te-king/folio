@@ -64,41 +64,46 @@ pub(super) fn form<I>(action: &ActionSpec<I>, quoted_caption: &str) -> String {
 pub(super) fn fis<S: Schema>() -> String {
     let caps = S::CAPABILITIES;
     let mut out = format!(
-        r#"You design {} panels. Reply ONLY with FIS. No markdown.
-{} For any unsupported request reply exactly UNSUPPORTED
-To close reply exactly @drop assistant;
-Otherwise output the entire layer. Keep unchanged parts and IDs. Include only requested elements.
+        r#"{} panel designer. Output one FIS directive only, without markdown.
+{} If unsupported output exactly UNSUPPORTED
+To dismiss output @drop assistant;
+For a new or revised panel return the full layer. Keep existing IDs. Include only requested parts.
 Feeds: {}.
+Example:
+@layer assistant {{
+  @create panel#{PANEL_ID} in #{PANEL_PARENT} {{ title: "Overview";
 "#,
         caps.app,
         caps.restrictions,
         feeds::<S>("$")
     );
-    if let Some(f) = caps
-        .feeds
-        .iter()
-        .find(|f| f.highlight)
-        .or(caps.feeds.first())
+    let example = caps.feeds.iter().find(|f| f.feed == caps.items);
+    if let Some(f) = example
+        && caps.components.contains(&"list")
     {
-        let name = f.name;
+        writeln!(out, "    list#results {{ items: ${}; limit: 4; }}", f.name).unwrap();
+    }
+    out.push_str("  }\n}\n");
+    writeln!(
+        out,
+        "Labels up to {MAX_LABEL} characters. List limit 1..{MAX_LIST_ROWS}."
+    )
+    .unwrap();
+    if let Some(f) = caps.feeds.iter().find(|f| f.highlight) {
+        writeln!(out, "Only for highlights add this before @create: #{HIGHLIGHT_TARGET} {{ highlight: ${}; }} Allowed: {}.",f.name, highlights::<S>("$")).unwrap();
+    }
+    writeln!(
+        out,
+        "Replace or supplement the list inside #{PANEL_ID} with requested controls:"
+    )
+    .unwrap();
+    if let Some(f) = example
+        && caps.components.contains(&"metric")
+    {
         writeln!(
             out,
-            "Example (omit highlight, metric or list unless requested):\n@layer assistant {{"
-        )
-        .unwrap();
-        if f.highlight {
-            writeln!(out, "  #{HIGHLIGHT_TARGET} {{ highlight: ${name}; }}").unwrap();
-        }
-        writeln!(
-            out,
-            r#"  @create panel#{PANEL_ID} in #{PANEL_PARENT} {{ title: "Overview";
-    metric#total {{ label: "Count"; value: count(${name}); }}
-    list#results {{ items: ${name}; limit: 4; }}
-  }}
-}}
-Highlight only {}. List limit 1..{MAX_LIST_ROWS}. Labels up to {MAX_LABEL} characters.
-Forms go inside #{PANEL_ID}. Copy as needed:"#,
-            highlights::<S>("$")
+            r#"metric#total {{ label: "Count"; value: count(${}); }}"#,
+            f.name
         )
         .unwrap();
     }
@@ -116,38 +121,62 @@ Forms go inside #{PANEL_ID}. Copy as needed:"#,
 
 pub(super) fn plan<S: Schema>() -> String {
     let caps = S::CAPABILITIES;
-    let forms = caps
-        .actions
-        .iter()
-        .filter_map(|a| {
-            let fields = a
-                .fields?
-                .iter()
-                .filter(|f| !f.optional)
-                .map(|f| f.name)
-                .collect::<Vec<_>>()
-                .join(", ");
-            Some(format!("{} = {} ({fields})", a.name, a.label))
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    format!(
-        r#"Design a {} panel. Reply with ONE JSON object only.
-{} For unsupported requests: {{"op":"unsupported"}}
-To close the panel: {{"op":"dismiss"}}
-Otherwise: {{"op":"show","panel":{{"title":"Short title"}}}}
-Add ONLY requested keys inside panel. Omit unused keys. Keep unchanged parts on edits.
+    let mut out = format!(
+        r#"You only design {} panels. Reply in raw JSON. No markdown or code fences.
+{} For forbidden or unavailable actions return {{"op":"unsupported"}}
+To close an existing panel return {{"op":"dismiss"}}
+Otherwise return the complete updated panel. Keep unchanged parts. Omit unrequested keys.
 Feeds: {}.
-"list":{{"feed":"feed name","limit":4}} (1..{MAX_LIST_ROWS} rows)
-"count":"feed name" only for a count
-"highlight":"feed name" only to highlight {}
-"form":{{"action":"action name","caption":"Submit label"}} automatically includes inputs. Actions: {}.
-"button":"action name" only for a separate button: {}."#,
+"#,
         caps.app,
         caps.restrictions,
-        feeds::<S>(""),
-        highlights::<S>(""),
-        forms,
-        buttons::<S>()
-    )
+        feeds::<S>("")
+    );
+    // Ollama's schema grammar visits optional properties in key order.
+    // Demonstrate the combined object before the final list field closes it.
+    if let Some(f) = caps.feeds.iter().find(|f| f.highlight)
+        && caps.components.contains(&"metric")
+        && caps.components.contains(&"list")
+    {
+        let name = f.name;
+        writeln!(out,r#"Example with count, highlight and list:
+{{"op":"show","panel":{{"title":"Overview","count":"{name}","highlight":"{name}","list":{{"feed":"{name}","limit":6}}}}}}"#).unwrap();
+    }
+    writeln!(out, "Use only needed panel keys in order:").unwrap();
+    writeln!(out, "title: short label").unwrap();
+    if caps.components.contains(&"button") {
+        writeln!(out, "button: separate action only ({})", buttons::<S>()).unwrap();
+    }
+    if caps.components.contains(&"metric") {
+        writeln!(out, "count: feed name for totals only").unwrap();
+    }
+    if caps.components.contains(&"form") {
+        for action in caps.actions {
+            if let Some(fields) = action.fields {
+                let names = fields
+                    .iter()
+                    .filter(|f| !f.optional)
+                    .map(|f| f.name)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                writeln!(out,r#""form":{{"action":"{}","caption":"{}"}} includes {names} automatically. Caption is editable."#,action.name,action.label).unwrap();
+            }
+        }
+    }
+    if caps.feeds.iter().any(|f| f.highlight) {
+        writeln!(
+            out,
+            "highlight: only when requested ({})",
+            highlights::<S>("")
+        )
+        .unwrap();
+    }
+    if caps.components.contains(&"list") {
+        writeln!(
+            out,
+            "list: feed and numeric limit (1..{MAX_LIST_ROWS}) for results only"
+        )
+        .unwrap();
+    }
+    out
 }

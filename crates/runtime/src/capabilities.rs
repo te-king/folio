@@ -1,6 +1,6 @@
 //! Public vocabulary for one desktop collection. Descriptions are host-owned
 //! constants. This catalog contains no application state or user values.
-use crate::{Fields, Type};
+use crate::{Type, widgets::Fields};
 use anyhow::{Context, Result, ensure};
 
 pub const PANEL_PARENT: &str = "workspace";

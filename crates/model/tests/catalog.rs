@@ -11,10 +11,26 @@ fn exercise<S: Schema>(base: &str) -> Result<()> {
     assert!(guide.format.is_none());
     let text = &guide.system;
     let start = text.find("@layer").unwrap();
-    runtime.propose(&text[start..text.find("\nHighlight only").unwrap()])?;
+    let example = &text[start..text.find("\nLabels up to").unwrap()];
+    runtime.propose(example)?;
+    let metric = text.lines().find(|s| s.starts_with("metric#")).unwrap();
+    let highlight = text
+        .split_once("before @create: ")
+        .unwrap()
+        .1
+        .split_once(" Allowed:")
+        .unwrap()
+        .0;
+    runtime.propose(
+        &example
+            .replace("@create", &format!("{highlight} @create"))
+            .replace("list#", &format!("{metric} list#")),
+    )?;
     let plan = Mode::Plan.instructions::<S>();
     let constrained = Mode::Constrained.instructions::<S>();
     assert!(plan.format.is_none());
+    let example = plan.system.lines().find(|s| s.starts_with('{')).unwrap();
+    runtime.propose(&Mode::Constrained.decode::<S>(example)?)?;
     assert_eq!(plan.system, constrained.system);
     let schema = constrained.format.unwrap();
     let keys = &schema["oneOf"][1]["properties"]["panel"]["properties"];
