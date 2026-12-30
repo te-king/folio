@@ -53,6 +53,9 @@ struct Options {
     /// Export a static self-contained HTML document.
     #[arg(long)]
     html: Option<PathBuf>,
+    /// Stable layout label per --embed, in order. Supply all labels before the first --embed.
+    #[arg(long = "client-id", value_name = "LABEL")]
+    client_ids: Vec<String>,
     /// Launch a Wayland app. Repeat --embed for another app. Put Folio options first.
     #[arg(long, num_args=1.., allow_hyphen_values=true, conflicts_with="html",value_name="COMMAND")]
     embed: Vec<OsString>,
@@ -81,6 +84,7 @@ fn commands(args: &[OsString]) -> Result<Vec<&[OsString]>> {
 pub fn run(default: Mode) -> Result<()> {
     let options = Options::parse();
     let clients = commands(&options.embed)?;
+    let launches = windows::Launches::new(&clients, &options.client_ids)?;
     let embedding = !clients.is_empty();
     let include_app = options.app.is_some() || options.panel.is_some();
     let mode = options
@@ -136,18 +140,18 @@ pub fn run(default: Mode) -> Result<()> {
     }
     let area = windows::Area::new(w as i32, h as i32);
     state.windows.shell.resize(area);
-    let layout = if let Some(path) = options.layout {
-        Some(windows::LayoutFile::open(
+    let mut layout = if let Some(path) = options.layout {
+        Some(windows::LayoutSession::open(
             path,
-            &clients,
+            launches,
             live,
             options.cascade,
         )?)
     } else if live
         && !options.no_layout
-        && let Some(path) = windows::LayoutFile::default_path(mode, embedding, include_app)
+        && let Some(path) = windows::LayoutSession::default_path(mode, embedding, include_app)
     {
-        match windows::LayoutFile::open(path, &clients, true, options.cascade) {
+        match windows::LayoutSession::open(path, launches, true, options.cascade) {
             Ok(file) => Some(file),
             Err(e) => {
                 eprintln!("Workspace persistence disabled. {e:#}");
@@ -159,8 +163,13 @@ pub fn run(default: Mode) -> Result<()> {
     };
     if options.cascade {
         state.windows.shell.float(&[]);
-    } else if let Some(layout) = &layout {
+    } else if let Some(layout) = &mut layout {
         layout.restore(&mut state.windows, area);
+        if let Some(requested) = options.app {
+            state.windows.request_builtins(requested);
+        } else if !embedding && default != Mode::Both {
+            state.windows.request_builtins(default);
+        }
         if panel {
             state
                 .windows

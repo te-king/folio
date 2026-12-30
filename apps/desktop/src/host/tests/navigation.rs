@@ -191,8 +191,14 @@ fn persisted_snap_uses_new_screen_and_an_interrupted_drag_never_replaces_it() ->
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("session.json");
     let mut c = client(Mode::Both, 1600, 880);
-    c.layout = Some(LayoutFile::open(path.clone(), &[], true, false)?);
+    c.layout = Some(LayoutSession::open(
+        path.clone(),
+        Default::default(),
+        true,
+        false,
+    )?);
     c.drag_to("#window-files h1", 1599., 400., Modifiers::empty());
+    c.layout.as_ref().unwrap().flush()?;
     let saved = std::fs::read(&path)?;
     c.begin_drag("#window-files h1");
     c.send(UiEventData::PointerMove(Client::pointer(
@@ -200,11 +206,13 @@ fn persisted_snap_uses_new_screen_and_an_interrupted_drag_never_replaces_it() ->
         140.,
         MouseEventButton::Main,
     )));
+    c.layout.as_ref().unwrap().flush()?;
     assert_eq!(std::fs::read(&path)?, saved);
     c.key_event(Code::Escape, Modifiers::empty(), true);
+    c.layout.as_ref().unwrap().flush()?;
     assert_eq!(std::fs::read(&path)?, saved);
     let mut next = client(Mode::Both, 1320, 820);
-    let layout = LayoutFile::open(path.clone(), &[], false, false)?;
+    let mut layout = LayoutSession::open(path.clone(), Default::default(), false, false)?;
     layout.restore(&mut next.state.windows, Area::new(1320, 820));
     next.update();
     next.dom.resolve_at_time_origin();
@@ -279,13 +287,19 @@ fn snapped_frames_match_a_fresh_render_of_the_saved_workspace() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("split.json");
     let mut c = client(Mode::Both, 1600, 880);
-    c.layout = Some(LayoutFile::open(path.clone(), &[], true, false)?);
+    c.layout = Some(LayoutSession::open(
+        path.clone(),
+        Default::default(),
+        true,
+        false,
+    )?);
     c.drag_to("#window-calendar h1", 2., 230., Modifiers::empty());
     c.drag_to("#window-files h1", 1598., 270., Modifiers::empty());
+    c.layout.as_ref().unwrap().flush()?;
     let pixels = render(&mut c.dom, 1600, 880);
 
     let mut next = client(Mode::Both, 1600, 880);
-    let file = LayoutFile::open(path, &[], false, false)?;
+    let mut file = LayoutSession::open(path, Default::default(), false, false)?;
     file.restore(&mut next.state.windows, Area::new(1600, 880));
     next.state.context = App::Files;
     let html = view::page(&mut next.state);
@@ -484,4 +498,110 @@ fn shell_and_blitz_agree_at_the_phone_and_snap_boundaries() {
             assert!(rect.y + rect.height < c.rect("#dock nav").y);
         }
     }
+}
+
+#[test]
+fn rendering_resize_and_tentative_switches_do_not_publish_layouts() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("state.json");
+    let mut c = client(Mode::Both, 1600, 880);
+    c.layout = Some(LayoutSession::open(
+        path.clone(),
+        Default::default(),
+        true,
+        false,
+    )?);
+    c.update();
+    c.dom
+        .set_viewport(Viewport::new(1440, 860, 1., ColorScheme::Light));
+    c.resize_desktop();
+    c.dom.resolve_at_time_origin();
+    c.tab(false);
+    c.key_event(Code::Escape, Modifiers::ALT, true);
+    c.alt_up();
+    c.layout.as_ref().unwrap().flush()?;
+    assert!(!path.exists());
+    c.tab(false);
+    c.alt_up();
+    c.layout.as_ref().unwrap().flush()?;
+    let mut next = client(Mode::Both, 1440, 860);
+    LayoutSession::open(path, Default::default(), false, false)?
+        .restore(&mut next.state.windows, Area::new(1440, 860));
+    assert_eq!(
+        next.state.windows.active(),
+        Some(Content::Builtin(App::Files))
+    );
+    Ok(())
+}
+
+#[test]
+fn a_sibling_arriving_during_a_cancelled_drag_is_saved_without_the_preview() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("guest.json");
+    let launches = || crate::windows::Launches::new(&[&["terminal".into()]], &[]);
+    let mut c = client(Mode::Calendar, 1600, 880);
+    c.state.windows.launch(["Terminal".into()], true);
+    c.layout = Some(LayoutSession::open(path.clone(), launches()?, true, false)?);
+    c.update();
+    c.dom.resolve_at_time_origin();
+    c.begin_drag("#window-calendar h1");
+    c.send(UiEventData::PointerMove(Client::pointer(
+        2.,
+        300.,
+        MouseEventButton::Main,
+    )));
+    assert!(c.state.windows.shell.floating());
+    let late = WindowId {
+        client: 0,
+        number: 1,
+    };
+    c.state.windows.open(late, "Extra".into(), false);
+    c.commit_layout();
+    c.layout.as_ref().unwrap().flush()?;
+    assert!(!path.exists());
+    c.key_event(Code::Escape, Modifiers::empty(), true);
+    drop(c);
+
+    let mut next = client(Mode::Calendar, 1600, 880);
+    next.state.windows.launch(["Terminal".into()], true);
+    let mut store = LayoutSession::open(path, launches()?, false, false)?;
+    store.restore(&mut next.state.windows, Area::new(1600, 880));
+    next.state.windows.open(late, "Extra".into(), false);
+    assert!(store.restore_arrival(&mut next.state.windows, Content::Native(late)));
+    assert!(!next.state.windows.shell.floating());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires weston-terminal on PATH"]
+fn embedded_named_terminals_reopen_in_reverse_launch_order() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("terminals.json");
+    let open = |labels: [&str; 2]| -> Result<Client> {
+        let mut c = client(Mode::Calendar, 1600, 880);
+        c.state.windows.launch(labels.map(String::from), false);
+        let command: &[OsString] = &["weston-terminal".into(), "--shell=/bin/cat".into()];
+        let clients = [command, command];
+        let keys = crate::windows::Launches::new(&clients, &labels.map(String::from))?;
+        let mut layout = LayoutSession::open(path.clone(), keys, true, false)?;
+        layout.restore(&mut c.state.windows, Area::new(1600, 880));
+        c.layout = Some(layout);
+        c.update();
+        c.embed(&clients)?;
+        c.session.as_ref().unwrap().snapshot()?;
+        c.dom.resolve_at_time_origin();
+        Ok(c)
+    };
+    let mut first = open(["work", "notes"])?;
+    first.drag_to("#window-native-1-0 h1", 1598., 300., Modifiers::empty());
+    first.drag_to("#window-native-0-0 h1", 2., 300., Modifiers::empty());
+    drop(first);
+    let next = open(["notes", "work"])?;
+    assert_eq!(
+        next.session.as_ref().unwrap().focused,
+        Some(WindowId::first(1))
+    );
+    assert_eq!(next.rect("#window-native-1-0").x, 10.);
+    assert_eq!(next.rect("#window-native-0-0").x, 806.);
+    Ok(())
 }

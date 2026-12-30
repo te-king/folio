@@ -101,7 +101,9 @@ impl Workspace {
         });
         self.tiles.push(id);
         if activate || self.active.is_none() {
+            let provisional = !activate && self.startup_focus;
             self.activate(id);
+            self.startup_focus = provisional;
         }
         id
     }
@@ -150,7 +152,11 @@ impl Workspace {
         self.solo && !self.floating
     }
 
-    /// A modal or switcher selection takes precedence over delayed startup focus.
+    /// True while the previous front window has not yet arrived and no newer selection was made.
+    pub fn awaiting_startup_focus(&self) -> bool {
+        self.startup_focus
+    }
+
     pub fn dismiss_startup_focus(&mut self) {
         self.startup_focus = false;
     }
@@ -162,12 +168,12 @@ impl Workspace {
         }
     }
 
+    fn front_visible(&self) -> Option<WindowId> {
+        self.recent().find(|id| self.tiles.contains(id))
+    }
+
     fn fallback(&mut self) {
-        self.active = self
-            .stack
-            .iter()
-            .find(|w| self.tiles.contains(&w.id))
-            .map(|w| w.id);
+        self.active = self.front_visible();
         if let Some(id) = self.active {
             self.activate(id);
         }
@@ -216,11 +222,14 @@ impl Workspace {
             // A pair of saved snaps becomes a single temporary presentation
             // when the active half no longer fits. Keep both snap records.
             Layout::Floating
-                if self.stack.first().is_some_and(|w| {
-                    Some(w.id) == self.active
-                        && w.placement.is_some_and(|p| p.snap.is_some())
-                        && !self.area.fits_halves(w.minimum)
-                }) =>
+                if self
+                    .stack
+                    .iter()
+                    .find(|w| Some(w.id) == self.active)
+                    .is_some_and(|w| {
+                        w.placement.is_some_and(|p| p.snap.is_some())
+                            && !self.area.fits_halves(w.minimum)
+                    }) =>
             {
                 self.active.as_slice()
             }
@@ -342,27 +351,36 @@ impl Workspace {
             .retain(|&id| find(id).is_none_or(|s| s.slot.is_some()));
         self.tiles
             .sort_by_key(|&id| find(id).and_then(|s| s.slot).unwrap_or(usize::MAX));
-        self.fallback();
         self.startup_focus = !saved.iter().any(|s| s.rank == 0);
+        self.active = self.front_visible();
     }
 
-    pub fn restore_arrival(&mut self, saved: Saved) {
+    /// Rank and slot refer to mapped windows. A projected rank of zero may
+    /// be temporary while the original front window is still missing.
+    pub fn restore_arrival(&mut self, saved: Saved, original_front: bool) {
         let id = saved.id;
-        if !self.recent().any(|w| w == id) {
+        let Some(index) = self.stack.iter().position(|w| w.id == id) else {
             return;
+        };
+        let mut window = self.stack.remove(index);
+        if self.floating {
+            window.placement = saved.placement.or(window.placement);
         }
-        if let Some(p) = saved.placement {
-            self.position(id, p);
-        }
-        self.set_maximized(id, saved.maximized);
+        window.maximized = saved.maximized;
+        let protect_active = !self.startup_focus && self.active.is_some_and(|w| w != id);
+        let rank = saved.rank.max(usize::from(protect_active));
+        self.stack.insert(rank.min(self.stack.len()), window);
+        self.tiles.retain(|&w| w != id);
         if let Some(slot) = saved.slot {
-            self.tiles.retain(|&w| w != id);
             self.tiles.insert(slot.min(self.tiles.len()), id);
-            if self.startup_focus && saved.rank == 0 {
-                self.activate(id);
-            }
-        } else {
-            self.hide(id);
+        }
+        if self.startup_focus {
+            // A provisional selection must not promote a window in the saved
+            // order. Only an explicit activation changes that order.
+            self.active = self.front_visible();
+            self.startup_focus = !original_front;
+        } else if self.active == Some(id) && saved.slot.is_none() {
+            self.fallback();
         }
     }
 }

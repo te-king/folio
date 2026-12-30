@@ -14,9 +14,13 @@ impl Workspace {
             return None;
         }
         self.dismiss_startup_focus();
+        let selected = candidates
+            .iter()
+            .position(|&id| Some(id) == self.active())
+            .unwrap_or(0);
         let mut chooser = Switcher {
             candidates,
-            selected: 0,
+            selected,
         };
         if reverse || self.active().is_some() {
             chooser.step(reverse);

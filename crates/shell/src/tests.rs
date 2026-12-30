@@ -128,13 +128,16 @@ fn a_late_window_can_restore_its_size_without_stealing_focus() {
         width: 780,
         height: 500,
     });
-    ws.restore_arrival(Saved {
-        id: late,
-        rank: 0,
-        slot: Some(2),
-        placement: Some(placement),
-        maximized: true,
-    });
+    ws.restore_arrival(
+        Saved {
+            id: late,
+            rank: 0,
+            slot: Some(2),
+            placement: Some(placement),
+            maximized: true,
+        },
+        true,
+    );
     assert_eq!(ws.placement(late), Some(placement));
     assert_eq!(ws.active(), Some(b));
     assert!(!ws.maximized(b));

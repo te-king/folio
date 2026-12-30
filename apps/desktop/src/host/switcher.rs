@@ -62,6 +62,7 @@ impl Client {
         };
         if commit {
             s.choice.commit(&mut self.state.windows.shell);
+            self.commit_layout();
         }
         self.draw_switcher();
         self.update();

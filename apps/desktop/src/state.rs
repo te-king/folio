@@ -54,6 +54,13 @@ pub enum Message {
     Thumbnail,
     Model(u64, App, Result<String>),
 }
+/// Only committed shell decisions need a persistence check.
+pub enum LayoutEffect {
+    Unchanged,
+    Commit,
+    Reset,
+}
+
 pub struct Desktop {
     pub windows: WindowBindings,
     pub calendar: Calendar,
@@ -283,12 +290,12 @@ impl Desktop {
     pub fn guest_exited(&mut self, id: folio_wayland::WindowId) {
         self.windows.closed(id, self.context);
     }
-    pub fn command(&mut self, app: App, cmd: &str, value: &str) -> Result<()> {
+    pub fn command(&mut self, app: App, cmd: &str, value: &str) -> Result<LayoutEffect> {
         self.error = None;
         if let Some(dialog) = &self.dialog
             && (self.context != app || !dialog.allows(cmd))
         {
-            return Ok(());
+            return Ok(LayoutEffect::Unchanged);
         }
         let (op, arg) = cmd.split_once(':').unwrap_or((cmd, ""));
         if let Some(id) = self.windows.id(arg)
@@ -302,10 +309,13 @@ impl Desktop {
                 "guest-focus" => self.windows.activate(target),
                 _ => bail!("Unknown window command"),
             }
-            return Ok(());
+            return Ok(LayoutEffect::Commit);
         }
         match op {
-            "cancel" => self.cancel(),
+            "cancel" => {
+                self.cancel();
+                return Ok(LayoutEffect::Unchanged);
+            }
             "show" => {
                 self.context = if arg == "files" {
                     App::Files
@@ -314,7 +324,10 @@ impl Desktop {
                 };
                 self.windows.show(Content::Builtin(self.context));
             }
-            "split" => self.windows.tile(self.context),
+            "split" => {
+                self.windows.tile(self.context);
+                return Ok(LayoutEffect::Reset);
+            }
             "maximize" => self.windows.toggle_zoom(Content::Builtin(app)),
             "minimize" | "close" => {
                 if op == "close" {
@@ -328,14 +341,23 @@ impl Desktop {
                 self.windows.shell.dismiss_startup_focus();
                 self.dialog = Some(Dialog::Ask);
             }
-            "generate" => self.request(value)?,
+            "generate" => {
+                self.request(value)?;
+                return Ok(LayoutEffect::Unchanged);
+            }
             _ => {
                 self.builtin_command(app, op, arg, value)?;
                 self.context = app;
-                self.windows.activate(Content::Builtin(app));
+                let target = Content::Builtin(app);
+                if self.windows.active() == Some(target)
+                    && !self.windows.shell.awaiting_startup_focus()
+                {
+                    return Ok(LayoutEffect::Unchanged);
+                }
+                self.windows.activate(target);
             }
         }
-        Ok(())
+        Ok(LayoutEffect::Commit)
     }
 
     /// Only actions on app content bring the built-in window forward.

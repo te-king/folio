@@ -3,11 +3,15 @@ mod embedded;
 mod focus;
 mod frames;
 mod switcher;
-use crate::windows::{Content, LayoutFile};
+use crate::windows::{Content, LayoutSession};
 use embedded::Session;
 use folio_wayland::{Update, WindowId};
 
-use crate::{App, icons, state::Desktop, view};
+use crate::{
+    App, icons,
+    state::{Desktop, LayoutEffect},
+    view,
+};
 use anyhow::Result;
 use anyrender::{ImageRenderer, PaintScene};
 use anyrender_vello::VelloWindowRenderer;
@@ -83,7 +87,7 @@ pub fn snapshot(
     h: u32,
     path: &Path,
     argv: &[&[OsString]],
-    layout: Option<LayoutFile>,
+    layout: Option<LayoutSession>,
 ) -> Result<()> {
     let pixels = if argv.is_empty() {
         render(&mut parse(&view::page(&mut state), w, h), w, h)
@@ -192,10 +196,11 @@ struct Client {
     previous: view::Parts,
     grab: Option<frames::Grab>,
     frame_dirty: bool,
+    layout_deferred: bool,
     switcher: Option<switcher::Switcher>,
     focused: bool,
     focus: focus::Focus,
-    layout: Option<LayoutFile>,
+    layout: Option<LayoutSession>,
 }
 impl Client {
     fn new(mut state: Desktop, w: u32, h: u32) -> Self {
@@ -212,6 +217,7 @@ impl Client {
             previous,
             grab: None,
             frame_dirty: false,
+            layout_deferred: false,
             switcher: None,
             focused: true,
             focus: focus::Focus::default(),
@@ -254,7 +260,7 @@ impl Client {
                                 .guest()
                                 .is_some_and(|w| w.client == id.client);
                         self.state.windows.open(id, title, false);
-                        let restored = self.layout.as_ref().is_some_and(|store| {
+                        let restored = self.layout.as_mut().is_some_and(|store| {
                             store.restore_arrival(&mut self.state.windows, Content::Native(id))
                         });
                         if activate && !restored {
@@ -266,6 +272,10 @@ impl Client {
                     session.present(id, frame);
                 }
                 Update::Closed => {
+                    // A toplevel may be destroyed before it produces its first frame.
+                    if let Some(layout) = &mut self.layout {
+                        layout.forget(Content::Native(id));
+                    }
                     session.remove(id);
                     self.state.guest_exited(id);
                     rebuild = true;
@@ -296,20 +306,21 @@ impl Client {
         }
         if rebuild {
             self.update();
+            self.commit_layout();
         }
         let drag = updates
             .drag
             .is_some_and(|(id, press, kind)| self.client_drag(id, press, kind));
         rebuild || repaint || drag
     }
-    fn save_layout(&mut self) {
-        if self.grab.is_none()
-            && self.switcher.is_none()
-            && let Some(file) = &mut self.layout
-            && let Err(e) = file.save(&self.state.windows)
+    fn commit_layout(&mut self) {
+        // A guest may open or close during a drag. Defer that commit until
+        // release or cancellation, when the tentative geometry is gone.
+        self.layout_deferred = self.grab.is_some();
+        if !self.layout_deferred
+            && let Some(session) = &mut self.layout
         {
-            eprintln!("Workspace persistence disabled. {e:#}");
-            self.layout = None;
+            session.commit(&self.state.windows);
         }
     }
     fn update(&mut self) -> bool {
@@ -322,7 +333,6 @@ impl Client {
             self.state.context = app;
         }
         let mut remounted = false;
-        self.save_layout();
         let parts = view::parts(&mut self.state);
         let mut changed = false;
         for (index, (name, fragment)) in parts.iter().enumerate() {
@@ -415,6 +425,7 @@ impl Document for Client {
         {
             if matches!(event.data, PointerDown(_)) {
                 self.update();
+                self.commit_layout();
             }
             return;
         }
@@ -441,11 +452,19 @@ impl Document for Client {
                 }
                 return;
             }
-            if let Err(e) = self
+            match self
                 .state
                 .command(app.unwrap_or(self.state.context), &cmd, &value)
             {
-                self.state.error = Some(e.to_string());
+                Err(e) => self.state.error = Some(e.to_string()),
+                Ok(LayoutEffect::Unchanged) => {}
+                Ok(LayoutEffect::Commit) => self.commit_layout(),
+                Ok(LayoutEffect::Reset) => {
+                    if let Some(layout) = &mut self.layout {
+                        layout.reset();
+                    }
+                    self.commit_layout();
+                }
             }
             self.update();
         }
@@ -465,7 +484,7 @@ pub fn launch(
     w: u32,
     h: u32,
     argv: &[&[OsString]],
-    layout: Option<LayoutFile>,
+    layout: Option<LayoutSession>,
 ) -> Result<()> {
     let event_loop = create_default_event_loop();
     let (proxy, receiver) = BlitzShellProxy::new(event_loop.create_proxy());
@@ -479,7 +498,7 @@ pub fn launch(
         client.embed(argv)?;
     }
     client.layout = layout;
-    client.save_layout();
+    client.commit_layout();
     shell.add_window(WindowConfig::with_attributes(
         Box::new(client),
         VelloWindowRenderer::new(),

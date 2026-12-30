@@ -207,6 +207,9 @@ impl Client {
             self.apply_layout();
             self.redraw_frames();
         }
+        if self.layout_deferred {
+            self.commit_layout();
+        }
     }
 
     pub(super) fn frame_event(&mut self, event: &UiEventData) -> bool {
@@ -227,7 +230,7 @@ impl Client {
                     self.finish_grab();
                     self.dom
                         .set_pointer_hover_to(p.id, p.coords.client_x, p.coords.client_y);
-                    self.save_layout();
+                    self.commit_layout();
                 }
                 KeyDown(key) if key.key == Key::Named(NamedKey::Escape) => {
                     self.cancel_grab();
