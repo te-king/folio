@@ -12,6 +12,15 @@ cargo build --locked --workspace
 ./scripts/check-render.sh
 ```
 
+For the real client tests, install `weston`, `libxkbcommon-dev` and `xkb-data` on Ubuntu. With a private writable `XDG_RUNTIME_DIR`, run the following without starting an outer compositor.
+
+```sh
+cargo test --locked -p folio-wayland --test clients -- --ignored
+cargo test --locked -p folio-desktop --lib embedded_terminal -- --ignored
+```
+
+These exercise an animated SHM client, image subsurfaces and Ctrl+wheel zoom, and a terminal running `/bin/cat`. The desktop test types into that terminal through Blitz, checks the rendered pixels after a window switch and requests close.
+
 The loopback test starts a temporary HTTP listener. It needs no installed model. The render checks write to `target/render-check`. Use `FOLIO_BIN=target/release/folio` for a release binary and `FOLIO_OUT` to change the output directory. Keep previews based on demo data.
 
 - Keep Calendar and Files domain logic independent of the window and rendering stack.

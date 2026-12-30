@@ -51,7 +51,14 @@ pub enum Message {
     Thumbnail,
     Model(u64, App, Result<String>),
 }
+/// A shell window only. The process and connection live in the native host.
+pub struct Embedded {
+    pub title: String,
+    pub visible: bool,
+    pub active: bool,
+}
 pub struct Desktop {
+    pub guest: Option<Embedded>,
     pub calendar: Calendar,
     pub files: Browser,
     pub previews: Previews,
@@ -113,6 +120,7 @@ impl Desktop {
             Browser::new(source)?
         };
         let mut state = Self {
+            guest: None,
             calendar: Calendar::example(date),
             files,
             previews,
@@ -280,6 +288,71 @@ impl Desktop {
         let start = (self.page * self.page_size()).min(ids.len());
         &ids[start..(start + self.page_size()).min(ids.len())]
     }
+    pub fn embed(&mut self, title: String, paired: bool) {
+        self.guest = Some(Embedded {
+            title,
+            visible: true,
+            active: true,
+        });
+        self.split = paired;
+    }
+    pub fn guest_active(&self) -> bool {
+        self.guest.as_ref().is_some_and(|g| g.visible && g.active)
+    }
+    pub fn guest_exited(&mut self) {
+        if self.guest.take().is_some_and(|g| g.visible) {
+            self.split = false;
+            self.expanded = false;
+            self.minimized = false;
+        }
+    }
+    fn route_window(&mut self, cmd: &str) -> bool {
+        let Some(guest) = &mut self.guest else {
+            return false;
+        };
+        match cmd {
+            "guest-show" | "guest-zoom" => {
+                guest.visible = true;
+                guest.active = true;
+                self.minimized = false;
+                self.split = false;
+                self.expanded = cmd == "guest-zoom" && !self.expanded;
+            }
+            "guest-hide" => {
+                guest.visible = false;
+                guest.active = false;
+                self.minimized = !self.split;
+                self.split = false;
+                self.expanded = false;
+            }
+            "guest-focus" => guest.active = true,
+            "cancel" if guest.visible && !self.split => return false,
+            "split" => {
+                guest.visible = true;
+                self.minimized = false;
+                self.split = true;
+                self.expanded = false;
+            }
+            "close" | "minimize" if guest.visible && self.split => {
+                if cmd == "close" {
+                    self.layers[self.active as usize] = None;
+                }
+                guest.active = true;
+                self.split = false;
+            }
+            _ => {
+                if matches!(cmd, "show:calendar" | "show:files" | "maximize") {
+                    guest.visible = false;
+                }
+                if cmd == "ask" && guest.visible {
+                    self.split = true;
+                }
+                guest.active = false;
+                return false;
+            }
+        }
+        true
+    }
     pub fn command(&mut self, app: App, cmd: &str, value: &str) -> Result<()> {
         self.error = None;
         if let Some(dialog) = &self.dialog
@@ -288,6 +361,9 @@ impl Desktop {
             return Ok(());
         }
         self.active = app;
+        if self.route_window(cmd) {
+            return Ok(());
+        }
         let (op, arg) = cmd.split_once(':').unwrap_or((cmd, ""));
 
         match op {

@@ -6,7 +6,7 @@ A Rust desktop experiment for Linux. Calendar, Files, the floating dock and Ask 
 
 ## Try it
 
-The workspace pins Rust 1.96.0. On Linux, install a native build toolchain, pkg-config, Fontconfig and a sans-serif font such as Noto Sans. A graphical session with a working wgpu backend is needed for live interaction. The headless commands use Vello CPU.
+The workspace pins Rust 1.96.0. On Linux, install a native build toolchain, pkg-config, Fontconfig, libxkbcommon development files, XKB data and a sans-serif font such as Noto Sans. On Ubuntu, the keyboard packages are `libxkbcommon-dev xkb-data`. A graphical session with a working wgpu backend is needed for live interaction. The headless commands use Vello CPU.
 
 ```sh
 cargo run --locked -p folio-desktop
@@ -22,6 +22,22 @@ Use the dock to switch apps or show both windows. Narrow layouts show the active
 | ![Calendar with focus suggestions](previews/focus.png) | ![Files with image suggestions](previews/files-images.png) |
 
 See the narrow [Calendar](previews/narrow.png) and [Files](previews/files-narrow.png) previews.
+
+## Embed a Wayland app
+
+Folio can run a separate Wayland application inside a `<folio-surface>`. Install the `weston` package for the first two examples. You do not need to start Weston. Smithay hosts the client on a private connection.
+
+```sh
+cargo run --locked -p folio-desktop -- --app files --embed weston-image apps/files/assets/Hills.jpg
+cargo run --locked -p folio-desktop -- --app calendar --embed weston-terminal
+cargo run --locked -p folio-desktop -- --embed mousepad --disable-server examples/focus.html
+```
+
+![Folio Files beside a separate Weston Image process showing Hills.jpg](previews/wayland.png)
+
+Put `--embed` last. Its remaining arguments go directly to the program. Without `--app` or `--panel`, the guest gets its own window. Click the surface to type. Use the title bar to minimize, maximize or request close. Use the dock to return to the same running app or pair it with the active Folio app. To capture the first frame without a desktop session, add `--snapshot wayland.png` before `--embed`. Static `--html` export cannot include a live client.
+
+**Run only trusted programs.** They retain your user permissions, including file access outside the Files root. A private Wayland connection provides display isolation only. Use a new application instance and save work before exiting Folio. The preview owns the launched process and shuts it down on exit. Assistant HTML cannot launch programs or grant access to a surface.
 
 ## Change an interface with HTML
 
@@ -51,7 +67,7 @@ HTML exports are static, self-contained documents. Use the native binary for act
 
 ## Current boundary
 
-Folio runs as one native desktop client. Its internal windows, status indicators and clock are a design study. The inset surfaces contain HTML. The coral mark demonstrates a native Rust widget attached to a custom element. Hosting independent Wayland clients, live system services, user-controlled window positions and mobile hardware support are future work.
+Folio runs inside one native window. The nested compositor currently hosts one xdg-shell window and its shared-memory subsurfaces. Programs that draw their own title bar can show it inside the Folio frame. Additional windows, popups, GPU-only buffers, clipboard sharing and IME integration are unsupported. The status indicators and clock remain illustrative. A standalone desktop session, movable windows and mobile hardware support are future work.
 
 The earlier FIS implementation and measurements are preserved in [the pre-pivot revision](https://github.com/te-king/folio/tree/215ecc2). This workspace uses HTML throughout.
 

@@ -34,8 +34,13 @@ pub fn parts(s: &mut Desktop) -> Parts {
     let desktop = html! {
         main class=(format!("{} {}",if s.split{"paired"}else{"single"},if s.expanded{"expanded"}else{""})) {
             @if !s.minimized{
-                @for app in [App::Calendar,App::Files] {
-                    @if s.split || app==s.active{(window(s,app))}
+                @if s.guest.as_ref().is_some_and(|g|g.visible){
+                    @if s.split{(window(s,s.active))}
+                    @if let Some(guest)=&s.guest{(embedded(&guest.title,guest.active,s.expanded))}
+                }@else{
+                    @for app in [App::Calendar,App::Files] {
+                        @if s.split || app==s.active{(window(s,app))}
+                    }
                 }
             }
         }
@@ -48,16 +53,30 @@ pub fn parts(s: &mut Desktop) -> Parts {
         ("notice", error.into_string()),
     ]
 }
+fn embedded(title: &str, active: bool, expanded: bool) -> Markup {
+    html! {folio-window class=(if active{"guest active"}else{"guest inactive"}) aria-label=(title){
+        header {
+            h1{(icon("application")) (title)}
+            (tool("guest-hide","Minimize","minimize",false))
+            (tool("guest-zoom","Maximize or restore","maximize",expanded))
+            (tool("guest-close","Ask application to close","close",false))
+        }
+        folio-surface id="wayland" tabindex="0" role="application" aria-label=(title){}
+    }}
+}
 fn dock(s: &Desktop) -> Markup {
     html! {nav aria-label="Dock"{
         button.ask data-action="ask" {(icons::mark()) "Ask Folio" (dark("down"))}
         i.divider{}
-        div.tasks{
+        div.tasks class=[s.guest.as_ref().map(|_|"with-guest")]{
             @for (cmd,label,glyph,active) in [
                 ("show:files","Files","files",s.active==App::Files),
                 ("split","Both windows","split",false),
                 ("show:calendar","Calendar","calendar",s.active==App::Calendar)]{
-                button.task.selected[active && !s.minimized] aria-label=(label) data-action=(cmd) {(dark(glyph))}
+                button.task.selected[active && !s.minimized && !s.guest_active()] aria-label=(label) data-action=(cmd) {(dark(glyph))}
+            }
+            @if let Some(guest)=&s.guest {
+                button.task.selected[s.guest_active()] data-action="guest-show" aria-label=(guest.title) title=(guest.title){(dark("application"))}
             }
         }
         i.divider{}
@@ -76,7 +95,7 @@ fn window(s: &mut Desktop, app: App) -> Markup {
     let f = &s.files;
     let query = if cal { &c.query } else { f.query() };
     let title = if cal { "Calendar" } else { "Files" };
-    html! {folio-window class=(if s.active==app{"active"}else{"inactive"}) aria-label=(title) data-app=(name(app)){
+    html! {folio-window class=(if s.active==app && !s.guest_active(){"active"}else{"inactive"}) aria-label=(title) data-app=(name(app)){
         header{
             h1{(icon(name(app)))(title)}
             @if cal{

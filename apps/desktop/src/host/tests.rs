@@ -197,3 +197,124 @@ fn a_file_name_is_always_text_and_cannot_be_a_button() {
             .is_none()
     );
 }
+
+#[test]
+fn guest_survives_remount_and_stays_out_of_model_dialogs() {
+    for (w, h) in [(320, 600), (390, 844), (1440, 860)] {
+        let mut c = client(Mode::Calendar, w, h);
+        c.state.embed("A <script> & B".into(), true);
+        c.update();
+        c.dom.resolve_at_time_origin();
+        assert!(c.dom.query_selector("script").unwrap().is_none());
+        assert!(c.rect("folio-surface#wayland").height > 300.);
+        let dock = c.rect("#dock nav");
+        assert!(dock.x >= 0. && dock.x + dock.width <= w as f64, "{dock:?}");
+        c.click("[data-action=guest-hide]");
+        assert!(c.dom.get_element_by_id("wayland").is_none());
+        c.click("[data-action=guest-show]");
+        assert!(c.state.guest_active());
+        c.click(".ask");
+        assert!(c.state.dialog.is_some());
+        assert!(!c.state.guest_active());
+        c.click("[data-action=cancel]");
+        c.state.guest_exited();
+        c.update();
+        assert!(c.dom.get_element_by_id("wayland").is_none());
+        assert!(
+            c.dom
+                .query_selector("[data-app=calendar]")
+                .unwrap()
+                .is_some()
+        );
+    }
+}
+
+// The test drives the same Blitz event path and Vello paint as the native host.
+// Counting ink away from the cursor avoids false positives from cursor blinking.
+#[test]
+#[ignore = "requires weston-terminal on PATH"]
+fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
+    use std::time::{Duration, Instant};
+    const W: u32 = 1440;
+    const H: u32 = 860;
+    fn ink(c: &mut Client) -> usize {
+        let pixels = render(&mut c.dom, W, H);
+        let r = c.rect("#wayland");
+        let x = r.x.round() as usize + 32;
+        let y = r.y.round() as usize + 29;
+        pixels
+            .chunks_exact(W as usize * 4)
+            .skip(y)
+            .take(60)
+            .map(|row| {
+                row[x * 4..(x + 200) * 4]
+                    .chunks_exact(4)
+                    .filter(|p| p[0] > 90)
+                    .count()
+            })
+            .sum()
+    }
+    fn wait_until(c: &mut Client, mut predicate: impl FnMut(&mut Client) -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            if c.read_guest() && predicate(c) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "No client update: {:?}",
+                c.state.error
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    let mut c = client(Mode::Calendar, W, H);
+    c.state.embed("Terminal".into(), true);
+    c.update();
+    c.embed(&["weston-terminal".into(), "--shell=/bin/cat".into()])?;
+    c.session.as_ref().unwrap().snapshot()?;
+    let original = c.session.as_ref().unwrap().dimensions().unwrap();
+    let blank = ink(&mut c);
+    assert!(blank < 50, "Unexpected terminal background: {blank}");
+    c.click("#wayland");
+    for _ in 0..16 {
+        let key = BlitzKeyEvent {
+            key: Key::Character("m".into()),
+            code: Code::KeyM,
+            location: Location::Standard,
+            is_auto_repeating: false,
+            is_composing: false,
+            state: KeyState::Pressed,
+            modifiers: Default::default(),
+            text: Some("m".into()),
+        };
+        c.send(UiEventData::KeyDown(key.clone()));
+        c.send(UiEventData::KeyUp(BlitzKeyEvent {
+            state: KeyState::Released,
+            ..key
+        }));
+    }
+    wait_until(&mut c, |c| ink(c) > blank + 100);
+    c.click("[data-action=guest-zoom]");
+    let _ = ink(&mut c);
+    let bounds = c.rect("#wayland");
+    assert!(bounds.width > original.0 as f64);
+    wait_until(&mut c, |c| {
+        c.session
+            .as_ref()
+            .unwrap()
+            .dimensions()
+            .is_some_and(|(w, h)| {
+                (w as f64 - bounds.width).abs() < 2. && (h as f64 - bounds.height).abs() < 2.
+            })
+    });
+    c.click("[data-action='show:files']");
+    assert!(c.dom.get_element_by_id("wayland").is_none());
+    c.click("[data-action=guest-show]");
+    let _ = ink(&mut c);
+    wait_until(&mut c, |c| ink(c) > blank + 100);
+    c.click("[data-action=guest-close]");
+    wait_until(&mut c, |c| c.session.is_none());
+    assert!(c.state.guest.is_none());
+    Ok(())
+}

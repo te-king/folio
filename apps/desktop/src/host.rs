@@ -1,4 +1,7 @@
 //! The shell and the snapshot renderer share the parser, resources and widgets.
+mod embedded;
+use embedded::Session;
+
 use crate::{App, icons, state::Desktop, view};
 use anyhow::Result;
 use anyrender::{ImageRenderer, PaintScene};
@@ -16,7 +19,12 @@ use blitz_traits::{
     shell::{ColorScheme, Viewport},
 };
 use keyboard_types::{Key, NamedKey};
-use std::{path::Path, sync::Arc, task::Context};
+use std::{
+    ffi::OsString,
+    path::Path,
+    sync::Arc,
+    task::{Context, Waker},
+};
 use winit::{dpi::LogicalSize, window::WindowAttributes};
 
 /// A native node sized by CSS. The HTML export has an inline SVG fallback.
@@ -64,15 +72,16 @@ fn parse(page: &str, w: u32, h: u32) -> HtmlDocument {
     attach(&mut doc);
     doc
 }
-pub fn snapshot(page: &str, w: u32, h: u32, path: &Path) -> Result<()> {
+pub fn snapshot(page: &str, w: u32, h: u32, path: &Path, argv: &[OsString]) -> Result<()> {
     let mut doc = parse(page, w, h);
-    doc.resolve_at_time_origin();
-    let mut renderer = VelloCpuImageRenderer::new(w, h);
-    let mut pixels = vec![0; w as usize * h as usize * 4];
-    renderer.render(
-        |scene| blitz_paint::paint_scene(scene, &mut doc, 1., w, h, 0, 0),
-        &mut pixels,
-    );
+    let _session = if argv.is_empty() {
+        None
+    } else {
+        let session = Session::start(&mut doc, argv, || {})?;
+        session.snapshot()?;
+        Some(session)
+    };
+    let pixels = render(&mut doc, w, h);
     image::save_buffer_with_format(
         path,
         &pixels,
@@ -82,6 +91,16 @@ pub fn snapshot(page: &str, w: u32, h: u32, path: &Path) -> Result<()> {
         image::ImageFormat::Png,
     )?;
     Ok(())
+}
+fn render(doc: &mut BaseDocument, w: u32, h: u32) -> Vec<u8> {
+    doc.resolve_at_time_origin();
+    let mut renderer = VelloCpuImageRenderer::new(w, h);
+    let mut pixels = vec![0; w as usize * h as usize * 4];
+    renderer.render(
+        |scene| blitz_paint::paint_scene(scene, doc, 1., w, h, 0, 0),
+        &mut pixels,
+    );
+    pixels
 }
 struct Input<'a>(&'a mut Option<(Option<App>, String, String)>);
 impl EventHandler for Input<'_> {
@@ -135,6 +154,7 @@ impl EventHandler for Input<'_> {
 }
 
 struct Client {
+    session: Option<Session>,
     dom: HtmlDocument,
     state: Desktop,
     previous: view::Parts,
@@ -144,9 +164,36 @@ impl Client {
         let previous = view::parts(&mut state);
         let dom = parse(&view::document(&previous), w, h);
         Self {
+            session: None,
             dom,
             state,
             previous,
+        }
+    }
+    fn embed(&mut self, argv: &[OsString]) -> Result<()> {
+        let wake = self.state.wake.clone();
+        self.session = Some(Session::start(&mut self.dom, argv, move || wake.wake())?);
+        Ok(())
+    }
+    fn read_guest(&mut self) -> bool {
+        let Some(session) = &self.session else {
+            return false;
+        };
+        use folio_wayland::Update;
+        match session.take() {
+            Update::Idle => false,
+            Update::Present(frame) => {
+                session.present(frame);
+                true
+            }
+            Update::Exited(result) => {
+                self.session = None;
+                self.state.guest_exited();
+                if let Err(reason) = result {
+                    self.state.error = Some(reason);
+                }
+                self.update()
+            }
         }
     }
     fn update(&mut self) -> bool {
@@ -168,6 +215,11 @@ impl Client {
                     .map(str::to_owned)
             });
             self.dom.mutate().set_inner_html(id, fragment);
+            if *name == "workspace"
+                && let Some(session) = &mut self.session
+            {
+                session.rebind(&mut self.dom);
+            }
             if *name == "dock" {
                 attach(&mut self.dom);
             }
@@ -197,7 +249,31 @@ impl Document for Client {
     fn inner_mut(&mut self) -> DocGuardMut<'_> {
         self.dom.inner_mut()
     }
+    fn resolve_and_settle(&mut self, now: blitz_traits::time::Timestamp, waker: Option<&Waker>) {
+        if let Some(w) = waker {
+            self.state.wake.register(w);
+        }
+        self.read_guest();
+        self.dom.resolve_and_settle(now, waker);
+        if let Some(session) = &mut self.session {
+            session.sync_visibility(&self.dom);
+        }
+    }
     fn handle_ui_event(&mut self, event: UiEvent) {
+        if self.state.dialog.is_none()
+            && let Some(session) = &mut self.session
+            && session.input(&mut self.dom, &event.data)
+        {
+            if matches!(
+                event.data,
+                blitz_traits::events::UiEventData::PointerDown(_)
+            ) && !self.state.guest_active()
+            {
+                let _ = self.state.command(self.state.active, "guest-focus", "");
+                self.update();
+            }
+            return;
+        }
         if self.state.dialog.is_some()
             && let blitz_traits::events::UiEventData::KeyDown(k) = &event.data
             && k.key == Key::Named(NamedKey::Tab)
@@ -219,6 +295,13 @@ impl Document for Client {
         let mut action = None;
         EventDriver::new(&mut self.dom, Input(&mut action)).handle_ui_event(event);
         if let Some((app, cmd, value)) = action {
+            if let Some(session) = &mut self.session {
+                if cmd == "guest-close" && self.state.dialog.is_none() {
+                    session.close();
+                    return;
+                }
+                session.blur();
+            }
             if cmd == "edit"
                 && let Some(app) = app
             {
@@ -239,10 +322,11 @@ impl Document for Client {
             self.state.wake.register(ctx.waker());
         }
         let changed = self.dom.poll(cx);
-        (self.state.poll() && self.update()) || changed
+        let guest_changed = self.read_guest();
+        (self.state.poll() && self.update()) || guest_changed || changed
     }
 }
-pub fn launch(state: Desktop, w: u32, h: u32) -> Result<()> {
+pub fn launch(state: Desktop, w: u32, h: u32, argv: &[OsString]) -> Result<()> {
     let event_loop = create_default_event_loop();
     let (proxy, receiver) = BlitzShellProxy::new(event_loop.create_proxy());
     let mut shell = BlitzApplication::new(proxy, receiver);
@@ -250,7 +334,10 @@ pub fn launch(state: Desktop, w: u32, h: u32) -> Result<()> {
         .with_title("Folio")
         .with_surface_size(LogicalSize::new(w, h))
         .with_min_surface_size(LogicalSize::new(320, 480));
-    let client = Client::new(state, w, h);
+    let mut client = Client::new(state, w, h);
+    if !argv.is_empty() {
+        client.embed(argv)?;
+    }
     shell.add_window(WindowConfig::with_attributes(
         Box::new(client),
         VelloWindowRenderer::new(),

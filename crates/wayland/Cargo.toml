@@ -1,0 +1,10 @@
+[package]
+name = "folio-wayland"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+smithay = { version = "0.7.1", default-features = false, features = ["wayland_frontend"] }
+command-fds = "0.3.4"

@@ -8,7 +8,7 @@ use clap::{Parser, ValueEnum};
 use folio_calendar::Date;
 use folio_files::storage::Source;
 use folio_html::App;
-use std::{fs, path::PathBuf};
+use std::{ffi::OsString, fs, path::PathBuf};
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -43,6 +43,9 @@ struct Options {
     /// Export a static self-contained HTML document.
     #[arg(long)]
     html: Option<PathBuf>,
+    /// Launch one Wayland client. Put this last. Pass --app calendar or files to pair it.
+    #[arg(long, num_args=1.., allow_hyphen_values=true, conflicts_with="html",value_name="COMMAND")]
+    embed: Vec<OsString>,
 }
 fn size(value: &str) -> Result<(u32, u32), String> {
     let (w, h) = value.split_once('x').ok_or("Expected WIDTHxHEIGHT")?;
@@ -54,12 +57,16 @@ fn size(value: &str) -> Result<(u32, u32), String> {
 
 pub fn run(default: Mode) -> Result<()> {
     let options = Options::parse();
+    let embedding = !options.embed.is_empty();
     let mode = options.app.unwrap_or(default);
-    let (w, h) = options.size.unwrap_or(if mode == Mode::Both {
-        (1600, 880)
+    let paired = if embedding {
+        options.app.is_some() || options.panel.is_some()
     } else {
-        (1280, 800)
-    });
+        mode == Mode::Both
+    };
+    let (w, h) = options
+        .size
+        .unwrap_or(if paired { (1600, 880) } else { (1280, 800) });
     ensure!(options.date.year() > 0, "Use a date in years 1–9999");
     let source = match options.root {
         Some(p) => Source::disk(&p)?,
@@ -75,15 +82,32 @@ pub fn run(default: Mode) -> Result<()> {
             .read_to_string(&mut src)?;
         state.install(state.active, src)?;
     }
+    if let Some(program) = options.embed.first() {
+        let title = std::path::Path::new(program)
+            .file_name()
+            .unwrap_or(program)
+            .to_string_lossy()
+            .split(['-', '_'])
+            .map(|part| {
+                let mut chars = part.chars();
+                chars
+                    .next()
+                    .map(|c| format!("{}{}", c.to_uppercase(), chars.as_str()))
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        state.embed(title, paired);
+    }
     if live {
-        return host::launch(state, w, h);
+        return host::launch(state, w, h, &options.embed);
     }
     let page = view::page(&mut state);
     if let Some(path) = options.html {
         fs::write(path, &page)?;
     }
     if let Some(path) = options.snapshot {
-        host::snapshot(&page, w, h, &path)?;
+        host::snapshot(&page, w, h, &path, &options.embed)?;
     }
     Ok(())
 }
@@ -92,5 +116,29 @@ fn name(app: App) -> &'static str {
     match app {
         App::Calendar => "calendar",
         App::Files => "files",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embed_owns_the_remaining_arguments_and_cannot_export_html() {
+        let options = Options::try_parse_from([
+            "folio",
+            "--app",
+            "files",
+            "--embed",
+            "editor",
+            "--disable-server",
+            "a b.html",
+        ])
+        .unwrap();
+        assert_eq!(options.embed, ["editor", "--disable-server", "a b.html"]);
+        assert!(Options::try_parse_from(["folio", "--embed"]).is_err());
+        assert!(
+            Options::try_parse_from(["folio", "--html", "out.html", "--embed", "editor"]).is_err()
+        );
     }
 }
