@@ -83,7 +83,7 @@ fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
                     );
                     let (instructions, prompt) = context.request(turn.prompt);
                     let start = Instant::now();
-                    let result = folio_ollama::generate(
+                    let result = folio_ollama::Client::default().generate(
                         model,
                         &prompt,
                         &instructions.system,

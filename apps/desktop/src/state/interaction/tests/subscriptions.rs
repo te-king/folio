@@ -1,5 +1,6 @@
 //! Use the real framed stream and worker, including idle notification and EOF.
 use super::*;
+mod model;
 use folio_interaction::{EVENT_ID, Envelope, Kind, VERSION};
 use std::io::Write;
 

@@ -42,6 +42,7 @@ cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo test --locked -p folio-ollama loopback_protocol -- --ignored
+cargo test --locked -p folio-desktop --lib interaction_model_ -- --ignored --test-threads=1
 cargo run --locked -p folio-eval -- replay tools/eval/reference.json
 cargo run --locked -p folio-eval -- replay tools/eval/native-reference.json
 cargo build --locked --workspace
@@ -65,7 +66,9 @@ These exercise multiple independent programs, two windows from one process, anim
 
 With Weston 14, `cargo test --locked -p folio-wayland --test weston_menu -- --ignored` also selects **Open Terminal** in the real popup and waits for the new toplevel. Use `cargo test --locked -p folio-desktop --lib weston_title_bar -- --ignored` to check drag transfer from a client-side header. Both checks depend on that version’s decoration or menu layout.
 
-The loopback test starts a temporary HTTP listener. It needs no installed model. The render checks write to `target/render-check`. Use `FOLIO_BIN=target/release/folio` for a release binary and `FOLIO_OUT` to change the output directory. Keep previews based on demo data.
+The loopback and desktop generation tests start temporary HTTP listeners on ephemeral ports. They need no installed model. The desktop tests hold replies open to check socket closure, plugin invalidation and retries.
+
+The render checks write to `target/render-check`. Use `FOLIO_BIN=target/release/folio` for a release binary and `FOLIO_OUT` to change the output directory. Keep previews based on demo data.
 
 - Keep Calendar and Files domain logic independent of the window and rendering stack.
 - Put shared visual rules in `apps/desktop/ui/desktop.css`. Test a single window, paired windows, `--cascade`, the saved `examples/side-by-side.json` layout and a 390 × 844 viewport. Use `--no-layout` for isolated live tests, or point `--layout` at a temporary copy to test saving.

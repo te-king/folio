@@ -2,6 +2,8 @@
 //! asynchronous generation and user review. Only the prompt and guide go
 //! to Ollama. Neither provider revisions nor private drafts are needed.
 use super::*;
+mod worker;
+pub(super) use worker::Worker;
 
 #[derive(Clone, Copy)]
 struct Target {
@@ -82,29 +84,26 @@ impl Desktop {
         })
     }
 
+    pub fn model_enabled(&self) -> bool {
+        self.model.is_some()
+    }
+
     pub(super) fn request(&mut self, prompt: &str) -> Result<()> {
-        let model = self
-            .model
-            .clone()
-            .context("Use --model to enable local generation")?;
+        ensure!(
+            self.model_enabled(),
+            "Use --model to enable local generation"
+        );
         let job = self.begin_generation(prompt)?;
-        let worker = std::thread::Builder::new()
-            .name("folio-model".into())
-            .spawn(move || {
-                let result = folio_ollama::generate(
-                    &model,
-                    &job.prompt,
-                    &job.guide.system,
-                    job.guide.format.as_ref(),
-                )
-                .map(|reply| reply.response);
-                job.complete(result);
-            });
-        if let Err(error) = worker {
-            self.pending = None;
-            return Err(error).context("Starting local generation");
-        }
+        self.model.as_ref().unwrap().submit(job);
         Ok(())
+    }
+
+    pub(super) fn cancel_generation(&mut self) {
+        if self.pending.take().is_some()
+            && let Some(worker) = &self.model
+        {
+            worker.cancel();
+        }
     }
 
     pub(super) fn receive_model(

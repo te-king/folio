@@ -438,7 +438,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         @if s.context.capabilities()==folio_html::Capabilities::Local{button data-action="print-estimate"{"Print estimate"}}
                     }
                     @if s.generating(){p{"Waiting for local model…"}}
-                    @else if s.model.is_some(){(editor("","Describe a panel…","generate","Generate"))}
+                    @else if s.model_enabled(){(editor("","Describe a panel…","generate","Generate"))}
                 }
                 Dialog::Search=>{(editor(if cal{&s.calendar.query}else{s.browser(s.context).files.query()},"Contains…","filter","Search"))}
                 Dialog::Draft(slot,title)=>{

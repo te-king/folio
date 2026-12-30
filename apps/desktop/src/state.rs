@@ -126,7 +126,7 @@ pub struct Desktop {
     layers: BTreeMap<App, Layer>,
     pub dialog: Option<Dialog>,
     pub error: Option<String>,
-    pub model: Option<String>,
+    model: Option<generation::Worker>,
     pending: Option<generation::Pending>,
     revision: u64,
     pub wake: Arc<AtomicWaker>,
@@ -164,7 +164,7 @@ impl Desktop {
             layers: BTreeMap::new(),
             dialog: None,
             error: None,
-            model,
+            model: model.map(generation::Worker::start).transpose()?,
             pending: None,
             revision: 0,
             wake,
@@ -265,7 +265,7 @@ impl Desktop {
         }
     }
     fn cancel(&mut self) {
-        self.pending = None;
+        self.cancel_generation();
         self.revision += 1;
         self.dialog = None;
         self.error = None;
