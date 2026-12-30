@@ -92,7 +92,7 @@ fn preview_cancellation_and_model_responses_have_independent_lifetimes() -> Resu
     assert!(matches!(&a.overlay,Overlay::Inspect{text:Some(s),..} if s=="B"));
     a.perform(Action::Cancel)?;
     a.assistant.model = Some("test".into());
-    let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Search")?;
+    let _ = a.assistant.request(&a.ui, "Search")?;
     let ticket = a.assistant.pending_id().unwrap();
     a.perform(Action::Back)?;
     a.message(next(&rx));
@@ -100,7 +100,7 @@ fn preview_cancellation_and_model_responses_have_independent_lifetimes() -> Resu
     assert_eq!(a.data.forward, [Location::Dir("B".into())]);
     assert_eq!(a.assistant.pending_id(), Some(ticket));
     model_reply(&mut a, Ok(SEARCH_TASK.into()));
-    let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Rename")?;
+    let _ = a.assistant.request(&a.ui, "Rename")?;
     assert!(matches!(
         a.message(Message::Model(Reply {
             id: ticket,

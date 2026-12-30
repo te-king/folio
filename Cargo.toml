@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/fis", "crates/runtime", "crates/ollama", "crates/ui", "crates/components",
+    "crates/fis", "crates/runtime", "crates/model", "crates/ollama", "crates/ui", "crates/components",
     "apps/calendar", "apps/calendar/profile",
     "apps/files", "apps/files/profile",
     "apps/preview", "tools/eval",
@@ -18,6 +18,7 @@ chumsky = { version = "0.14", default-features = false, features = ["std"] }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+folio-model = { path = "crates/model" }
 folio-ollama = { path = "crates/ollama" }
 jiff = "1.1"
 thiserror = "2"

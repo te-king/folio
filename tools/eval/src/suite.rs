@@ -8,26 +8,23 @@ use serde::Serialize;
 pub const VERSION: &str = "folio-v1";
 
 pub trait Profile: Schema<Feed: std::fmt::Debug> {
-    const GUIDE: &'static str;
     const BASE: &'static str;
     fn highlight(body: &Self::Body) -> Option<Self::Feed>;
 }
 impl Profile for files::FilesSchema {
-    const GUIDE: &'static str = files::GUIDE;
     const BASE: &'static str = files::BASE;
     fn highlight(body: &Self::Body) -> Option<Self::Feed> {
         *body
     }
 }
 impl Profile for cal::CalendarSchema {
-    const GUIDE: &'static str = cal::GUIDE;
     const BASE: &'static str = cal::BASE;
     fn highlight(body: &Self::Body) -> Option<Self::Feed> {
         body.highlight.then_some(cal::Feed::Gaps)
     }
 }
 
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum App {
     Calendar,

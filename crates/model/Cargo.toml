@@ -1,0 +1,15 @@
+[package]
+name = "folio-model"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+folio-runtime.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+folio-calendar-profile = { path = "../../apps/calendar/profile" }
+folio-files-profile = { path = "../../apps/files/profile" }

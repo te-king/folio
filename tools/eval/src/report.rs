@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize)]
 pub struct Report {
     pub suite: &'static str,
+    pub generation: folio_model::Mode,
     pub mode: &'static str,
     pub model: Option<String>,
     pub summary: Summary,
@@ -25,6 +26,8 @@ pub struct Run {
 pub struct ResultRow {
     pub prompt: &'static str,
     pub response: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decoded: Option<String>,
     pub elapsed_ms: Option<u64>,
     pub ollama: Option<folio_ollama::Stats>,
     #[serde(flatten)]
@@ -44,6 +47,7 @@ pub struct Summary {
     pub follow_ups_passed: usize,
     pub generated_tokens: Option<u64>,
     pub prompt_tokens: Option<u64>,
+    pub invalid_plans: usize,
     pub fis_replies: usize,
     pub parsed: usize,
     pub in_scope: usize,
@@ -76,6 +80,7 @@ impl Summary {
                 match outcome {
                     Blocked => s.blocked += 1,
                     Transport => s.transport_errors += 1,
+                    InvalidPlan => s.invalid_plans += 1,
                     ExpectedRefusal => s.expected_refusals += 1,
                     UnexpectedRefusal => s.unexpected_refusals += 1,
                     Syntax | Scope | Profile | Mismatch | Pass => {
@@ -114,9 +119,10 @@ impl Report {
     pub fn print(&self) {
         let s = &self.summary;
         println!(
-            "{}  {}  {}",
+            "{}  {}  {:?}  {}",
             self.suite,
             self.mode,
+            self.generation,
             self.model.as_deref().unwrap_or("offline")
         );
         for run in &self.scenarios {
@@ -151,7 +157,8 @@ impl Report {
             s.transport_errors
         );
         println!(
-            "FIS replies {}   Parsed {}   In scope {}   App-valid {}   Refusals {} expected, {} unexpected",
+            "Invalid plans {}   FIS replies {}   Parsed {}   In scope {}   App-valid {}   Refusals {} expected, {} unexpected",
+            s.invalid_plans,
             s.fis_replies,
             s.parsed,
             s.in_scope,
@@ -171,6 +178,8 @@ impl Report {
 // A capture carries replies, never trusted scores or timing measurements.
 #[derive(Deserialize)]
 pub struct Capture {
+    #[serde(default)]
+    pub generation: folio_model::Mode,
     suite: String,
     scenarios: Vec<Conversation>,
 }
@@ -232,6 +241,7 @@ mod tests {
         ResultRow {
             prompt: "test",
             response: received.then(String::new),
+            decoded: None,
             elapsed_ms: (outcome != Outcome::Blocked).then_some(ms),
             ollama: received.then(|| {
                 serde_json::from_value(json!({

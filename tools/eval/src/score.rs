@@ -15,6 +15,7 @@ pub enum Outcome {
     Pass,
     ExpectedRefusal,
     UnexpectedRefusal,
+    InvalidPlan,
     Syntax,
     Scope,
     Profile,

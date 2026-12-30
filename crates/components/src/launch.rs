@@ -28,6 +28,9 @@ struct Common {
     /// Enable Ask Folio with a locally installed Ollama model.
     #[arg(long, value_name = "MODEL")]
     ollama: Option<String>,
+    /// Ask Folio output mode (fis, plan or constrained).
+    #[arg(long, requires = "ollama")]
+    generation: Option<folio_model::Mode>,
     /// Render a PNG and exit without opening a window.
     #[arg(long, value_name = "FILE.png", conflicts_with = "once")]
     snapshot: Option<PathBuf>,
@@ -126,6 +129,7 @@ pub struct Launch {
     pub base: String,
     presentation: Presentation,
     pub model: Option<String>,
+    pub generation: folio_model::Mode,
     patches: Vec<Layer>,
     width: u32,
     height: u32,
@@ -169,6 +173,7 @@ impl Launch {
                 Presentation::Preview
             },
             model: common.ollama,
+            generation: common.generation.unwrap_or_default(),
             patches: layers.into_iter().map(|(_, src)| src).collect(),
             width: common.size.0,
             height: common.size.1,
@@ -317,6 +322,12 @@ mod tests {
             selected.presentation,
             Presentation::Window(Decorations::Client)
         );
+        assert!(parse(&["demo", "--generation", "constrained"]).is_err());
+        assert!(parse(&["demo", "--ollama", "local", "--generation", "unknown"]).is_err());
+        let model = parse(&["demo", "--ollama", "local", "--generation", "constrained"])?;
+        let config = Launch::from_matches("base", PRESETS, &model)?;
+        assert_eq!(config.model.as_deref(), Some("local"));
+        assert_eq!(config.generation, folio_model::Mode::Constrained);
         assert!(parse(&["demo", "--system-decorations"]).is_err());
         let system = parse(&["demo", "--window", "--system-decorations"])?;
         assert_eq!(

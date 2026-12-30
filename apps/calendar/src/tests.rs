@@ -755,7 +755,7 @@ fn follow_up_resumes_selection_and_never_turns_a_query_into_an_event() -> Result
     assert_eq!(a.ui.revision, 2);
     assert_eq!(render(&mut a).focus, field);
     assert_eq!(a.ui.answer("term"), Some(Answer::Text("designs".into())));
-    let _ = a.assistant.request(&a.ui, agent::GUIDE, "Plan an event")?;
+    let _ = a.assistant.request(&a.ui, "Plan an event")?;
     a.input(Input::Edit(Edit::Insert("ed".into())));
     let draft = SEARCH_TASK
         .replace("submit: filter", "submit: draft")

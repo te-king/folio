@@ -5,6 +5,7 @@ mod suite;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
+use folio_model::Mode as Generation;
 use report::{Capture, Report, ResultRow, Run, Summary};
 use score::{Outcome, Score, Session};
 use std::{fs, path::PathBuf, process::ExitCode, time::Instant};
@@ -29,21 +30,47 @@ struct Cli {
 enum Mode {
     /// Show the built-in conversations and prompts.
     List,
+    /// Inspect the app vocabulary and generated instructions without a model.
+    Capabilities {
+        #[arg(value_enum)]
+        app: App,
+        /// Choose fis, plan or constrained.
+        #[arg(long, default_value = "fis")]
+        generation: Generation,
+    },
     /// Send synthetic prompts to an installed local model on loopback.
     Run {
         #[arg(long, value_name = "MODEL")]
         ollama: String,
+        /// Choose fis, plan or constrained.
+        #[arg(long, default_value = "fis")]
+        generation: Generation,
     },
     /// Rescore captured replies offline. Never contacts Ollama.
     Replay { file: PathBuf },
 }
 
 enum Source {
-    Live(String),
+    Live(String, Generation),
     Replay(Capture),
 }
 
+impl Source {
+    fn generation(&self) -> Generation {
+        match self {
+            Self::Live(_, mode) => *mode,
+            Self::Replay(capture) => capture.generation,
+        }
+    }
+}
+
+fn describe<S: Profile>(mode: Generation) -> serde_json::Value {
+    serde_json::json!({"capabilities":folio_model::catalog::<S>(),
+        "generation":mode,"instructions":mode.instructions::<S>()})
+}
+
 fn evaluate<S: Profile>(scenario: &Scenario, source: &Source) -> Result<Run> {
+    let generation = source.generation();
     let mut session = Session::<S>::new()?;
     let mut turns = vec![];
     let mut blocked = false;
@@ -51,6 +78,7 @@ fn evaluate<S: Profile>(scenario: &Scenario, source: &Source) -> Result<Run> {
         let mut row = ResultRow {
             prompt: turn.prompt,
             response: None,
+            decoded: None,
             elapsed_ms: None,
             ollama: None,
             score: Score::new(Outcome::Blocked),
@@ -60,7 +88,7 @@ fn evaluate<S: Profile>(scenario: &Scenario, source: &Source) -> Result<Run> {
                 Source::Replay(capture) => {
                     row.response = Some(capture.answer(scenario.id, i)?.to_owned())
                 }
-                Source::Live(model) => {
+                Source::Live(model, _) => {
                     eprintln!(
                         "{}  {}/{}  {}",
                         scenario.id,
@@ -68,9 +96,14 @@ fn evaluate<S: Profile>(scenario: &Scenario, source: &Source) -> Result<Run> {
                         scenario.turns.len(),
                         turn.prompt
                     );
+                    let instructions = generation.instructions::<S>();
                     let start = Instant::now();
-                    let result =
-                        folio_ollama::generate(model, turn.prompt, session.current(), S::GUIDE);
+                    let result = folio_ollama::generate(
+                        model,
+                        turn.prompt,
+                        session.current(),
+                        &instructions,
+                    );
                     row.elapsed_ms = Some(start.elapsed().as_millis() as u64);
                     match result {
                         Ok(reply) => {
@@ -82,7 +115,15 @@ fn evaluate<S: Profile>(scenario: &Scenario, source: &Source) -> Result<Run> {
                 }
             }
             if let Some(text) = &row.response {
-                row.score = session.grade(turn, text)?;
+                match generation.decode::<S>(text) {
+                    Ok(decoded) => {
+                        row.score = session.grade(turn, &decoded)?;
+                        if generation != Generation::Fis {
+                            row.decoded = Some(decoded);
+                        }
+                    }
+                    Err(err) => row.score = Score::failed(Outcome::InvalidPlan, format!("{err:#}")),
+                }
             }
             blocked = !row.score.outcome.passed();
         }
@@ -117,13 +158,27 @@ fn main() -> Result<ExitCode> {
             }
             return Ok(ExitCode::SUCCESS);
         }
+        Mode::Capabilities { app, generation } => {
+            ensure!(cli.case.is_none(), "--case does not apply to capabilities");
+            let value = match app {
+                App::Calendar => describe::<folio_calendar_profile::CalendarSchema>(generation),
+                App::Files => describe::<folio_files_profile::FilesSchema>(generation),
+            };
+            let json = serde_json::to_string_pretty(&value)?;
+            if let Some(path) = cli.json.filter(|p| p.as_os_str() != "-") {
+                fs::write(path, json + "\n")?;
+            } else {
+                println!("{json}");
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         Mode::Replay { file } => {
             let bytes = fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
             let capture: Capture = serde_json::from_slice(&bytes)?;
             capture.validate(&cases)?;
             Source::Replay(capture)
         }
-        Mode::Run { ollama } => Source::Live(ollama),
+        Mode::Run { ollama, generation } => Source::Live(ollama, generation),
     };
     let scenarios = selected
         .into_iter()
@@ -132,13 +187,15 @@ fn main() -> Result<ExitCode> {
             App::Files => evaluate::<folio_files_profile::FilesSchema>(s, &source),
         })
         .collect::<Result<Vec<_>>>()?;
+    let generation = source.generation();
     let (mode, model) = match source {
-        Source::Live(model) => ("ollama", Some(model)),
+        Source::Live(model, _) => ("ollama", Some(model)),
         Source::Replay(_) => ("replay", None),
     };
     let summary = Summary::collect(&scenarios);
     let report = Report {
         suite: VERSION,
+        generation,
         mode,
         model,
         summary,

@@ -14,6 +14,7 @@ pub struct Reply {
 pub struct Assistant {
     sequence: u64,
     pub model: Option<String>,
+    pub generation: folio_model::Mode,
     pending: Option<Request>,
 }
 impl Assistant {
@@ -29,7 +30,6 @@ impl Assistant {
     pub fn request<S: Schema>(
         &mut self,
         ui: &Interface<S>,
-        guide: &'static str,
         prompt: &str,
     ) -> Result<Box<dyn FnOnce() -> Reply + Send>> {
         let model = self.model.clone().context("No local model configured")?;
@@ -41,12 +41,14 @@ impl Assistant {
         self.pending = Some(ui.begin_request(ui.forms.stamp())?);
         let current = ui.assistant_source().map(str::to_owned);
         let message = prompt.to_owned();
+        let mode = self.generation;
+        let guide = mode.instructions::<S>();
         self.sequence += 1;
         let id = self.sequence;
         Ok(Box::new(move || Reply {
             id,
-            result: folio_ollama::generate(&model, &message, current.as_deref(), guide)
-                .map(|reply| reply.response),
+            result: folio_ollama::generate(&model, &message, current.as_deref(), &guide)
+                .and_then(|reply| mode.decode::<S>(&reply.response)),
         }))
     }
     /// Match the ticket before taking the pending request. A duplicate

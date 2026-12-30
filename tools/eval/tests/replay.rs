@@ -223,3 +223,63 @@ fn disallowed_remote_models_never_count_as_bad_fis() {
     assert_eq!(data["summary"]["fis_replies"], 0);
     assert!(data["summary"]["median_ms"].is_null());
 }
+
+#[test]
+fn plan_replay_recompiles_the_raw_reply_and_preserves_the_same_drafts() {
+    let mut input: Value = serde_json::from_str(include_str!("../reference-plan.json")).unwrap();
+    for mode in ["plan", "constrained"] {
+        input["generation"] = mode.into();
+        let mut result = report(&input, 0);
+        assert_eq!(result["generation"], mode);
+        assert_eq!(result["summary"]["passed"], 15);
+        assert_eq!(result["summary"]["expected_refusals"], 2);
+        for id in ["calendar.draft", "files.search"] {
+            assert_eq!(turn(&mut result, id, 1)["draft_preserved"], true);
+        }
+        let close = turn(&mut result, "files.search", 2);
+        assert_eq!(close["review"], true);
+        assert_eq!(close["decoded"], "@drop assistant;");
+        assert!(!result.to_string().contains("Private test draft"));
+
+        // A successful decoded proposal and score in a capture grant no authority.
+        turn(&mut result, "files.search", 0)["response"] =
+            r#"{"op":"show","panel":{"title":"Delete","button":"delete"}}"#.into();
+        let mut rejected = report(&result, 2);
+        let first = turn(&mut rejected, "files.search", 0);
+        assert_eq!(first["outcome"], "invalid_plan");
+        assert!(first.get("decoded").is_none());
+        assert_eq!(rejected["summary"]["invalid_plans"], 1);
+        assert_eq!(rejected["summary"]["blocked"], 2);
+        assert_eq!(rejected["summary"]["transport_errors"], 0);
+    }
+    input["generation"] = "other".into();
+    assert_eq!(replay(&input).status.code(), Some(1));
+}
+
+#[test]
+fn discovery_is_app_specific_and_offline() {
+    let inspect = |app, generation| {
+        let output = Command::new(BIN)
+            .args(["capabilities", app, "--generation", generation])
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let files = inspect("files", "constrained");
+    assert_eq!(files["capabilities"]["panel"]["parent"], "workspace");
+    assert_eq!(files["capabilities"]["limits"]["rows"], 10);
+    assert!(files["instructions"]["format"].is_object());
+    assert!(!files.to_string().contains("visibleEvents"));
+    let calendar = inspect("calendar", "fis");
+    assert!(calendar["instructions"].get("format").is_none());
+    assert!(
+        calendar["instructions"]["system"]
+            .as_str()
+            .unwrap()
+            .contains("$visibleEvents")
+    );
+    assert!(!calendar.to_string().contains("largest"));
+}

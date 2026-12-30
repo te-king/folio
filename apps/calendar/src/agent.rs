@@ -1,5 +1,3 @@
-pub use folio_calendar_profile::GUIDE;
-
 #[cfg(test)]
 mod tests {
     use crate::sheet::BASE;

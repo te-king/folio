@@ -304,7 +304,7 @@ impl Files {
             }
             Action::Submit => {
                 if let Overlay::Prompt(prompt, _) = &self.overlay {
-                    let cmd = self.assistant.request(&self.ui, sheet::GUIDE, prompt)?;
+                    let cmd = self.assistant.request(&self.ui, prompt)?;
                     self.overlay = Overlay::None;
                     return Ok(Command::Task(Box::new(move || Message::Model(cmd()))));
                 }
@@ -592,6 +592,7 @@ pub fn run() -> Result<()> {
         Files::new(&launch.base, source)?
     };
     app.assistant.model = launch.model.clone();
+    app.assistant.generation = launch.generation;
     if options.list {
         app.data.view = View::List;
     }

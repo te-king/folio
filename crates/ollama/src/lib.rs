@@ -5,32 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
 
-const CONTROLS: &str = r#"Use one panel#info in #workspace. Give each descendant a unique ID.
-When refining a task, preserve form and control IDs, field names, choices and actions.
-You can nest row and column (optional gap 0..24), text, metric, list, button, and form.
-Rows wrap automatically. Direct children of a row may set basis (preferred width 80..640) and grow (share of extra width 1..12, default 1).
-$items denotes the current visible collection. Here is an interactive search example:
-@layer assistant {
-  @component Submit(caption) {
-    button { label: %caption; action: submit; primary: true; }
-  }
-  @create panel#info in #workspace {
-    title: "Search";
-    form#search {
-      submit: filter;
-      input#term { name: query; label: "Contains"; placeholder: "Type a few letters"; }
-      row#actions {
-        button#clear { label: "Clear filter"; action: clearFilter; }
-        Submit#go { caption: "Search"; }
-      }
-    }
-    text#heading { value: "Matches"; heading: true; }
-    list#results { items: $items; limit: 4; }
-  }
-}
-Do not nest forms. A form needs a submit button. Optional action: reset; clears only the form.
-Only use the specified fields and actions. Use short text (48 characters maximum).
-Only #grid highlight may be overridden. Do not change or remove existing nodes."#;
+use folio_model::Instructions;
 
 /// Optional server measurements. Ollama reports its durations in nanoseconds.
 #[derive(Debug, Deserialize, Serialize)]
@@ -57,7 +32,7 @@ pub fn generate(
     model: &str,
     prompt: &str,
     current: Option<&str>,
-    guide: &str,
+    guide: &Instructions,
 ) -> Result<Generation> {
     request_at(11434, model, prompt, current.unwrap_or("none"), guide)
 }
@@ -67,7 +42,7 @@ fn request_at(
     model: &str,
     request: &str,
     current: &str,
-    guide: &str,
+    guide: &Instructions,
 ) -> Result<Generation> {
     ensure!(
         !model.trim().is_empty() && !model.to_ascii_lowercase().contains("cloud"),
@@ -79,13 +54,17 @@ fn request_at(
         .timeout_global(Some(Duration::from_secs(90)))
         .build()
         .into();
+    let mut payload = json!({
+        "model":model,"stream":false,"system":guide.system,
+        "prompt":format!("Current panel definition: {current}\nRequest: {request}"),
+        "options":{"temperature":0,"num_predict":1024}
+    });
+    if let Some(schema) = &guide.format {
+        payload["format"] = schema.clone();
+    }
     let mut reply = agent
         .post(format!("http://127.0.0.1:{port}/api/generate"))
-        .send_json(
-            json!({"model":model,"stream":false,"system":format!("{guide}\n{CONTROLS}"),
-        "prompt":format!("Current panel definition: {current}\nRequest: {request}"),
-        "options":{"temperature":0,"num_predict":1024}}),
-        )
+        .send_json(payload)
         .context("Local Ollama request failed. Check the server and installed model")?;
     let mut body: Generation = reply.body_mut().with_config().limit(65536).read_json()?;
     ensure!(body.done, "Incomplete Ollama reply");
@@ -105,54 +84,67 @@ mod tests {
             io::{BufRead, Read, Write},
             net::TcpListener,
         };
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        let port = listener.local_addr()?.port();
-        let worker = std::thread::spawn(move || {
-            let (mut client, _) = listener.accept().unwrap();
-            let mut r = std::io::BufReader::new(&client);
-            let mut size = 0;
-            let mut line = String::new();
-            r.read_line(&mut line).unwrap();
-            assert!(line.starts_with("POST /api/generate "));
-            loop {
-                line.clear();
+        for format in [None, Some(json!({"type":"object"}))] {
+            let expected = format.clone();
+            let listener = TcpListener::bind("127.0.0.1:0")?;
+            let port = listener.local_addr()?.port();
+            let worker = std::thread::spawn(move || {
+                let (mut client, _) = listener.accept().unwrap();
+                let mut r = std::io::BufReader::new(&client);
+                let mut size = 0;
+                let mut line = String::new();
                 r.read_line(&mut line).unwrap();
-                if line.trim().is_empty() {
-                    break;
+                assert!(line.starts_with("POST /api/generate "));
+                loop {
+                    line.clear();
+                    r.read_line(&mut line).unwrap();
+                    if line.trim().is_empty() {
+                        break;
+                    }
+                    if let Some(s) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        size = s.trim().parse().unwrap()
+                    }
                 }
-                if let Some(s) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                    size = s.trim().parse().unwrap()
-                }
-            }
-            let mut bytes = vec![0; size];
-            r.read_exact(&mut bytes).unwrap();
-            let payload: Value = serde_json::from_slice(&bytes).unwrap();
-            assert!(
-                payload["prompt"]
-                    .as_str()
-                    .unwrap()
-                    .contains("My next two events")
-            );
-            assert_eq!(payload["stream"], false);
-            assert_eq!(payload["options"]["temperature"], 0);
-            assert_eq!(payload["options"]["num_predict"], 1024);
-            assert_eq!(
-                payload["prompt"],
-                "Current panel definition: none\nRequest: My next two events"
-            );
-            let system = payload["system"].as_str().unwrap();
-            assert!(system.contains("FIS test") && system.contains("submit: filter"));
-            let body =
-                json!({"response":RESPONSE,"done":true,"eval_count":11, "total_duration":42})
-                    .to_string();
-            write!(client,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
-        });
-        let patch = request_at(port, "test", "My next two events", "none", "FIS test")?;
-        worker.join().unwrap();
-        assert_eq!(patch.response, RESPONSE);
-        assert_eq!(patch.stats.eval_count, Some(11));
-        assert_eq!(patch.stats.total_duration, Some(42));
-        assert_eq!(patch.stats.prompt_eval_count, None);
+                let mut bytes = vec![0; size];
+                r.read_exact(&mut bytes).unwrap();
+                let payload: Value = serde_json::from_slice(&bytes).unwrap();
+                assert!(
+                    payload["prompt"]
+                        .as_str()
+                        .unwrap()
+                        .contains("My next two events")
+                );
+                assert_eq!(payload["stream"], false);
+                assert_eq!(payload["options"]["temperature"], 0);
+                assert_eq!(payload["options"]["num_predict"], 1024);
+                assert_eq!(
+                    payload["prompt"],
+                    "Current panel definition: none\nRequest: My next two events"
+                );
+                let system = payload["system"].as_str().unwrap();
+                assert_eq!(system, "FIS test");
+                assert_eq!(payload.get("format"), expected.as_ref());
+                let body =
+                    json!({"response":RESPONSE,"done":true,"eval_count":11, "total_duration":42})
+                        .to_string();
+                write!(client,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+            });
+            let patch = request_at(
+                port,
+                "test",
+                "My next two events",
+                "none",
+                &Instructions {
+                    system: "FIS test".into(),
+                    format,
+                },
+            )?;
+            worker.join().unwrap();
+            assert_eq!(patch.response, RESPONSE);
+            assert_eq!(patch.stats.eval_count, Some(11));
+            assert_eq!(patch.stats.total_duration, Some(42));
+            assert_eq!(patch.stats.prompt_eval_count, None);
+        }
         Ok(())
     }
 }

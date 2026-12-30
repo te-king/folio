@@ -17,23 +17,6 @@ pub const COMPACT: &str = include_str!("../../fis/02-compact.fis");
 pub const RESTORE: &str = include_str!("../../fis/03-restore.fis");
 pub const LARGEST: &str = include_str!("../../fis/largest.fis");
 
-pub const GUIDE: &str = r#"Reply with a single complete FIS directive without Markdown.
-Return the entire layer each time. Use this grammar.
-@layer assistant {
-  #grid { highlight: $images; }
-  @create panel#info in #workspace { title: "Images"; }
-  @create metric#count in #info { label: "Images"; value: count($images); }
-  @create list#items in #info { items: $images; limit: 5; }
-}
-Feeds in the current filtered folder are $images (JPEG or PNG), $folders (subdirectories),
-$entries (all items), $largest (files by descending size). Choose one for list and count.
-The highlight is optional and only accepts $images or $folders. Omit metric or list if asked.
-You can change label, title and limit (1 to 10). To dismiss use @drop assistant;
-Button actions are grid, list and clearFilter. A form may submit filter with input named query
-and optionally choice#mode { name: view; label: "View"; options: [grid, list]; }
-You cannot see names, read files, change folders, or perform file operations.
-For unsupported requests return UNSUPPORTED."#;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Grid,

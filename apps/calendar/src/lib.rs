@@ -1,3 +1,4 @@
+#[cfg(test)]
 mod agent;
 mod model;
 mod sheet;
@@ -258,7 +259,7 @@ impl CalendarApp {
             }
             Action::Save => {
                 if let Overlay::Prompt(prompt, _) = &self.overlay {
-                    return match self.assistant.request(&self.ui, agent::GUIDE, prompt) {
+                    return match self.assistant.request(&self.ui, prompt) {
                         Ok(cmd) => {
                             self.overlay = Overlay::None;
                             Command::Task(cmd)
@@ -495,6 +496,7 @@ pub fn run() -> Result<()> {
     let date = options.date.unwrap_or_else(|| ZonedDateTime::now().date());
     let mut app = CalendarApp::new(&launch.base, date)?;
     app.assistant.model = launch.model.clone();
+    app.assistant.generation = launch.generation;
     launch.start(app, "Folio Calendar", CalendarApp::patch)
 }
 #[cfg(test)]

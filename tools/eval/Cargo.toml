@@ -6,6 +6,7 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
+folio-model.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true

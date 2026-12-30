@@ -1057,6 +1057,7 @@ dependencies = [
  "anyhow",
  "clap",
  "folio-fis",
+ "folio-model",
  "folio-ollama",
  "folio-runtime",
  "folio-ui",
@@ -1071,6 +1072,7 @@ dependencies = [
  "folio-calendar-profile",
  "folio-files-profile",
  "folio-fis",
+ "folio-model",
  "folio-ollama",
  "folio-runtime",
  "serde",
@@ -1111,10 +1113,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "folio-model"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "folio-calendar-profile",
+ "folio-files-profile",
+ "folio-runtime",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "folio-ollama"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "folio-model",
  "serde",
  "serde_json",
  "ureq",

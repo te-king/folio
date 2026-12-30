@@ -979,11 +979,9 @@ fn delayed_caption_change_preserves_the_active_editor() -> Result<()> {
     let mut a = app();
     a.assistant.model = Some("test".into());
     // Inject worker replies without invoking Ollama.
-    let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Add search")?;
+    let _ = a.assistant.request(&a.ui, "Add search")?;
     model_reply(&mut a, Ok(SEARCH_TASK.into()));
-    let _ = a
-        .assistant
-        .request(&a.ui, sheet::GUIDE, "Rename Search to Find")?;
+    let _ = a.assistant.request(&a.ui, "Rename Search to Find")?;
     press(&mut a, Key::Named(NamedKey::Tab));
     press(&mut a, Key::Character("draft".into()));
     a.input(Input::Edit(Edit::Move(NamedKey::ArrowLeft, true)));
@@ -1018,7 +1016,7 @@ fn delayed_dismissal_is_reviewed_without_stealing_input() -> Result<()> {
     a.assistant.model = Some("test".into());
     agent::apply(&mut a.ui, SEARCH_TASK)?;
     let mut c = Canvas::default();
-    let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Close search")?;
+    let _ = a.assistant.request(&a.ui, "Close search")?;
     press(&mut a, Key::Named(NamedKey::Tab));
     press(&mut a, Key::Character("draft".into()));
     model_reply(&mut a, Ok("@drop assistant;".into()));
@@ -1055,7 +1053,7 @@ fn delayed_dismissal_is_reviewed_without_stealing_input() -> Result<()> {
     assert_eq!(a.ui.forms.focused_id(), Some("term"));
     assert_eq!(a.ui.answer("term"), Some(Answer::Text("drafts".into())));
     // A subsequent, explicit acceptance retires the old task and its IDs.
-    let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Close search")?;
+    let _ = a.assistant.request(&a.ui, "Close search")?;
     model_reply(&mut a, Ok("@drop assistant;".into()));
     click(&mut a, &mut c, |x| matches!(x, Action::Ask));
     click(&mut a, &mut c, |x| matches!(x, Action::AcceptChange));
@@ -1080,14 +1078,14 @@ fn changed_layers_retire_a_pending_offer_and_invalid_replies_are_atomic() -> Res
     agent::apply(&mut a.ui, SEARCH_TASK)?;
     press(&mut a, Key::Named(NamedKey::Tab));
     press(&mut a, Key::Character("fern".into()));
-    let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Rename")?;
+    let _ = a.assistant.request(&a.ui, "Rename")?;
     model_reply(&mut a, Ok(SEARCH_TASK.replace("filter", "delete")));
     assert!(!a.notice.is_empty());
     assert_eq!(a.ui.revision, 1);
     assert!(!a.ui.has_offer());
     assert_eq!(a.ui.assistant_source(), Some(SEARCH_TASK));
     assert_eq!(a.ui.forms.focused_id(), Some("term"));
-    let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Close it")?;
+    let _ = a.assistant.request(&a.ui, "Close it")?;
     model_reply(&mut a, Ok("@drop assistant;".into()));
     a.perform(Action::Ask)?;
     assert!(matches!(a.overlay, Overlay::Review));
@@ -1098,7 +1096,7 @@ fn changed_layers_retire_a_pending_offer_and_invalid_replies_are_atomic() -> Res
     assert!(!a.ui.has_offer());
     a.ui.accept_change();
     assert_eq!(a.ui.layers(), "base → assistant → local");
-    let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Update title")?;
+    let _ = a.assistant.request(&a.ui, "Update title")?;
     model_reply(&mut a, Ok(SEARCH_TASK.replace("Search", "Find")));
     assert_eq!(a.ui.revision, 3);
     assert_eq!(
@@ -1123,9 +1121,7 @@ fn local_and_generated_caption_changes_keep_the_current_results_page() -> Result
     a.perform(Action::Page(1))?;
     a.patch(r#"@layer local { #total { label: "Images found"; } }"#)?;
     assert_eq!(a.ui.forms.page(), 1);
-    let _ = a
-        .assistant
-        .request(&a.ui, sheet::GUIDE, "Rename the title")?;
+    let _ = a.assistant.request(&a.ui, "Rename the title")?;
     model_reply(&mut a, Ok(images.replace("Images", "Photos")));
     assert_eq!(a.ui.forms.page(), 1);
     a.patch("@drop local;")?;
