@@ -87,3 +87,28 @@ fn frame_stream_on_complete_directives_only() {
         .is_err()
     );
 }
+
+#[test]
+fn revision_preserves_precedence_and_rechecks_dependants() -> anyhow::Result<()> {
+    let sheet = Sheet::new(ROOT)?
+        .with(FOCUS)?
+        .with(r#"@layer local { #tip { label: "Local"; } }"#)?;
+    let revised = sheet.revised(&FOCUS.replace("Focus", "Changed"))?;
+    assert_eq!(
+        revised.names().collect::<Vec<_>>(),
+        ["base", "focus", "local"]
+    );
+    assert_eq!(revised.tree, sheet.tree);
+    assert_eq!(
+        revised.through("focus")?.find("tip").unwrap().props["label"],
+        Value::Text("Changed".into())
+    );
+    for invalid in [ROOT, "@drop focus;", "@layer missing {}", "@layer focus {}"] {
+        assert!(sheet.revised(invalid).is_err());
+    }
+    assert_eq!(
+        sheet.through("focus")?.find("tip").unwrap().props["label"],
+        Value::Text("Focus".into())
+    );
+    Ok(())
+}

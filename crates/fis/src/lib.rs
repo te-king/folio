@@ -144,6 +144,8 @@ impl Tree {
 pub enum LayerError {
     #[error("expected base layer")]
     ExpectedBase,
+    #[error("expected a revision of an existing non-base layer")]
+    InvalidRevision,
     #[error("cannot drop base")]
     DropBase,
     #[error("unknown layer {0}")]
@@ -190,6 +192,34 @@ impl Sheet {
     pub fn names(&self) -> impl Iterator<Item = &str> {
         self.layers.iter().map(|l| l.0.as_str())
     }
+    /// Resolve a prefix without any masks or overrides from later layers.
+    pub fn through(&self, name: &str) -> Result<Tree> {
+        let index = self
+            .names()
+            .position(|n| n == name)
+            .ok_or_else(|| LayerError::Unknown(name.to_owned()))?;
+        Tree::resolve(&self.layers[..=index])
+    }
+
+    /// Replace a non-base layer in its original slot. Re-resolve all later
+    /// dependencies together. Ordinary `with` still rejects duplicate layers.
+    pub fn revised(&self, source: &str) -> Result<Self> {
+        let Patch::Layer(name, rules) = parse(source)? else {
+            bail!(LayerError::InvalidRevision)
+        };
+        ensure!(name != "base", LayerError::InvalidRevision);
+        let index = self
+            .names()
+            .position(|n| n == name)
+            .ok_or(LayerError::Unknown(name))?;
+        let mut layers = self.layers.clone();
+        layers[index].1 = rules;
+        Ok(Self {
+            tree: Tree::resolve(&layers)?,
+            layers,
+        })
+    }
+
     pub fn with(&self, source: &str) -> Result<Self> {
         let mut layers = self.layers.clone();
         match parse(source)? {
