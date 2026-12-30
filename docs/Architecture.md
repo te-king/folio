@@ -42,3 +42,13 @@ For asynchronous model requests, use `begin_request` and `resolve` with the curr
 cargo test --locked -p folio-calendar-profile -p folio-files-profile
 cargo tree --locked -p folio-files-profile --edges normal
 ```
+
+## Background work
+
+The [window host](../crates/ui/src/platform.rs) routes application-defined messages separately from input. A one-shot task returns the app's message type. A long-lived worker can use the sender provided by `App::connect`. Calendar receives model replies. Files distinguishes model replies from disk results. Each model reply has a request ID, so a duplicate reply cannot consume a more recent request.
+
+The [Files worker](../apps/files/src/reads.rs) handles live directory enumeration, metadata, sorting and small text reads. The app keeps one request in flight and one waiting slot. A newer request replaces the waiting one. It cannot interrupt an operating system read already in progress. Only the latest result can update the UI. The separate thumbnail queue still checks its own generation.
+
+[Browser](../apps/files/src/model.rs) plans navigation from the displayed snapshot. A successful matching result commits the destination, entries and history together. A failure leaves the last successful listing in place. A query typed during the read survives. Each committed listing gets a fresh snapshot ID, including refreshes at the same path. A text preview also checks the open entry before displaying a result.
+
+The demo and single-frame renders use the same publication logic with immediate reads. Live filtering of an already loaded folder still runs on the UI thread. [Worker tests](../apps/files/src/tests/reads.rs) hold real completions until the test chooses to deliver them, so they can cover stale results without timing assumptions.

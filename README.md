@@ -58,6 +58,8 @@ Use **Tab** to move through controls. Press **Enter** in a text field to submit 
 
 Type a query and try [changing the row widths live](docs/FIS.md#size-a-row). Taffy distributes the space, Parley measures the wrapped labels and the app keeps the draft. No screen-specific FIS rules are needed.
 
+When a panel changes size or switches between pagination and scrolling, Folio uses the first visible result to keep your place. The collection and each panel list have independent accessible targets for the same item. See [input and reading position](docs/Layout.md#reading-position).
+
 The [retained panel tree](docs/Layout.md#retained-panel-layout) keeps measurements across frames. In the same session, paste these directives one at a time. The longer button label wraps where needed, and dropping the layer restores its original size.
 
 ```css
@@ -95,7 +97,7 @@ The [Files base sheet](apps/files/fis/files.fis) starts with an in-memory sample
 
 Click a folder to enter it. Select a file, then click again or press Enter for a preview. JPEG and PNG thumbnails load on a worker in the interactive client. Image input is capped at 16 MiB and 8192 pixels per dimension, with a decoder allocation budget. Small UTF-8 text files up to 256 KiB show an excerpt. Other formats show an icon and metadata. No file is launched, moved, edited or deleted. Search filters names in the current view, without scanning subfolders.
 
-Disk browsing uses Linux `openat2` (kernel 5.6 or newer) relative to the selected directory. It skips hidden names, symlinks and special files, and blocks traversal outside the root and into nested mounts. Folder enumeration and text reads are synchronous. Very large or slow directories may pause the UI. F5 reloads the current directory.
+Disk browsing uses Linux `openat2` (kernel 5.6 or newer) relative to the selected directory. It skips hidden names, symlinks and special files, and blocks traversal outside the root and into nested mounts. In a live window, Files loads the initial listing, folder changes, refreshes and text previews on a bounded worker. You can keep working while it reads. The latest requested destination wins. A failed read keeps the previous directory, selection and history. F5 reloads the current directory and keeps its filter. Snapshots and `--once` read synchronously so the first frame has its data. See [background work](docs/Architecture.md#background-work).
 
 | Key | Action |
 | --- | --- |

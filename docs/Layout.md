@@ -17,9 +17,17 @@ Each interface retains one measured Taffy tree for its active FIS panel. Paintin
 
 The [input router](../crates/components/src/input.rs) uses three scopes. In the workspace, focused form controls receive keys and text edits. Files search takes keyboard input inline while the visible form can still receive an accessibility focus request. A modal hides background controls and replaces the accessibility tree with a named dialog inside the window. Each native editor lives inside its owning view. Leaving the view drops the session, including any IME composition, selection and text node ID.
 
-Pointer hits resolve in reverse paint order. A native accessibility click resolves against the exact registered rectangle. The same command rule controls when the apps invalidate hit regions and when the platform schedules their replacement. A title-bar drag keeps the last frame's targets live. A redraw or background task invalidates them until the next frame.
+Pointer hits resolve in reverse paint order. Native AccessKit clicks use the node ID to select a typed action in the displayed frame. Two controls can have identical bounds. A dialog replaces both maps. File actions carry the directory snapshot and entry index. Calendar actions carry an event ID or a civil time slot. Removed or replaced items cannot redirect a queued action to a different item.
 
-The window host filters Enter auto-repeat and preserves repeated typing, cursor motion and deletion. Calendar marks a form proposal as pending until it draws the review dialog. A second key event in the same batch cannot save the event. The app still validates the title and checks for scheduling conflicts at confirmation.
+The last frame stays interactive during a window drag and during FIS changes proven to affect only button emphasis or input placeholder text. The proof compares resolved nodes, order, layer ownership, uninterrupted lifetimes and app-declared chrome switches. Structural updates and modal transitions clear the old targets immediately. Other changes conservatively wait for a fresh frame.
+
+The window host filters Enter auto-repeat and preserves repeated typing, cursor motion and deletion. Calendar assigns a token to each form proposal. The active window acknowledges that token after submitting the frame for presentation. Offscreen rendering and a token from a different review cannot unlock Save. Saving then requires fresh input. The app still validates the title and checks for scheduling conflicts at confirmation.
+
+## Reading position
+
+The [panel presenter](../crates/components/src/chrome/flow.rs) remembers an item within a particular FIS list. A page turn or wheel gesture chooses a new anchor. Resizing a page recomputes the page containing that item. In scrolling mode the presenter applies the change in the row's position to the scroll offset. An unchanged row leaves the exact offset alone. A focused field can take precedence when it needs to be revealed.
+
+Try the Files Images panel at 360 × 480. Go to the second image, expand the window until all images fit, then shrink it again. The second image stays visible. Adding a help line can change the panel to a scrolling layout. Removing that line restores pagination with the same item in view. Shorter lists clamp to the available range. Dropping the list's layer retires its anchor and accessible occurrences.
 
 ## Retained panel layout
 
@@ -81,7 +89,7 @@ These figures come from paired optimized runs on one development machine. The ca
 
 | Finding | Next step | Acceptance check |
 |---|---|---|
-| FIS controls have layer-scoped identities. Native buttons currently use role, label and occurrence across consecutive frames. | Give dynamic native rows durable model identities before adding live directory watches or calendar synchronization. | Reordering same-named items preserves the intended target. A request for a removed row has no effect. |
+| A new directory snapshot retires all previous file targets. Calendar IDs last for one session. | Before adding filesystem watches or calendar sync, define when a provider can establish continuity across snapshots. | A verified move keeps its identity and an unrelated replacement cannot inherit it. |
 | Each requested frame rebuilds the scene and semantic nodes. Label shaping is cached. The host sends a full tree when accessibility is active. | Profile sheet resolution, layout, tree construction and GPU submission separately. Include a large folder and repeated FIS edits. | Compare frame times and allocations on a hardware GPU with accessibility enabled and disabled. |
 
 ## Verification boundary
