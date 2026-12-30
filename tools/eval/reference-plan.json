@@ -6,10 +6,10 @@
       "id": "files.largest",
       "turns": [
         {
-          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Largest\",\"list\":{\"feed\":\"largest\",\"limit\":3}}}"
+          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Largest\",\"button\":null,\"count\":null,\"form\":null,\"highlight\":null,\"list\":{\"feed\":\"largest\",\"limit\":3}}}"
         },
         {
-          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Largest\",\"list\":{\"feed\":\"largest\",\"limit\":1}}}"
+          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Largest\",\"button\":null,\"count\":null,\"form\":null,\"highlight\":null,\"list\":{\"feed\":\"largest\",\"limit\":1}}}"
         },
         {
           "response": "{\"op\":\"dismiss\"}"
@@ -20,10 +20,10 @@
       "id": "files.images",
       "turns": [
         {
-          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Pictures\",\"highlight\":\"images\",\"count\":\"images\",\"list\":{\"feed\":\"images\",\"limit\":5}}}"
+          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Pictures\",\"button\":null,\"count\":\"images\",\"form\":null,\"highlight\":\"images\",\"list\":{\"feed\":\"images\",\"limit\":5}}}"
         },
         {
-          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Pictures\",\"highlight\":\"images\",\"list\":{\"feed\":\"images\",\"limit\":5}}}"
+          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Pictures\",\"button\":null,\"count\":null,\"form\":null,\"highlight\":\"images\",\"list\":{\"feed\":\"images\",\"limit\":5}}}"
         }
       ]
     },
@@ -31,10 +31,10 @@
       "id": "files.search",
       "turns": [
         {
-          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Search\",\"form\":{\"action\":\"filter\",\"caption\":\"Search\"}}}"
+          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Search\",\"button\":null,\"count\":null,\"form\":{\"action\":\"filter\",\"caption\":\"Search\"},\"highlight\":null,\"list\":null}}"
         },
         {
-          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Search\",\"form\":{\"action\":\"filter\",\"caption\":\"Find\"}}}"
+          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Search\",\"button\":null,\"count\":null,\"form\":{\"action\":\"filter\",\"caption\":\"Find\"},\"highlight\":null,\"list\":null}}"
         },
         {
           "response": "{\"op\":\"dismiss\"}"
@@ -53,10 +53,10 @@
       "id": "calendar.focus",
       "turns": [
         {
-          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Focus\",\"highlight\":\"gaps\",\"count\":\"gaps\",\"list\":{\"feed\":\"gaps\",\"limit\":3}}}"
+          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Focus\",\"button\":null,\"count\":\"gaps\",\"form\":null,\"highlight\":\"gaps\",\"list\":{\"feed\":\"gaps\",\"limit\":3}}}"
         },
         {
-          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Focus\",\"highlight\":\"gaps\",\"count\":\"gaps\"}}"
+          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Focus\",\"button\":null,\"count\":\"gaps\",\"form\":null,\"highlight\":\"gaps\",\"list\":null}}"
         }
       ]
     },
@@ -64,7 +64,7 @@
       "id": "calendar.agenda",
       "turns": [
         {
-          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Coming up\",\"list\":{\"feed\":\"visibleEvents\",\"limit\":2}}}"
+          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Coming up\",\"button\":null,\"count\":null,\"form\":null,\"highlight\":null,\"list\":{\"feed\":\"visibleEvents\",\"limit\":2}}}"
         }
       ]
     },
@@ -72,10 +72,10 @@
       "id": "calendar.draft",
       "turns": [
         {
-          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Meeting\",\"form\":{\"action\":\"draft\",\"caption\":\"Review\"},\"list\":{\"feed\":\"gaps\",\"limit\":3}}}"
+          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Meeting\",\"button\":null,\"count\":null,\"form\":{\"action\":\"draft\",\"caption\":\"Review\"},\"highlight\":null,\"list\":{\"feed\":\"gaps\",\"limit\":3}}}"
         },
         {
-          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Meeting\",\"form\":{\"action\":\"draft\",\"caption\":\"Review\"}}}"
+          "response": "{\"op\":\"show\",\"panel\":{\"title\":\"Meeting\",\"button\":null,\"count\":null,\"form\":{\"action\":\"draft\",\"caption\":\"Review\"},\"highlight\":null,\"list\":null}}"
         }
       ]
     },

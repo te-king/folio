@@ -22,7 +22,7 @@ jobs:
       - name: Check that app profiles stay headless
         run: |
           cargo tree --locked --edges normal --prefix none -p folio-calendar-profile -p folio-files-profile > "$RUNNER_TEMP/profiles.txt"
-          if grep -E '^(folio-ui|folio-components|winit|vello|wgpu|clap|ureq) ' "$RUNNER_TEMP/profiles.txt"; then
+          if grep -E '^(folio-model|folio-ollama|folio-ui|folio-components|winit|vello|wgpu|clap|ureq) ' "$RUNNER_TEMP/profiles.txt"; then
             echo 'Application profiles must be usable without GUI, CLI or Ollama dependencies.'
             exit 1
           fi
@@ -34,6 +34,7 @@ jobs:
             exit 1
           fi
           cargo run --locked -p folio-eval -- replay tools/eval/reference.json
+          cargo run --locked -p folio-eval -- replay tools/eval/reference-plan.json
       - run: cargo test --locked
       - name: Test local model protocol on loopback
         run: cargo test --locked -p folio-ollama loopback_protocol -- --ignored

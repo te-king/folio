@@ -3,7 +3,7 @@
 use crate::{guide, quoted};
 use anyhow::{Context, Result, ensure};
 use folio_runtime::{HIGHLIGHT_TARGET, MAX_LABEL, MAX_LIST_ROWS, PANEL_ID, PANEL_PARENT, Schema};
-use serde::{Deserialize, Deserializer};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fmt::Write;
 
@@ -19,21 +19,11 @@ enum Plan {
 #[serde(deny_unknown_fields)]
 struct Panel {
     title: String,
-    #[serde(default, deserialize_with = "present")]
     highlight: Option<String>,
-    #[serde(default, deserialize_with = "present")]
     count: Option<String>,
-    #[serde(default, deserialize_with = "present")]
     list: Option<List>,
-    #[serde(default, deserialize_with = "present")]
     form: Option<Form>,
-    #[serde(default, deserialize_with = "present")]
     button: Option<String>,
-}
-
-// Optional keys may be omitted. Explicit null is outside the wire schema.
-fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Option<T>, D::Error> {
-    T::deserialize(d).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -90,12 +80,21 @@ pub(super) fn schema<S: Schema>() -> Value {
     if !actions(false).is_empty() && caps.components.contains(&"button") {
         props["button"] = json!({"type":"string","enum":actions(false)});
     }
+    // The wire grammar asks for an explicit decision for every supported
+    // slot. In captures and unconstrained plans, absence also means unused.
+    let mut required = vec!["title".to_owned()];
+    for (name, schema) in props.as_object_mut().unwrap() {
+        if name != "title" {
+            required.push(name.clone());
+            *schema = json!({"anyOf":[{"type":"null"},schema]});
+        }
+    }
     json!({"oneOf":[
         {"type":"object","additionalProperties":false,"required":["op"],
          "properties":{"op":{"type":"string","enum":["unsupported","dismiss"]}}},
         {"type":"object","additionalProperties":false,"required":["op","panel"],
          "properties":{"op":{"const":"show"},"panel":{"type":"object","additionalProperties":false,
-         "required":["title"],"properties":props}}}
+         "required":required,"properties":props}}}
     ]})
 }
 

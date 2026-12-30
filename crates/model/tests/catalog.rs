@@ -11,21 +11,7 @@ fn exercise<S: Schema>(base: &str) -> Result<()> {
     assert!(guide.format.is_none());
     let text = &guide.system;
     let start = text.find("@layer").unwrap();
-    let example = &text[start..text.find("\nLabels up to").unwrap()];
-    runtime.propose(example)?;
-    let metric = text.lines().find(|s| s.starts_with("metric#")).unwrap();
-    let highlight = text
-        .split_once("before @create: ")
-        .unwrap()
-        .1
-        .split_once(" Allowed:")
-        .unwrap()
-        .0;
-    runtime.propose(
-        &example
-            .replace("@create", &format!("{highlight} @create"))
-            .replace("list#", &format!("{metric} list#")),
-    )?;
+    runtime.propose(&text[start..text.find("\nHighlight only").unwrap()])?;
     let plan = Mode::Plan.instructions::<S>();
     let constrained = Mode::Constrained.instructions::<S>();
     assert!(plan.format.is_none());
@@ -33,7 +19,25 @@ fn exercise<S: Schema>(base: &str) -> Result<()> {
     runtime.propose(&Mode::Constrained.decode::<S>(example)?)?;
     assert_eq!(plan.system, constrained.system);
     let schema = constrained.format.unwrap();
-    let keys = &schema["oneOf"][1]["properties"]["panel"]["properties"];
+    let panel_schema = &schema["oneOf"][1]["properties"]["panel"];
+    let keys = &panel_schema["properties"];
+    let sample: serde_json::Value = serde_json::from_str(example)?;
+    assert_eq!(
+        panel_schema["required"].as_array().unwrap().len(),
+        keys.as_object().unwrap().len()
+    );
+    for name in keys.as_object().unwrap().keys() {
+        assert!(sample["panel"].get(name).is_some());
+        assert!(
+            panel_schema["required"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(name))
+        );
+        if name != "title" {
+            assert_eq!(keys[name]["anyOf"][0]["type"], "null");
+        }
+    }
     let vocab = catalog::<S>();
     assert_eq!(vocab["app"], S::CAPABILITIES.app);
     let show = |panel| {
@@ -45,7 +49,7 @@ fn exercise<S: Schema>(base: &str) -> Result<()> {
         let name = spec.name;
         assert!(text.contains(&format!("${name}")));
         assert!(
-            keys["count"]["enum"]
+            keys["count"]["anyOf"][1]["enum"]
                 .as_array()
                 .unwrap()
                 .contains(&json!(name))
@@ -59,7 +63,7 @@ fn exercise<S: Schema>(base: &str) -> Result<()> {
             spec.highlight
         );
         assert_eq!(
-            keys["highlight"]["enum"]
+            keys["highlight"]["anyOf"][1]["enum"]
                 .as_array()
                 .unwrap()
                 .contains(&json!(name)),
@@ -69,6 +73,12 @@ fn exercise<S: Schema>(base: &str) -> Result<()> {
     for spec in S::CAPABILITIES.actions {
         let name = spec.name;
         assert!(text.contains(name));
+        let choices = if spec.fields.is_some() {
+            &keys["form"]["anyOf"][1]["properties"]["action"]["enum"]
+        } else {
+            &keys["button"]["anyOf"][1]["enum"]
+        };
+        assert!(choices.as_array().unwrap().contains(&json!(name)));
         if spec.fields.is_some() {
             // Compile the exact examples with every optional field to catch ID collisions.
             let prefix = format!("form#{name} ");
@@ -106,7 +116,7 @@ fn schema_conformance_is_never_trusted() {
         r#"{"op":"unsupported","command":"save"}"#,
         r#"{"op":"unsupported","op":"dismiss"}"#,
         r#"{"op":"dismiss"} {}"#,
-        r#"{"op":"show","panel":{"title":"x","count":null}}"#,
+        r#"{"op":"show","panel":{"title":"x","count":false}}"#,
         r#"{"op":"show","panel":{"title":"x","count":"gaps"}}"#,
         r#"{"op":"show","panel":{"title":"x","highlight":"largest"}}"#,
         r#"{"op":"show","panel":{"title":"x","button":"filter"}}"#,
