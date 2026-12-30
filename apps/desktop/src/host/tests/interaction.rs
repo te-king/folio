@@ -337,6 +337,7 @@ fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
     let binding = c.state.binding(app).unwrap();
     assert_eq!(binding.snapshot.values(), original);
     assert!(binding.undo.is_none());
+    assert!(binding.notice.is_none());
     let proof = &binding.snapshot.collections[1].items[0];
     assert_eq!(proof.label, "1 · Field notes");
     assert!(proof.detail.as_ref().unwrap().contains("104 sheets"));
@@ -387,7 +388,13 @@ fn native_change(
 fn interaction_native_selection_updates_without_moving_focus() -> Result<()> {
     use folio_interaction::Value;
     let mut c = inspect_client("examples/print-studio", &[], "app")?;
+    let surface = c.dom.get_element_by_id("wayland-0-0").unwrap();
+    c.click("[data-action='increase:copies']");
     c.click("#wayland-0-0");
+    assert!(
+        c.dom.get_hover_node_id().is_none(),
+        "Wayland took the pointer but the panel is still hovered"
+    );
     // Alt+C activates GTK's Cover mnemonic through the native Wayland seat.
     let cover = [(56, true), (46, true), (46, false), (56, false)];
     for expected in [vec!["pages"], vec!["cover", "pages"]] {
@@ -398,6 +405,33 @@ fn interaction_native_selection_updates_without_moving_focus() -> Result<()> {
             Value::Selection(expected.into_iter().map(String::from).collect()),
         );
     }
+    let notice = c.dom.query_selector(".refresh-notice").unwrap().unwrap();
+    let text = c.dom.get_node(notice).unwrap().text_content();
+    assert!(text.contains("Cleared edits to copies."));
+    for private in ["13", "Cover", "pages", "Field notes"] {
+        assert!(!text.contains(private));
+    }
+    for (width, height) in [(390, 844), (1280, 800)] {
+        c.dom
+            .set_viewport(Viewport::new(width, height, 1., ColorScheme::Light));
+        c.resize_desktop();
+        let pixels = render(&mut c.dom, width, height);
+        let bounds = c.rect(".refresh-notice");
+        assert!(bounds.height > 0. && bounds.x >= 0. && bounds.x + bounds.width <= width as f64);
+        assert_eq!(c.dom.get_element_by_id("wayland-0-0"), Some(surface));
+        // Compare both DOMs against the same guest buffer, even if GTK
+        // has queued a later frame on the compositor thread.
+        let mut fresh = parse(&view::page(&c.state), width, height);
+        c.session.as_ref().unwrap().bind(&mut fresh, FIRST);
+        assert!(
+            pixels == render(&mut fresh, width, height),
+            "Live refresh diverged at {width}"
+        );
+    }
+    c.click("[data-action=dismiss-update]");
+    assert!(c.dom.query_selector(".refresh-notice").unwrap().is_none());
+    assert!(c.state.popup(App::Guest(FIRST)));
+    assert_eq!(c.dom.get_element_by_id("wayland-0-0"), Some(surface));
     Ok(())
 }
 
@@ -406,6 +440,14 @@ fn interaction_native_selection_updates_without_moving_focus() -> Result<()> {
 fn interaction_accessible_slider_updates_without_moving_focus() -> Result<()> {
     use folio_interaction::Value;
     let mut c = inspect_client("examples/print-studio", &[], LIVE_ATSPI)?;
+    // The native change will match this draft through the AT-SPI adapter.
+    c.click("[data-action='increase:value1']");
+    assert!(
+        c.dom
+            .query_selector("[data-action=preview-change]")
+            .unwrap()
+            .is_some()
+    );
     c.click("#wayland-0-0");
     // Alt+O focuses Copies, then the arrow keys edit the native GTK slider.
     native_change(
@@ -420,6 +462,13 @@ fn interaction_accessible_slider_updates_without_moving_focus() -> Result<()> {
         ],
         "value1",
         Value::Integer(13),
+    );
+    assert!(c.dom.query_selector(".refresh-notice").unwrap().is_none());
+    assert!(
+        c.dom
+            .query_selector("[data-action=preview-change]")
+            .unwrap()
+            .is_none()
     );
     native_change(
         &mut c,

@@ -1,6 +1,7 @@
 //! Use the real framed stream and worker, including idle notification and EOF.
 use super::*;
 mod model;
+mod notice;
 use folio_interaction::{EVENT_ID, Envelope, Kind, VERSION};
 use std::io::Write;
 
@@ -83,6 +84,11 @@ fn updating_an_inactive_panel_preserves_layout_focus_and_other_dialogs() -> Resu
     assert!(matches!(d.dialog, Some(Dialog::Ask)));
     assert!(!d.binding(owner).unwrap().stale);
     assert!(d.binding(owner).unwrap().undo.is_none());
+    assert!(d.error.is_none());
+    d.panel_command(owner, "dismiss-update", "")?;
+    assert!(matches!(d.dialog, Some(Dialog::Ask)));
+    let notice = d.binding(owner).unwrap().notice.as_ref().unwrap();
+    assert_eq!(notice.discarded, ["a1"]);
     drop(socket);
     next(&mut d)?;
     assert!(d.layer(owner).is_none() && d.windows.lookup(Content::Tool(owner)).is_none());
@@ -261,6 +267,7 @@ fn change_during_apply_waits_for_the_receipt_and_never_retries_the_write() -> Re
     exchange(&mut d, &socket, live("second", 18)?)?;
     let b = d.binding(owner).unwrap();
     assert!(!b.stale && b.undo.is_none());
+    assert_eq!(b.notice.as_ref().unwrap().discarded, ["a1"]);
     assert_eq!(d.layer(owner).unwrap().values.get("a1"), Some(18));
     assert!(d.plugins[&owner].busy.is_none());
     Ok(())
@@ -535,8 +542,7 @@ fn model_review_source_switch_rechecks_the_inspection() -> Result<()> {
 #[test]
 fn draft_review_tracks_only_edits_and_never_resurrects_omitted_inputs() -> Result<()> {
     let (mut d, owner, socket) = setup()?;
-    let snapshot: Snapshot =
-        serde_json::from_str(include_str!("../../../../../../examples/interaction.json"))?;
+    let snapshot = print_studio()?;
     let initial = snapshot.values();
     d.inspect(owner)?;
     exchange(&mut d, &socket, Reply::Snapshot(snapshot))?;
@@ -599,8 +605,7 @@ fn draft_review_tracks_only_edits_and_never_resurrects_omitted_inputs() -> Resul
 #[test]
 fn read_only_fields_cannot_become_drafts() -> Result<()> {
     let (mut d, owner, socket) = setup()?;
-    let mut snapshot: Snapshot =
-        serde_json::from_str(include_str!("../../../../../../examples/interaction.json"))?;
+    let mut snapshot = print_studio()?;
     snapshot.actions.clear();
     for p in &mut snapshot.properties {
         p.readonly = true;

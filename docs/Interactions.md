@@ -18,6 +18,8 @@ On Debian or Ubuntu, install `python3-gi gir1.2-gtk-3.0` for [Print Studio](../e
 
 In the direct app example, click inside Print Studio and press **Alt+C** to toggle Cover. Watch the selected sections change in the **Live** panel. Press the shortcut again to restore the original selection. You can also change the paper size or move the native slider.
 
+To try a conflicting edit, increase **Copies** in the Folio panel without applying it. Click inside Print Studio and press **Alt+C**. The panel returns to the app’s copy count and shows **App updated** with the field key `copies`. You can keep editing even while the notice is visible. A new edit still needs review before it can reach the app.
+
 With the accessibility adapter, click inside Print Studio, press **Alt+O** to focus Copies and use the right arrow. Check that the **Live** panel shows 13 and the slider retains keyboard focus. Press the left arrow to return to 12. For manual **Refresh** only, use `--plugin 1=./plugins/folio-atspi`.
 
 Increase Copies. The native slider stays at 12 until you select **Review changes** and then **Apply in app**. Try **Review undo** to put it back. This example never prints anything.
@@ -129,6 +131,8 @@ For a provider in another language, the exchange after inspection looks like thi
 2. Reject writes based on the invalidated revision. On `refresh`, verify the revision, private target identity and current permissions, then read the latest state. Return a fresh revision with the same schema or an error. A change of target or grants requires explicit inspection. Successful writes include their own readback, so suppress signals caused by that write.
 3. Folio cancels stale reviews and resets drafts and undo while retaining the validated layout and keyboard focus. A confirmed write still awaits its receipt and is never retried automatically. A changed selection or updated row membership is allowed within the same collection definitions.
 4. Dismissing a panel stops further refreshes. One last revision-only notice may arrive and is ignored. A late refresh cannot reopen a panel. A disconnect, malformed frame, duplicate notice or wrong revision revokes the channel. The app keeps running. Reopen it to reconnect.
+
+After a successful live refresh, the panel lists the keys of edits whose values were lost, including any reset local calculator inputs. A draft that matches the incoming value needs no warning. The panel also reports expired undo. The notice contains no values, labels or row IDs. Dismissing it leaves the subscription and any newer edits intact.
 
 Live updates require a host that understands this extension. Providers using the original request/reply protocol can omit `live` and continue using explicit inspection.
 

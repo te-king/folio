@@ -1,9 +1,10 @@
 mod interaction;
 mod preview;
 use super::*;
-use crate::state::interaction::ChangeMode;
+use crate::state::interaction::{ChangeMode, RefreshNotice};
 use folio_files::storage::Kind;
 use folio_html::{Block, Feed};
+use std::sync::Arc;
 fn rows(s: &Desktop, app: App, feed: Feed, limit: usize) -> (usize, Vec<(String, String, String)>) {
     let c = &s.calendar;
     match feed {
@@ -84,6 +85,7 @@ pub enum PanelBlock {
     Heading(String, Presentation, bool),
     Widget(interaction::Widget),
     Context(String, Vec<String>),
+    Refresh(Arc<RefreshNotice>),
     Interaction {
         changed: bool,
         undo: bool,
@@ -125,6 +127,16 @@ impl PanelBlock {
             Self::Context(context, facts) => html! {div.provider{
                 strong{(context)}
                 @for fact in facts{small{(fact)}}
+            }},
+            Self::Refresh(notice) => html! {div.refresh-notice{
+                div role="status" aria-live="polite"{
+                    strong{"App updated"}
+                    @if !notice.discarded.is_empty(){
+                        span{"Cleared edits to "(notice.discarded.join(", "))"."}
+                    }
+                    @if notice.undo_lost{span{"Undo is no longer available."}}
+                }
+                button data-action="dismiss-update" aria-label="Dismiss update"{(dark("close"))}
             }},
             Self::Interaction {
                 changed,
@@ -264,6 +276,9 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
             format!("{}{status}", snapshot.context),
             snapshot.facts.clone(),
         ));
+        if let Some(notice) = &binding.notice {
+            blocks.push(PanelBlock::Refresh(notice.clone()));
+        }
     }
     let count = |feed| rows(s, app, feed, 0).0;
     for block in &p.blocks {

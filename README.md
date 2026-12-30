@@ -68,7 +68,7 @@ cargo run --locked -p folio-desktop -- --plugin 1=./plugins/folio-atspi-live --i
 cargo run --locked -p folio-desktop -- --plugin 1=app --inspect 1 --embed ./plugins/folio-calc --live
 ```
 
-Try [live updates](docs/Interactions.md#live-updates) by clicking inside Print Studio. With the app API, press **Alt+C** to toggle Cover. With the accessibility adapter, press **Alt+O** to focus Copies and use the left and right arrows. The panel follows changes while Print Studio keeps keyboard focus. A native change resets drafts and closes any stale review.
+Try [live updates](docs/Interactions.md#live-updates) by clicking inside Print Studio. With the app API, press **Alt+C** to toggle Cover. With the accessibility adapter, press **Alt+O** to focus Copies and use the left and right arrows. The panel follows changes while Print Studio keeps keyboard focus. A native change closes stale reviews. If a live update clears edits or undo, the affected panel explains what changed.
 
 In Print Studio, try **Create proof** after changing Copies to 13. Review the exact settings and choose **Run in app**. The app records an in-memory proof without sending a print job or updating its settings. [See the typed popup](previews/print-interaction.png) and [review dialog](previews/proof-review.png).
 

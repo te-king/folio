@@ -469,7 +469,7 @@ impl Document for Client {
         if self.state.dialog.is_none()
             && self.focused
             && let Some(session) = &mut self.session
-            && session.input(&self.dom, &event.data)
+            && session.input(&mut self.dom, &event.data)
         {
             if matches!(event.data, PointerDown(_)) {
                 self.update();

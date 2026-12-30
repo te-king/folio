@@ -337,6 +337,13 @@ impl Desktop {
         ) {
             self.current_inspection(app)?;
         }
+        if matches!(action, A::DismissUpdate) {
+            ensure!(from_panel, "Dismiss the update from its panel");
+            if let Some(binding) = self.layers.get_mut(&app).and_then(|l| l.binding.as_mut()) {
+                binding.notice = None;
+            }
+            return Ok(LayoutEffect::Unchanged);
+        }
         self.error = None;
         let target = app.owner();
         match action {

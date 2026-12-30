@@ -3,22 +3,38 @@
 use super::*;
 use folio_interaction::{Collection, Kind, Property, Value};
 
+/// A notification can race a confirmed write. Only the verified reply
+/// determines whether this is a background reset or a write receipt.
+pub(super) enum RevisionSource {
+    Refresh,
+    Receipt(Option<Values>),
+}
+
+/// Public field keys only. Never retain old values or selected rows.
+#[derive(PartialEq)]
+pub struct RefreshNotice {
+    pub discarded: Vec<String>,
+    pub undo_lost: bool,
+}
+
 pub struct Binding {
     /// Host request that issued this snapshot, independent of provider revision text.
     pub(in crate::state) issued_by: u64,
     pub snapshot: Snapshot,
     pub undo: Option<Values>,
+    pub notice: Option<Arc<RefreshNotice>>,
     // Only changed non-numeric inputs. The snapshot owns defaults, and
     // Layer::values owns all writable integers used by expressions.
     edits: Values,
     pub stale: bool,
 }
 impl Binding {
-    pub(super) fn new(issued_by: u64, snapshot: Snapshot, undo: Option<Values>) -> Self {
+    pub(super) fn new(issued_by: u64, snapshot: Snapshot) -> Self {
         Self {
             issued_by,
             snapshot,
-            undo,
+            undo: None,
+            notice: None,
             edits: Values::new(),
             stale: false,
         }
@@ -27,8 +43,39 @@ impl Binding {
         self.edits.keys().map(String::as_str)
     }
 
-    pub(in crate::state) fn retain_edits(&mut self, keys: &[String]) {
+    pub(in crate::state) fn adopt_layout(&mut self, keys: &[String]) {
         self.edits.retain(|key, _| keys.contains(key));
+        self.notice = None;
+    }
+
+    fn refresh_notice(&self, layer: &Layer, next: &Snapshot) -> Option<Arc<RefreshNotice>> {
+        let mut numbers = layer.number_edits().peekable();
+        let mut discarded = Vec::new();
+        // Don't assemble a private value map on clean updates. Local numbers
+        // have no app entry and always return to their layout defaults.
+        if !self.edits.is_empty() || numbers.peek().is_some() {
+            let incoming = next.values();
+            for (key, n) in numbers {
+                if incoming.get(key) != Some(&Value::Integer(n)) {
+                    discarded.push(key.to_owned());
+                }
+            }
+            for (key, value) in &self.edits {
+                if incoming.get(key) != Some(value) {
+                    discarded.push(key.clone());
+                }
+            }
+        }
+        let undo_lost = self.undo.is_some();
+        if discarded.is_empty() && !undo_lost {
+            // Another tick may arrive before the user returns to this panel.
+            self.notice.clone()
+        } else {
+            Some(Arc::new(RefreshNotice {
+                discarded,
+                undo_lost,
+            }))
+        }
     }
 
     pub fn property(&self, p: &Property) -> Value {
@@ -203,14 +250,26 @@ impl Desktop {
     }
     /// Keep the validated layout, expressions and focus. A fresh revision
     /// replaces all drafts. Only integer defaults live inside the panel.
-    pub(super) fn replace_binding(&mut self, app: App, binding: Binding) -> Result<()> {
+    pub(super) fn replace_binding(
+        &mut self,
+        app: App,
+        id: u64,
+        snapshot: Snapshot,
+        source: RevisionSource,
+    ) -> Result<()> {
         let layer = self.layers.get_mut(&app).context("Missing panel")?;
         let old = layer.binding.as_ref().context("Missing grant")?;
         ensure!(
-            old.snapshot.same_schema(&binding.snapshot)
-                && old.snapshot.revision != binding.snapshot.revision,
+            old.snapshot.same_schema(&snapshot) && old.snapshot.revision != snapshot.revision,
             "Target changed. Check the app and refresh"
         );
+        let mut binding = Binding::new(id, snapshot);
+        match source {
+            RevisionSource::Refresh => {
+                binding.notice = old.refresh_notice(layer, &binding.snapshot)
+            }
+            RevisionSource::Receipt(undo) => binding.undo = undo,
+        }
         for block in &mut layer.panel.blocks {
             if let folio_html::Block::BoundNumber(n) = block {
                 let property = binding

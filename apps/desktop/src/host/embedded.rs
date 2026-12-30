@@ -352,8 +352,11 @@ impl Session {
     pub fn hit(&self, dom: &BaseDocument, coords: PointerCoords) -> Option<WindowId> {
         self.point(dom, coords).map(|(id, _, _)| id)
     }
-    fn motion(&mut self, dom: &BaseDocument, coords: PointerCoords) -> Option<WindowId> {
+    fn motion(&mut self, dom: &mut BaseDocument, coords: PointerCoords) -> Option<WindowId> {
         if let Some((key, x, y)) = self.point(dom, coords) {
+            // Guest motion bypasses Blitz. Retire its last pointer position
+            // so a later layout cannot hover a control under the old point.
+            dom.clear_hover();
             if self.hovering != Some(key) {
                 self.leave();
             }
@@ -365,7 +368,7 @@ impl Session {
             None
         }
     }
-    pub fn input(&mut self, dom: &BaseDocument, event: &UiEventData) -> bool {
+    pub fn input(&mut self, dom: &mut BaseDocument, event: &UiEventData) -> bool {
         use UiEventData::*;
         match event {
             PointerMove(p) => self.motion(dom, p.coords).is_some(),

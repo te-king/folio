@@ -434,6 +434,10 @@ folio-window .panel.popup {
 
 .provider {display:flex;flex-direction:column;gap:4px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
 .provider strong {font-size:14px}
+.refresh-notice {display:flex;align-items:flex-start;gap:4px;margin-bottom:12px;padding:8px 6px 8px 12px;border-radius:10px;background:#fff1d9;color:#684716;font-size:13px}
+.refresh-notice div {display:flex;flex:1;min-width:0;flex-direction:column;gap:2px;overflow-wrap:anywhere}
+.refresh-notice button {flex-shrink:0;width:32px;height:32px}
+.refresh-notice svg {width:16px;height:16px}
 .provider-actions {margin-top:10px;margin-bottom:0}
 .provider-actions .primary {color:white;background:#5859a4}
 .modal > small {display:block;margin-bottom:8px;color:var(--muted)}

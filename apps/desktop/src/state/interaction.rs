@@ -3,7 +3,8 @@
 mod binding;
 mod live;
 use super::*;
-pub use binding::{Binding, Edit};
+use binding::RevisionSource;
+pub use binding::{Binding, Edit, RefreshNotice};
 use folio_interaction::{Connection, Reply, Request, Snapshot, Values};
 use std::{
     os::unix::net::UnixStream,
@@ -241,7 +242,7 @@ impl Desktop {
         match (job, reply) {
             (_, Reply::Error { message }) => bail!("{message}"),
             (Job::Inspect, Reply::Snapshot(snapshot)) => {
-                self.show_binding(app, Binding::new(id, snapshot, None))?
+                self.show_binding(app, Binding::new(id, snapshot))?
             }
             (
                 Job::Prepare(change),
@@ -286,7 +287,7 @@ impl Desktop {
                     }
                     _ => bail!("Unexpected receipt. Check the app and refresh"),
                 };
-                self.replace_binding(app, Binding::new(id, snapshot, undo))?;
+                self.replace_binding(app, id, snapshot, RevisionSource::Receipt(undo))?;
             }
             _ => bail!("Unexpected provider response"),
         }
@@ -364,6 +365,10 @@ mod tests {
         )?;
         let message = d.rx.recv_timeout(Duration::from_secs(2))?;
         d.receive(message).map(|_| ())
+    }
+
+    fn print_studio() -> serde_json::Result<Snapshot> {
+        serde_json::from_str(include_str!("../../../../examples/interaction.json"))
     }
 
     fn snapshot() -> Result<Reply> {
@@ -446,8 +451,7 @@ mod tests {
 
     #[test]
     fn documented_proof_layout_uses_the_example_apps_grants() -> Result<()> {
-        let snapshot: Snapshot =
-            serde_json::from_str(include_str!("../../../../examples/interaction.json"))?;
+        let snapshot = print_studio()?;
         let inspection = folio_html::Inspection::new(&snapshot)?;
         let panel = inspection
             .scope

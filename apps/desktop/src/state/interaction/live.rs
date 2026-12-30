@@ -99,7 +99,7 @@ impl Desktop {
         }
         let refreshed = match reply {
             Reply::Snapshot(snapshot) => {
-                self.replace_binding(app, Binding::new(id, snapshot, None))
+                self.replace_binding(app, id, snapshot, RevisionSource::Refresh)
             }
             _ => Err(anyhow::anyhow!("Live update unavailable")),
         };

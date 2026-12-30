@@ -146,7 +146,7 @@ impl Desktop {
                 && keeps_access
                 && let Some(mut current) = old.binding
             {
-                current.retain_edits(&change.drafts.kept);
+                current.adopt_layout(&change.drafts.kept);
                 binding = Some(current);
             }
         }
