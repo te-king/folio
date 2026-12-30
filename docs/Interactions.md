@@ -208,7 +208,9 @@ A model can arrange the granted elements in a fragment like [proof.html](../exam
 
 With `--model` enabled, inspect Print Studio first. Ask for a panel that puts project and paper first, with the proof action after its inputs. Only keys, widget kinds, argument names, the previous panel definition and the user request go into the model prompt. Folio keeps actual values, options, row IDs, contents, provider labels, facts, review notes and tokens local. Information you put in your own prompt is part of the request.
 
-Each grant may be referenced once. Declare every required input before the corresponding action button. The host supplies the widgets, button caption and argument values. Additional attributes, literal items, button contents, hidden arguments and arbitrary commands are rejected. Calculations can reference earlier writable integer inputs. Accepting a model panel never runs an action. An omitted field loses its draft. A panel with no grant references loses the binding. Open **App controls** again to start over.
+Each grant may be referenced once. Declare every required input before the corresponding action button. The host supplies the widgets, button caption and argument values. Additional attributes, literal items, button contents, hidden arguments and arbitrary commands are rejected. Calculations can reference earlier writable integer inputs. Accepting a model panel never runs an action. An omitted field loses its draft.
+
+**Review suggestion** explains whether applying the edit keeps access to the inspected controls. A panel with only local fields releases access, as does a dismissal. Cancelling the review leaves the current panel and access unchanged. Open **App controls** to inspect again after releasing access. See the [attendance example](HTML.md#mixing-app-and-local-numbers) for a panel with both kinds of input.
 
 To inspect the model's starting view offline, run `cargo run --locked -p folio-eval -- capabilities print-studio` or substitute `calc`. The [native evaluation suite](Evaluation.md#native-apps) checks edited panels, refused actions and loss of access with synthetic snapshots.
 

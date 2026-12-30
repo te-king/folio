@@ -101,10 +101,10 @@ fn proof_requires_exact_layout_and_all_action_arguments_before_the_button() -> R
         );
     }
     // REFUSE leaves the last accepted source and grant intact.
-    let (guide, prompt) = context.request(scenario.turns[3].prompt);
-    assert!(guide.system.contains("data-invoke=\"proof\""));
-    assert!(prompt.contains(compact));
-    assert!(!prompt.contains("REFUSE"));
+    let request = context.request(scenario.turns[3].prompt)?;
+    assert!(request.system.contains("data-invoke=\"proof\""));
+    assert!(request.prompt.contains(compact));
+    assert!(!request.prompt.contains("REFUSE"));
     Ok(())
 }
 
@@ -128,11 +128,11 @@ fn product_must_use_both_granted_inputs_even_when_a_literal_matches_today() -> R
                 .passed()
         );
     }
-    let (guide, prompt) = context.request("Restore the second input");
-    assert!(guide.system.contains("data-bind=\"b3\""));
-    assert!(!prompt.contains("b3"));
-    assert!(!guide.system.contains("380"));
-    assert!(!guide.system.contains("Ticket price"));
+    let request = context.request("Restore the second input")?;
+    assert!(request.system.contains("data-bind=\"b3\""));
+    assert!(!request.prompt.contains("b3"));
+    assert!(!request.system.contains("380"));
+    assert!(!request.system.contains("Ticket price"));
     Ok(())
 }
 
@@ -150,12 +150,12 @@ fn removing_the_last_binding_and_dismissing_both_release_access() -> Result<()> 
                     .passed()
             );
         }
-        let (guide, prompt) = context.request("Bring it back");
+        let request = context.request("Bring it back")?;
         assert_eq!(
-            guide.system,
+            request.system,
             folio_html::Capabilities::Local.instructions().system
         );
-        assert!(prompt.contains(if id == "native.release" {
+        assert!(request.prompt.contains(if id == "native.release" {
             "Ready"
         } else {
             "b2 * 75"
@@ -181,7 +181,7 @@ fn a_local_number_cannot_stand_in_for_a_released_cell() -> Result<()> {
         score::grade(&mut context, dismiss, "<aside hidden></aside>").outcome,
         Outcome::Pass
     );
-    assert!(context.request("New panel").1.contains("none"));
+    assert!(context.request("New panel")?.prompt.contains("none"));
     let turn = suite::ask(
         "Show b2",
         suite::Goal::Layout(&[native::Widget::Input("b2")]),
@@ -229,5 +229,14 @@ fn changing_the_multiplier_preserves_the_local_input_and_output() -> Result<()> 
         score::grade(&mut context, edit, &expected.replace("b2 * 75", "75 * b2")).outcome,
         Outcome::Pass
     );
+    Ok(())
+}
+
+#[test]
+fn replay_rejects_a_request_the_desktop_cannot_send() -> Result<()> {
+    let capture: Capture = serde_json::from_str(REFERENCE)?;
+    let mut scenario = case("native.proof");
+    scenario.turns[0].prompt = "  ";
+    assert!(evaluate(&scenario, &Source::Replay(capture)).is_err());
     Ok(())
 }

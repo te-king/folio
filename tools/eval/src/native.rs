@@ -1,6 +1,5 @@
 //! Synthetic native windows. The oracle describes the requested layout,
 //! independently of both the demo snapshot and captured model responses.
-use crate::context::Context;
 use crate::suite::{App, Goal, Scenario, Turn, ask};
 use folio_html::{Block, Expression};
 
@@ -22,19 +21,12 @@ pub enum Widget {
 }
 
 impl Widget {
-    pub fn matches(&self, block: &Block, context: &Context) -> bool {
-        let granted = block
-            .binding_name()
-            .is_some_and(|name| context.is_granted(name));
+    pub fn matches(&self, block: &Block) -> bool {
         match (self, block) {
-            (Self::Input(key), Block::Number(n)) if granted => n.name == *key,
+            (Self::Input(key), Block::BoundNumber(n)) => n.name == *key,
             (Self::Input(key), Block::Property(name))
             | (Self::Collection(key), Block::Collection(name))
-            | (Self::Action(key), Block::Invoke(name))
-                if granted =>
-            {
-                name == key
-            }
+            | (Self::Action(key), Block::Invoke(name)) => name == key,
             (Self::Paragraph(key), Block::Paragraph(name)) => name == key,
             (
                 Self::LocalNumber {
@@ -46,7 +38,7 @@ impl Widget {
                     initial,
                 },
                 Block::Number(n),
-            ) if !granted => {
+            ) => {
                 n.name == *name
                     && n.label == *label
                     && n.min == *min

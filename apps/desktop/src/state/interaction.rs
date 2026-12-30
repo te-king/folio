@@ -402,7 +402,8 @@ mod tests {
         assert!(crate::view::page(&d).contains("Secret &lt;img&gt;"));
         let html = "<aside aria-label='Forecast'><input data-bind='a1'><output data-calc='a1 * 2'>Double</output></aside>";
         assert!(
-            d.parse_proposal(App::Guest(WindowId::first(1)), html)
+            d.panel_scope(App::Guest(WindowId::first(1)))
+                .parse(html)
                 .is_err()
         );
         d.command(owner, "ask", "")?;
@@ -436,7 +437,7 @@ mod tests {
         assert!(d.panel_command(owner, "restore-change", "").is_err());
         assert!(
             d.begin_generation("Restore the old input")?
-                .guide
+                .request
                 .system
                 .contains("Local calculator only")
         );
@@ -447,11 +448,11 @@ mod tests {
     fn documented_proof_layout_uses_the_example_apps_grants() -> Result<()> {
         let snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../examples/interaction.json"))?;
-        snapshot.validate()?;
-        let grants = folio_html::Grant::from_snapshot(&snapshot);
-        let panel =
-            folio_html::parse_granted(include_str!("../../../../examples/proof.html"), &grants)?
-                .context("Expected a proof panel")?;
+        let inspection = folio_html::Inspection::new(&snapshot)?;
+        let panel = inspection
+            .scope
+            .parse(include_str!("../../../../examples/proof.html"))?
+            .context("Expected a proof panel")?;
         let names: Vec<_> = panel
             .blocks
             .iter()
@@ -483,9 +484,8 @@ mod tests {
         }"#,
         )?;
         exchange(&mut d, &socket, reply)?;
-        let binding = d.binding(owner).unwrap();
         let source = &d.layer(owner).unwrap().source;
-        let instructions = folio_html::Instructions::for_grants(&binding.grants());
+        let instructions = d.panel_scope(owner).instructions();
         for private in ["private", "Private", "Full colour", "Proof preview"] {
             assert!(!instructions.system.contains(private));
             assert!(!source.contains(private));
@@ -497,7 +497,8 @@ mod tests {
         d.panel_command(owner, "pick:pages:0", "")?;
         let html = r#"<aside aria-label="Proof"><ol data-bind="pages"></ol><button data-invoke="proof"></button></aside>"#;
         assert!(
-            d.parse_proposal(App::Guest(WindowId::first(1)), html)
+            d.panel_scope(App::Guest(WindowId::first(1)))
+                .parse(html)
                 .is_err()
         );
         d.command(owner, "ask", "")?;

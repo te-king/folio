@@ -68,9 +68,9 @@ impl Inbox {
             let result = client
                 .generate(
                     model,
-                    &job.prompt,
-                    &job.guide.system,
-                    job.guide.format.as_ref(),
+                    &job.request.prompt,
+                    &job.request.system,
+                    job.request.format.as_ref(),
                 )
                 .map(|reply| reply.response);
             if self.finish() {
@@ -146,7 +146,7 @@ fn finishing_a_retired_turn_preserves_only_the_latest_retry() -> Result<()> {
     }
     assert!(!inbox.finish());
     let (latest, _) = inbox.next(0).unwrap();
-    assert!(latest.prompt.contains("Latest"));
+    assert!(latest.request.prompt.contains("Latest"));
     inbox.replace(Slot::Stopped);
     assert!(!inbox.finish());
     assert!(inbox.next(0).is_none());

@@ -462,8 +462,7 @@ fn interaction_native_selection_invalidates_generation_and_allows_retry() -> Res
     c.dom.resolve_at_time_origin();
     c.click(".ask");
     let fresh = c.state.begin_generation("Only show the sections")?;
-    assert_eq!(old.prompt, fresh.prompt);
-    assert_eq!(old.guide.system, fresh.guide.system);
+    assert_eq!(old.request, fresh.request);
     old.complete(Ok("<aside hidden></aside>".into()));
     if c.state.poll() {
         c.update();
@@ -475,6 +474,18 @@ fn interaction_native_selection_invalidates_generation_and_allows_retry() -> Res
     c.update();
     c.dom.resolve_at_time_origin();
     assert!(matches!(c.state.dialog, Some(Dialog::Review(_))));
+    let surface = c.dom.get_element_by_id("wayland-0-0").unwrap();
+    for (width, height) in [(390, 844), (1280, 800)] {
+        c.dom
+            .set_viewport(Viewport::new(width, height, 1., ColorScheme::Light));
+        c.resize_desktop();
+        c.dom.resolve_at_time_origin();
+        let notice = c.rect(".modal > small");
+        let apply = c.rect("[data-action=accept]");
+        assert!(notice.height > 0. && notice.x >= 0. && notice.x + notice.width <= width as f64);
+        assert!(notice.y + notice.height <= apply.y && apply.y + apply.height <= height as f64);
+        assert_eq!(c.dom.get_element_by_id("wayland-0-0"), Some(surface));
+    }
     c.click("[data-action=accept]");
     assert_eq!(c.state.layer(owner).unwrap().source, source);
     assert_eq!(c.state.binding(owner).unwrap().draft["sections"], sections);

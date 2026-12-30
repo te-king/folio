@@ -69,6 +69,7 @@ fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
             score: Score::new(Outcome::Blocked),
         };
         if !blocked {
+            let request = context.request(turn.prompt)?;
             match source {
                 Source::Replay(capture) => {
                     row.response = Some(capture.answer(scenario.id, i)?.to_owned())
@@ -81,13 +82,12 @@ fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
                         scenario.turns.len(),
                         turn.prompt
                     );
-                    let (instructions, prompt) = context.request(turn.prompt);
                     let start = Instant::now();
                     let result = folio_ollama::Client::default().generate(
                         model,
-                        &prompt,
-                        &instructions.system,
-                        instructions.format.as_ref(),
+                        &request.prompt,
+                        &request.system,
+                        request.format.as_ref(),
                     );
                     row.elapsed_ms = Some(start.elapsed().as_millis() as u64);
                     match result {
@@ -127,8 +127,8 @@ fn main() -> Result<ExitCode> {
             );
             let context = context::Context::new(app)?;
             let mut value = serde_json::json!({
-                "collections": context.collections(),
-                "instructions": context.instructions().system,
+                "collections": context.scope.collections(),
+                "instructions": context.scope.instructions().system,
             });
             if let Some(current) = context.current {
                 value["current"] = current.into();

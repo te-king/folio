@@ -59,7 +59,7 @@ fn prepared() -> Reply {
 fn updating_an_inactive_panel_preserves_layout_focus_and_other_dialogs() -> Result<()> {
     let (mut d, owner, socket) = inspected()?;
     let source = "<aside aria-label='Totals'><input data-bind='a1'><output data-calc='a1 * 2'>Total</output></aside>";
-    d.accept_proposal(owner, source.into(), d.parse_proposal(owner, source)?);
+    d.accept_proposal(owner, source.into(), d.panel_scope(owner).parse(source)?);
     d.panel_command(owner, "detach", "")?;
     d.panel_command(owner, "increase:a1", "")?;
     d.windows.activate(App::Calendar.owner());
@@ -372,8 +372,8 @@ fn an_old_reply_cannot_replace_a_new_request_after_refresh_or_reinspection() -> 
             assert!(d.layer(owner).is_none());
             d.command(owner, "ask", "")?;
             let local = d.begin_generation("New panel")?;
-            assert!(!local.guide.system.contains("data-bind"));
-            assert!(!local.prompt.contains("a1"));
+            assert!(!local.request.system.contains("data-bind"));
+            assert!(!local.request.prompt.contains("a1"));
             d.command(owner, "cancel", "")?;
             d.inspect(owner)?;
         }
@@ -384,8 +384,7 @@ fn an_old_reply_cannot_replace_a_new_request_after_refresh_or_reinspection() -> 
         d.command(owner, "ask", "")?;
         let current = d.begin_generation("Show only the cell")?;
         // The private revision and value changed, but the model's view did not.
-        assert_eq!(old.prompt, current.prompt);
-        assert_eq!(old.guide.system, current.guide.system);
+        assert_eq!(old.request, current.request);
         old.complete(Ok("<aside hidden></aside>".into()));
         assert!(!d.poll());
         assert!(d.generating() && matches!(d.dialog, Some(Dialog::Ask)));
@@ -414,5 +413,86 @@ fn unrelated_native_updates_leave_a_builtin_model_request_intact() -> Result<()>
     d.command(App::Calendar, "accept", "")?;
     assert_eq!(d.layer(App::Calendar).unwrap().source, AGENDA);
     assert_eq!(d.layer(owner).unwrap().values.get("a1"), Some(19));
+    Ok(())
+}
+
+#[test]
+fn removing_the_last_app_input_keeps_only_the_local_calculator() -> Result<()> {
+    const MIXED: &str = include_str!("../../../../../../examples/attendance.html");
+    const LOCAL: &str = r#"<aside aria-label="Estimate"><label>Shows<input type="number" name="shows" min="1" max="10" step="1" value="2"></label></aside>"#;
+    let (mut d, owner, socket) = setup()?;
+    let snapshot: Snapshot = serde_json::from_str(include_str!(
+        "../../../../../../examples/calc-interaction.json"
+    ))?;
+    d.inspect(owner)?;
+    exchange(&mut d, &socket, Reply::Snapshot(snapshot))?;
+    d.command(owner, "ask", "")?;
+    d.begin_generation("Add a local multiplier")?
+        .complete(Ok(MIXED.into()));
+    next(&mut d)?;
+    assert!(crate::view::page(&d).contains("Folio will keep access to the inspected controls."));
+    d.command(owner, "accept", "")?;
+    d.panel_command(owner, "increase:shows", "")?;
+    d.panel_command(owner, "increase:b2", "")?;
+    let layer = d.layer(owner).unwrap();
+    assert!(layer.panel.has_binding("b2"));
+    assert!(!layer.panel.has_binding("shows"));
+    assert_eq!(layer.values.get("shows"), Some(3));
+    let Some(folio_html::Block::Calculation(total, _)) = layer.panel.blocks.last() else {
+        bail!("Expected a total")
+    };
+    assert_eq!(total.evaluate(&layer.values, &|_| 0), Some(381 * 3));
+    let proposed = layer.binding.as_ref().unwrap().proposed(layer);
+    assert_eq!(proposed.len(), 2);
+    assert_eq!(proposed["b2"], folio_interaction::Value::Integer(381));
+    assert_eq!(proposed["b3"], folio_interaction::Value::Integer(55));
+    assert!(!proposed.contains_key("shows"));
+
+    d.command(owner, "ask", "")?;
+    let edit = d.begin_generation("Keep only the multiplier")?;
+    assert_eq!(
+        edit.request.prompt,
+        format!("Current panel definition: {MIXED}\nRequest: Keep only the multiplier")
+    );
+    edit.complete(Ok(LOCAL.into()));
+    next(&mut d)?;
+    assert!(crate::view::page(&d).contains("Folio will give up access to the inspected controls."));
+    assert!(d.binding(owner).is_some());
+    d.command(owner, "accept", "")?;
+    assert!(d.binding(owner).is_none());
+    assert_eq!(d.layer(owner).unwrap().values.get("shows"), Some(3));
+    notify(&mut d, &socket, "calc-demo-r1")?;
+    assert!(d.plugins[&owner].busy.is_none());
+
+    d.command(owner, "ask", "")?;
+    let retry = d.begin_generation("Bring back the app cell")?;
+    assert!(!retry.request.system.contains("data-bind"));
+    assert!(!retry.request.prompt.contains("b2"));
+    retry.complete(Ok(MIXED.into()));
+    assert!(next(&mut d).is_err());
+    assert_eq!(d.layer(owner).unwrap().source, LOCAL);
+    assert!(d.binding(owner).is_none());
+    Ok(())
+}
+
+#[test]
+fn reviewing_dismissal_explains_access_without_releasing_it_on_cancel() -> Result<()> {
+    let (mut d, owner, _socket) = inspected()?;
+    d.command(owner, "ask", "")?;
+    d.begin_generation("Dismiss")?
+        .complete(Ok("<aside hidden></aside>".into()));
+    next(&mut d)?;
+    let page = crate::view::page(&d);
+    assert!(page.contains("Dismiss the current panel?"));
+    assert!(page.contains("Folio will give up access to the inspected controls."));
+    d.command(owner, "cancel", "")?;
+    assert!(d.binding(owner).is_some());
+
+    d.command(App::Calendar, "ask", "")?;
+    d.begin_generation("Agenda")?.complete(Ok(AGENDA.into()));
+    next(&mut d)?;
+    let page = crate::view::page(&d);
+    assert!(page.contains("Replace the current panel?"));
+    assert!(!page.contains("access to the inspected controls"));
     Ok(())
 }

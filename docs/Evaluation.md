@@ -34,6 +34,8 @@ cargo run --locked -p folio-eval -- replay target/native-run.json --case native.
 
 The initial fragment and guide expose binding keys, widget kinds and action requirements. Labels, values, constraints, row IDs, options, metrics and revision tokens stay local. The evaluator assumes each correct edit is accepted. Keeping any binding retains the inspection, so an omitted control can return. Removing the last binding or dismissing the panel switches subsequent prompts to the local calculator profile. An expected `REFUSE` leaves the last accepted source and grants intact.
 
+Both live runs and offline replay build each attempted request with the desktop's `PanelScope`. Requests must contain non-whitespace text and fit in 1,024 UTF-8 bytes. The same scope distinguishes `REFUSE` from dismissal and validates each proposed fragment. The scorer compares typed blocks against the expected result. A local number called `b2` cannot satisfy a request for the inspected cell, even when its value happens to match.
+
 ## Interpreting results
 
 Use `--case ID` to select one conversation. Replay reads the suite version from the capture and rejects conflicting `--suite` arguments. Both reference files contain hand-authored HTML and refusal responses. Their pass rates measure fixture consistency. Use a live model run to measure generation.

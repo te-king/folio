@@ -1,7 +1,6 @@
 //! Translate provider data into host-owned widgets. Numeric inputs still use
 //! the panel expression engine. Other drafts stay local to this binding.
 use super::*;
-use folio_html::Grant;
 use folio_interaction::{Kind, Value};
 
 pub struct Binding {
@@ -22,9 +21,6 @@ impl Binding {
             draft,
             stale: false,
         }
-    }
-    pub fn grants(&self) -> Vec<Grant> {
-        Grant::from_snapshot(&self.snapshot)
     }
     pub fn proposed(&self, layer: &Layer) -> Values {
         let mut values = self.snapshot.values();
@@ -179,7 +175,7 @@ impl Desktop {
             "Target changed. Check the app and refresh"
         );
         for block in &mut layer.panel.blocks {
-            if let folio_html::Block::Number(n) = block
+            if let folio_html::Block::BoundNumber(n) = block
                 && let Some(Value::Integer(value)) = binding.draft.get(&n.name)
             {
                 n.initial = *value;
@@ -188,13 +184,6 @@ impl Desktop {
         layer.values = folio_html::Values::new(&layer.panel, None);
         layer.binding = Some(binding);
         Ok(())
-    }
-    pub(in crate::state) fn parse_proposal(&self, app: App, html: &str) -> Result<Option<Panel>> {
-        if let Some(binding) = self.binding(app) {
-            folio_html::parse_granted(html, &binding.grants())
-        } else {
-            folio_html::parse(app.capabilities(), html)
-        }
     }
     pub(in crate::state) fn accept_proposal(
         &mut self,
@@ -206,7 +195,7 @@ impl Desktop {
         self.publish(app, src, panel, PanelUpdate::Edit);
         if let Some(layer) = self.layers.get_mut(&app)
             && let Some(mut binding) = binding
-            && layer.panel.uses_grants(binding.snapshot.binding_names())
+            && layer.panel.uses_grants()
         {
             // A removed draft must never reappear as a hidden proposed edit.
             for (name, value) in binding.snapshot.values() {

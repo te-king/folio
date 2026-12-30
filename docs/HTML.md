@@ -98,6 +98,12 @@ After inspecting a [registered plugin](Interactions.md), a generated panel for t
 
 The host supplies the labels, bounds, steps and starting values. A binding takes no other attributes. Unknown names, duplicate inputs, local fields shadowing grants, forms and action attributes are rejected. Expressions can reference earlier fields. A local `--panel` file has no grants. The model only proposes the layout. Applying changes to the app uses a separate review.
 
+### Mixing app and local numbers
+
+The [attendance example](../examples/attendance.html) uses the [Calc snapshot](../examples/calc-interaction.json). Ask Folio to multiply attendance in B2 by a local number of shows. At the starting values, 380 people across two shows gives a total of 760. Increasing **Shows** to three changes the total to 1,140 without editing the spreadsheet.
+
+The parser creates a `BoundNumber` for `data-bind="b2"` and a local `Number` for `name="shows"`. Both work in calculations. Only the bound input can propose an edit to the app. Approving a follow-up that keeps just **Shows** preserves its draft and ends access to Calc. To restore B2, inspect the app again.
+
 ### Typed bindings and actions
 
 `<input data-bind="job">` can render a text, boolean, choice or integer property. The property schema decides which widget appears. `<ol data-bind="sections"></ol>` displays a collection and its optional selection. `<button data-invoke="proof"></button>` places the provider's reviewed action. Each referenced grant must belong to the current snapshot. Declare all the action's inputs earlier in the fragment. The host resolves opaque IDs, labels, values and constraints. Only writable integer inputs can feed arithmetic.

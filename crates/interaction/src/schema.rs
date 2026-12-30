@@ -269,11 +269,6 @@ impl Snapshot {
             .chain(self.actions.iter().map(|a| (&a.name, &a.label)))
     }
 
-    /// All property, collection and action keys in inspection order.
-    pub fn binding_names(&self) -> impl Iterator<Item = &str> {
-        self.bindings().map(|(key, _)| key.as_str())
-    }
-
     pub fn validate(&self) -> Result<()> {
         ensure!(
             text(&self.title, 48) && text(&self.context, 128) && text(&self.revision, 128),

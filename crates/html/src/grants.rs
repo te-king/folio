@@ -1,6 +1,6 @@
 //! Only provider keys enter model-facing HTML. The host keeps values, labels,
 //! row IDs and review tokens out of the source definition.
-use super::{Block, Instructions, Number, Panel, bindings};
+use super::{Block, Instructions, Number, Panel, PanelScope, bindings};
 use anyhow::{Context, Result, ensure};
 use folio_interaction::{Kind, SelectionMode, Snapshot};
 use std::collections::HashSet;
@@ -95,7 +95,7 @@ impl Grant {
 /// A newly inspected native panel. Only `source` is model-visible. The
 /// rendered panel includes private labels, values and provider metrics.
 pub struct Inspection {
-    pub grants: Vec<Grant>,
+    pub scope: PanelScope,
     pub source: String,
     pub panel: Panel,
 }
@@ -112,13 +112,14 @@ impl Inspection {
             source.push_str(&grant.markup());
         }
         source.push_str("</aside>");
-        let mut panel = super::parse_granted(&source, &grants)?.context("Missing panel")?;
+        let scope = PanelScope::Inspected(grants);
+        let mut panel = scope.parse(&source)?.context("Missing panel")?;
         panel.title.clone_from(&snapshot.title);
         for metric in &snapshot.metrics {
             panel.add_local_metric(&metric.expression, metric.label.clone())?;
         }
         Ok(Self {
-            grants,
+            scope,
             source,
             panel,
         })
@@ -126,9 +127,8 @@ impl Inspection {
 }
 impl Panel {
     /// A replacement without a granted widget releases access to the app.
-    /// Local number fields also have names, so check membership explicitly.
-    pub fn uses_grants<'a>(&self, mut names: impl Iterator<Item = &'a str>) -> bool {
-        names.any(|key| self.has_binding(key))
+    pub fn uses_grants(&self) -> bool {
+        self.blocks.iter().any(|b| b.binding_name().is_some())
     }
 
     pub fn has_binding(&self, key: &str) -> bool {
@@ -138,7 +138,7 @@ impl Panel {
 impl Block {
     pub fn binding_name(&self) -> Option<&str> {
         match self {
-            Self::Number(n) => Some(&n.name),
+            Self::BoundNumber(n) => Some(&n.name),
             Self::Property(key) | Self::Collection(key) | Self::Invoke(key) => Some(key),
             _ => None,
         }
@@ -161,7 +161,9 @@ impl Instructions {
             };
             system.push_str(&format!("{} ({hint})\n", grant.markup()));
         }
-        system.push_str(r#"You may add one short <p>Note</p>. Removing every binding ends app access. Use earlier integer fields in <output data-calc="NAME * 2">Double</output> or <p data-if="NAME > 50">Large</p>. Integer + - * / and comparisons only. No scripts, links, styles or Markdown. Return <aside hidden></aside> to dismiss or REFUSE for unsupported requests."#);
+        system.push_str(r#"You may add one short <p>Note</p>. Removing every binding ends app access.
+For a local number use a new name outside the bindings, e.g. <label>Factor<input type="number" name="factor" min="1" max="10" step="1" value="2"></label>. Local numbers cannot supply action inputs.
+Use earlier integer fields in <output data-calc="NAME * 2">Double</output> or <p data-if="NAME > 50">Large</p>. Integer + - * / and comparisons only. No scripts, links, styles or Markdown. Return <aside hidden></aside> to dismiss or REFUSE for unsupported requests."#);
         Self {
             system,
             format: None,

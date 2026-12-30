@@ -2,6 +2,7 @@
 //! asynchronous generation and user review. Only the prompt and guide go
 //! to Ollama. Neither provider revisions nor private drafts are needed.
 use super::*;
+use folio_html::{Grant, ModelReply, ModelRequest, PanelScope};
 mod worker;
 pub(super) use worker::Worker;
 
@@ -25,6 +26,7 @@ impl Target {
 
 pub(super) struct Pending {
     id: u64,
+    scope: PanelScope,
     target: Target,
 }
 
@@ -34,10 +36,15 @@ pub struct Review {
     pub panel: Option<Panel>,
 }
 
+impl Review {
+    pub fn has_inspection(&self) -> bool {
+        self.target.inspection.is_some()
+    }
+}
+
 pub(crate) struct Generation {
     pub(super) id: u64,
-    pub prompt: String,
-    pub guide: folio_html::Instructions,
+    pub request: ModelRequest,
     owner: App,
     tx: mpsc::Sender<Message>,
     wake: Arc<AtomicWaker>,
@@ -55,30 +62,29 @@ impl Desktop {
         self.pending.is_some()
     }
 
+    pub(super) fn panel_scope(&self, app: App) -> PanelScope {
+        match self.binding(app) {
+            Some(binding) => PanelScope::Inspected(Grant::from_snapshot(&binding.snapshot)),
+            None => PanelScope::Profile(app.capabilities()),
+        }
+    }
+
     pub(crate) fn begin_generation(&mut self, prompt: &str) -> Result<Generation> {
         ensure!(!self.generating(), "Waiting for a response");
-        ensure!(
-            !prompt.trim().is_empty() && prompt.len() <= 1024,
-            "Enter a short request"
-        );
         let owner = self.context;
         let target = Target {
             owner,
             inspection: self.current_inspection(owner)?,
         };
-        let guide = match self.binding(owner) {
-            Some(binding) => folio_html::Instructions::for_grants(&binding.grants()),
-            _ => owner.capabilities().instructions(),
-        };
-        let prompt = folio_html::prompt(prompt, self.layer(owner).map(|l| l.source.as_str()));
+        let scope = self.panel_scope(owner);
+        let request = scope.request(prompt, self.layer(owner).map(|l| l.source.as_str()))?;
         self.revision += 1;
         let id = self.revision;
-        self.pending = Some(Pending { id, target });
+        self.pending = Some(Pending { id, target, scope });
         Ok(Generation {
             id,
             owner,
-            guide,
-            prompt,
+            request,
             tx: self.tx.clone(),
             wake: self.wake.clone(),
         })
@@ -128,11 +134,9 @@ impl Desktop {
             return Err(error);
         }
         let source = result?;
-        ensure!(
-            source != "REFUSE",
-            "This request is outside the available controls"
-        );
-        let panel = self.parse_proposal(owner, &source)?;
+        let ModelReply::Edit(panel) = pending.scope.parse_reply(&source)? else {
+            bail!("This request is outside the available controls")
+        };
         self.dialog = Some(Dialog::Review(Review {
             target: pending.target,
             source,

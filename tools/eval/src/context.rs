@@ -2,12 +2,11 @@
 //! Native values stay in the local grants used by the production parser.
 use crate::suite::App;
 use anyhow::Result;
-use folio_html::{Capabilities, Grant, Inspection, Instructions, Panel};
+use folio_html::{Capabilities, Inspection, ModelRequest, Panel, PanelScope};
 use folio_interaction::Snapshot;
 
 pub struct Context {
-    pub profile: Capabilities,
-    grants: Option<Vec<Grant>>,
+    pub scope: PanelScope,
     pub current: Option<String>,
 }
 
@@ -24,67 +23,28 @@ impl Context {
             }
         };
         Ok(Self {
-            profile,
-            grants: None,
+            scope: PanelScope::Profile(profile),
             current: None,
         })
     }
 
     fn inspect(fixture: &str) -> Result<Self> {
         let snapshot: Snapshot = serde_json::from_str(fixture)?;
-        let Inspection { grants, source, .. } = Inspection::new(&snapshot)?;
+        let Inspection { scope, source, .. } = Inspection::new(&snapshot)?;
         Ok(Self {
-            profile: Capabilities::Local,
-            grants: Some(grants),
+            scope,
             current: Some(source),
         })
     }
 
-    pub fn is_granted(&self, key: &str) -> bool {
-        self.grants
-            .as_ref()
-            .is_some_and(|grants| grants.iter().any(|g| g.name() == key))
-    }
-
-    pub fn collections(&self) -> Vec<&str> {
-        match &self.grants {
-            Some(grants) => grants
-                .iter()
-                .filter_map(|g| match g {
-                    Grant::Collection { name, .. } => Some(name.as_str()),
-                    _ => None,
-                })
-                .collect(),
-            None => self.profile.feeds().iter().map(|(name, _)| *name).collect(),
-        }
-    }
-
-    pub fn instructions(&self) -> Instructions {
-        match &self.grants {
-            Some(grants) => Instructions::for_grants(grants),
-            None => self.profile.instructions(),
-        }
-    }
-
-    pub fn request(&self, prompt: &str) -> (Instructions, String) {
-        (
-            self.instructions(),
-            folio_html::prompt(prompt, self.current.as_deref()),
-        )
-    }
-
-    pub fn parse(&self, source: &str) -> Result<Option<Panel>> {
-        match &self.grants {
-            Some(grants) => folio_html::parse_granted(source, grants),
-            None => folio_html::parse(self.profile, source),
-        }
+    pub fn request(&self, prompt: &str) -> Result<ModelRequest> {
+        self.scope.request(prompt, self.current.as_deref())
     }
 
     pub fn accept(&mut self, source: &str, panel: Option<&Panel>) {
-        if let Some(grants) = &self.grants
-            && !panel.is_some_and(|p| p.uses_grants(grants.iter().map(Grant::name)))
+        if matches!(self.scope, PanelScope::Inspected(_)) && !panel.is_some_and(Panel::uses_grants)
         {
-            self.grants = None;
+            self.scope = PanelScope::Profile(Capabilities::Local);
         }
         self.current = panel.map(|_| source.to_owned());
     }
@@ -116,14 +76,11 @@ mod tests {
         fixture["metrics"] = json!([{"label":"Private metric", "expression":"copies * 93"}]);
 
         let other = Context::inspect(&fixture.to_string())?;
-        let (guide, prompt) = baseline.request("Show the inputs");
-        let (other_guide, other_prompt) = other.request("Show the inputs");
-        assert_eq!(guide.system, other_guide.system);
-        assert_eq!(guide.format, other_guide.format);
-        assert_eq!(prompt, other_prompt);
-        assert!(prompt.contains("data-invoke=\"proof\""));
-        assert!(guide.system.contains("multiple selection"));
-        assert_eq!(other.collections(), ["sections", "proofs"]);
+        let request = baseline.request("Show the inputs")?;
+        assert_eq!(request, other.request("Show the inputs")?);
+        assert!(request.prompt.contains("data-invoke=\"proof\""));
+        assert!(request.system.contains("multiple selection"));
+        assert_eq!(other.scope.collections(), ["sections", "proofs"]);
         Ok(())
     }
 

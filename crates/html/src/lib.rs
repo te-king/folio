@@ -2,10 +2,12 @@
 //! error recovery, then let the host render only typed, app-scoped content.
 mod bindings;
 mod grants;
+mod model;
 use anyhow::{Context, Result, bail, ensure};
 pub use bindings::{Expression, Number, Values};
 pub use grants::{Grant, Inspection};
 use html5ever::tokenizer::{BufferQueue, StartTag, Token, TokenSink, TokenSinkResult, Tokenizer};
+pub use model::{ModelReply, ModelRequest, PanelScope};
 use std::{cell::RefCell, collections::BTreeMap};
 
 pub const MAX_ROWS: usize = 10;
@@ -60,7 +62,10 @@ impl Capabilities {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Block {
     Paragraph(String),
+    /// A local field declared by the fragment.
     Number(Number),
+    /// A writable integer resolved from an explicit app binding.
+    BoundNumber(Number),
     Property(String),
     Collection(String),
     Invoke(String),
@@ -111,10 +116,6 @@ impl Panel {
 pub struct Instructions {
     pub system: String,
     pub format: Option<serde_json::Value>,
-}
-pub fn prompt(request: &str, current: Option<&str>) -> String {
-    let current = current.unwrap_or("none");
-    format!("Current panel definition: {current}\nRequest: {request}")
 }
 impl Capabilities {
     pub fn instructions(self) -> Instructions {
@@ -305,7 +306,7 @@ fn parse_fragment(app: Capabilities, html: &str, grants: &[Grant]) -> Result<Opt
                     .find(|g| g.name() == key)
                     .context("No grant for this binding")?;
                 let block = match (tag.as_str(), grant) {
-                    ("input", Grant::Number(n)) => Block::Number(n.clone()),
+                    ("input", Grant::Number(n)) => Block::BoundNumber(n.clone()),
                     ("input", Grant::Property { .. }) => Block::Property(key.clone()),
                     ("ol", Grant::Collection { .. }) => {
                         f.close("ol")?;
@@ -538,6 +539,15 @@ mod local_tests {
 #[cfg(test)]
 mod binding_tests {
     use super::*;
+
+    #[test]
+    fn local_numbers_do_not_gain_app_access_by_name() -> Result<()> {
+        let local = r#"<aside aria-label="Local"><label>Price<input type="number" name="price" min="1" max="20" step="1" value="5"></label></aside>"#;
+        let panel = parse(Capabilities::Local, local)?.unwrap();
+        assert!(!panel.has_binding("price"));
+        assert_eq!(panel.blocks[0].binding_name(), None);
+        Ok(())
+    }
 
     #[test]
     fn bound_names_are_scoped_and_cannot_be_redeclared_or_reconfigured() -> Result<()> {

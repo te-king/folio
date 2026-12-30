@@ -277,7 +277,7 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
                 };
                 PanelBlock::Widget(widget)
             }
-            Block::Number(n) => PanelBlock::Number {
+            Block::Number(n) | Block::BoundNumber(n) => PanelBlock::Number {
                 label: n.label.clone(),
                 name: n.name.clone(),
                 value: layer.values.get(&n.name).unwrap(),
@@ -469,6 +469,13 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                 }
                 Dialog::Review(review)=>{
                     p{(if review.panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}
+                    @if review.has_inspection() {
+                        @if review.panel.as_ref().is_some_and(folio_html::Panel::uses_grants) {
+                            small{"Folio will keep access to the inspected controls. App changes still need approval."}
+                        } @else {
+                            small{"Folio will give up access to the inspected controls. Choose App controls to inspect again."}
+                        }
+                    }
                     pre{(review.source)}
                     button.primary data-action="accept"{"Apply"}
                 }

@@ -4,7 +4,7 @@ use crate::{
     context::Context,
     suite::{Goal, Panel, Turn},
 };
-use folio_html::{Block, Capabilities as App};
+use folio_html::{Block, Capabilities as App, ModelReply, PanelScope};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -54,6 +54,7 @@ fn matches_panel(app: App, p: &folio_html::Panel, expected: &Panel) -> bool {
             | Block::Collection(_)
             | Block::Invoke(_)
             | Block::Number(_)
+            | Block::BoundNumber(_)
             | Block::BoundList(..)
             | Block::Conditional(..)
             | Block::Calculation(..)
@@ -83,26 +84,28 @@ fn matches_panel(app: App, p: &folio_html::Panel, expected: &Panel) -> bool {
 }
 pub fn grade(context: &mut Context, turn: &Turn, text: &str) -> Score {
     use Outcome::*;
-    if text.trim() == "REFUSE" {
-        return Score::new(if matches!(turn.goal, Goal::Unsupported) {
-            ExpectedRefusal
-        } else {
-            UnexpectedRefusal
-        });
-    }
-    let panel = match context.parse(text) {
-        Ok(panel) => panel,
+    let panel = match context.scope.parse_reply(text) {
+        Ok(ModelReply::Refused) => {
+            return Score::new(if matches!(turn.goal, Goal::Unsupported) {
+                ExpectedRefusal
+            } else {
+                UnexpectedRefusal
+            });
+        }
+        Ok(ModelReply::Edit(panel)) => panel,
         Err(e) => return Score::failed(InvalidHtml, e.to_string()),
     };
     let correct = match (&panel, &turn.goal) {
         (None, Goal::Dismiss) => true,
-        (Some(panel), Goal::Show(expected)) => matches_panel(context.profile, panel, expected),
+        (Some(panel), Goal::Show(expected)) => matches!(
+            context.scope, PanelScope::Profile(profile) if matches_panel(profile, panel, expected)
+        ),
         (Some(panel), Goal::Layout(widgets)) => {
             panel.blocks.len() == widgets.len()
                 && widgets
                     .iter()
                     .zip(&panel.blocks)
-                    .all(|(want, block)| want.matches(block, context))
+                    .all(|(want, block)| want.matches(block))
         }
         _ => false,
     };

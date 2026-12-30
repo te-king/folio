@@ -73,7 +73,7 @@ impl Number {
 }
 pub(super) fn field<'a>(blocks: &'a [Block], name: &str) -> Option<&'a Number> {
     blocks.iter().find_map(|b| match b {
-        Block::Number(n) if n.name == name => Some(n),
+        Block::Number(n) | Block::BoundNumber(n) if n.name == name => Some(n),
         _ => None,
     })
 }
@@ -84,7 +84,7 @@ impl Values {
     pub fn new(panel: &Panel, previous: Option<&Self>) -> Self {
         let mut values = Self::default();
         for block in &panel.blocks {
-            if let Block::Number(n) = block {
+            if let Block::Number(n) | Block::BoundNumber(n) = block {
                 let value = previous
                     .and_then(|p| p.get(&n.name))
                     .filter(|&v| n.accepts(v))
