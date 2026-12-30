@@ -16,6 +16,8 @@ Use `-p folio-calendar`, `-p folio-files` or `-p folio-preview` for a focused ru
 
 The [README](README.md#architecture-and-verification) lists the loopback, render and live window commands. The loopback test uses a temporary socket and a stand-in server. Render checks compare images produced on the same machine. CI runs both checks separately from the standard tests. A manual workflow run also reports large-folder timings. Reproduce those locally with `cargo test --locked --release -p folio-files large_folder_redraws -- --ignored --nocapture`. Timings depend on the host.
 
+A root test run also exercises the [headless evaluation suite](docs/Evaluation.md) using reference replies. Run `cargo test --locked -p folio-eval` to check scoring without a model. Keep the offline fixtures illustrative and the expected semantics independent of those replies.
+
 ## Licence status
 
 No project licence has been selected. Public visibility does not grant a general licence to reuse or redistribute Folio. Please discuss reuse and contribution terms with the maintainer before submitting work. Third-party dependencies retain their own licences.

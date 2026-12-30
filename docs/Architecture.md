@@ -59,6 +59,10 @@ cargo test --locked -p folio-calendar-profile -p folio-files-profile
 cargo tree --locked -p folio-files-profile --edges normal
 ```
 
+## Evaluating generated interfaces
+
+[`folio-eval`](../tools/eval/src/main.rs) and the graphical clients use [`folio-ollama`](../crates/ollama/src/lib.rs) for the same local request, control examples and response limits. The transport has no window or app dependency. The evaluator selects the actual guide and base from each app profile, then checks replies with `Runtime` and `Drafts`. [Evaluation](Evaluation.md) describes the scenarios, scoring and offline replay. The profile crates and runtime remain independent of the HTTP client.
+
 ## Background work
 
 The [window host](../crates/ui/src/platform.rs) routes application-defined messages separately from input. A one-shot task returns the app's message type. A long-lived worker can use the sender provided by `App::connect`. Calendar receives model replies. Files distinguishes model replies from disk results. Each model reply has a request ID, so a duplicate reply cannot consume a more recent request.
