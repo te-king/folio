@@ -211,3 +211,9 @@ With `--model` enabled, inspect Print Studio first. Ask for a panel that puts pr
 Each grant may be referenced once. Declare every required input before the corresponding action button. The host supplies the widgets, button caption and argument values. Additional attributes, literal items, button contents, hidden arguments and arbitrary commands are rejected. Calculations can reference earlier writable integer inputs. Accepting a model panel never runs an action. An omitted field loses its draft. A panel with no grant references loses the binding. Open **App controls** again to start over.
 
 To inspect the model's starting view offline, run `cargo run --locked -p folio-eval -- capabilities print-studio` or substitute `calc`. The [native evaluation suite](Evaluation.md#native-apps) checks edited panels, refused actions and loss of access with synthetic snapshots.
+
+### When an app changes during generation
+
+Folio checks the inspected window and snapshot before generation, when the reply arrives and when you choose **Apply**. A live change retires pending suggestions and reviews for that window. A delayed reply cannot dismiss or replace a newer panel. Once a refresh finishes, ask again to use the latest selection. If the target changed, the connection failed or the app returned a replacement snapshot that Folio could not verify, the old controls disappear. Inspect the app again after checking its state. Reopen the app first if the plugin disconnected.
+
+For example, a Print Studio edit may keep the reviewed Copies draft while rearranging controls. Choosing the local **Print estimate** preset starts with its own default of four copies. The preset has no access to Print Studio. In-flight model calls may finish in the background after cancellation. Folio discards their replies.

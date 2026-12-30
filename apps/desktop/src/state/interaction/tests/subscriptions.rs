@@ -23,9 +23,16 @@ fn inspected() -> Result<(Desktop, App, UnixStream)> {
 }
 fn next(d: &mut Desktop) -> Result<()> {
     let msg = d.rx.recv_timeout(Duration::from_secs(2))?;
-    d.receive(msg)
+    d.receive(msg).map(|_| ())
 }
-fn notify(d: &mut Desktop, mut socket: &UnixStream, revision: &str) -> Result<()> {
+fn notify(d: &mut Desktop, socket: &UnixStream, revision: &str) -> Result<()> {
+    let notice = queued_change(d, socket, revision)?;
+    d.receive(notice).map(|_| ())
+}
+
+// Delay the UI poll after the real transport has validated the notice. A
+// keyboard or pointer event can run first, even with the notification queued.
+fn queued_change(d: &Desktop, mut socket: &UnixStream, revision: &str) -> Result<Message> {
     writeln!(
         socket,
         "{}",
@@ -37,7 +44,7 @@ fn notify(d: &mut Desktop, mut socket: &UnixStream, revision: &str) -> Result<()
             }
         })?
     )?;
-    next(d)
+    Ok(d.rx.recv_timeout(Duration::from_secs(2))?)
 }
 fn prepared() -> Reply {
     Reply::Prepared {
@@ -163,9 +170,10 @@ fn a_live_snapshot_cannot_grant_new_actions() -> Result<()> {
 fn idle_disconnect_revokes_review_and_model_result() -> Result<()> {
     for model in [true, false] {
         let (mut d, owner, socket) = inspected()?;
+        let mut request = None;
         if model {
             d.command(owner, "ask", "")?;
-            d.pending = Some((owner, 99));
+            request = Some(d.begin_generation("Hide this panel")?);
         } else {
             d.panel_command(owner, "increase:a1", "")?;
             d.panel_command(owner, "preview-change", "")?;
@@ -175,11 +183,10 @@ fn idle_disconnect_revokes_review_and_model_result() -> Result<()> {
         assert!(next(&mut d).is_err());
         assert!(d.dialog.is_none() && d.layer(owner).is_none());
         assert!(d.pending.is_none() && !d.plugins.contains_key(&owner));
-        d.receive(Message::Model(
-            99,
-            owner,
-            Ok("<aside hidden></aside>".into()),
-        ))?;
+        if let Some(request) = request {
+            request.complete(Ok("<aside hidden></aside>".into()));
+            next(&mut d)?;
+        }
         assert!(d.dialog.is_none());
         assert!(d.command(owner, "confirm-change", "").is_err());
     }
@@ -251,5 +258,160 @@ fn change_during_apply_waits_for_the_receipt_and_never_retries_the_write() -> Re
     assert!(!b.stale && b.undo.is_none());
     assert_eq!(d.layer(owner).unwrap().values.get("a1"), Some(18));
     assert!(d.plugins[&owner].busy.is_none());
+    Ok(())
+}
+
+const COMPACT: &str = "<aside aria-label='Compact'><input data-bind='a1'></aside>";
+
+#[test]
+fn queued_change_blocks_model_approval_before_the_next_frame() -> Result<()> {
+    let (mut d, owner, socket) = inspected()?;
+    d.command(owner, "ask", "")?;
+    let id = d.begin_generation("Edit this panel")?.id;
+    d.receive(Message::Model(id, owner, Ok(COMPACT.into())))?;
+    assert!(matches!(d.dialog, Some(Dialog::Review(..))));
+    let notice = queued_change(&d, &socket, "first")?;
+    assert!(d.command(owner, "accept", "").is_err());
+    d.receive(notice)?;
+    exchange(&mut d, &socket, live("second", 34)?)?;
+    assert!(d.dialog.is_none());
+    let layer = d.layer(owner).unwrap();
+    assert_ne!(layer.source, COMPACT);
+    assert_eq!(layer.values.get("a1"), Some(34));
+    Ok(())
+}
+
+#[test]
+fn queued_change_blocks_confirmation_before_the_next_frame() -> Result<()> {
+    let (mut d, owner, socket) = inspected()?;
+    d.panel_command(owner, "increase:a1", "")?;
+    d.panel_command(owner, "preview-change", "")?;
+    exchange(&mut d, &socket, prepared())?;
+    let notice = queued_change(&d, &socket, "first")?;
+    assert!(d.command(owner, "confirm-change", "").is_err());
+    assert!(d.plugins[&owner].busy.is_none());
+    d.receive(notice)?;
+    assert!(matches!(d.plugins[&owner].busy, Some(Flight::Refresh(_))));
+    exchange(&mut d, &socket, live("second", 34)?)?;
+    assert!(d.dialog.is_none());
+    Ok(())
+}
+
+#[test]
+fn local_preset_cannot_inherit_a_private_value_by_name() -> Result<()> {
+    let (mut d, owner, socket) = setup()?;
+    d.inspect(owner)?;
+    let Reply::Snapshot(mut snapshot) = live("first", 27)? else {
+        unreachable!()
+    };
+    snapshot.properties[0].name = "copies".into();
+    exchange(&mut d, &socket, Reply::Snapshot(snapshot))?;
+    d.panel_command(owner, "increase:copies", "")?;
+    assert_eq!(d.layer(owner).unwrap().values.get("copies"), Some(28));
+    d.command(owner, "ask", "")?;
+    d.command(owner, "print-estimate", "")?;
+    assert!(d.binding(owner).is_none());
+    assert_eq!(d.layer(owner).unwrap().values.get("copies"), Some(4));
+    notify(&mut d, &socket, "first")?;
+    assert!(d.plugins[&owner].busy.is_none());
+    Ok(())
+}
+
+#[test]
+fn queued_revocation_stops_generation_and_rejects_an_undelivered_reply() -> Result<()> {
+    for disconnect in [false, true] {
+        let (mut d, owner, socket) = inspected()?;
+        d.command(owner, "ask", "")?;
+        let job = d.begin_generation("Make this compact")?;
+        let notice = if disconnect {
+            socket.shutdown(std::net::Shutdown::Both)?;
+            d.rx.recv_timeout(Duration::from_secs(2))?
+        } else {
+            queued_change(&d, &socket, "first")?
+        };
+        job.complete(Ok(COMPACT.into()));
+        assert!(next(&mut d).is_err());
+        assert!(d.dialog.is_none() && !d.generating());
+        assert!(d.panel_command(owner, "increase:a1", "").is_err());
+        d.command(owner, "ask", "")?;
+        assert!(d.begin_generation("Try again").is_err());
+        assert!(!d.generating());
+        assert_eq!(d.layer(owner).unwrap().values.get("a1"), Some(10));
+        if disconnect {
+            assert!(d.receive(notice).is_err());
+            assert!(d.binding(owner).is_none());
+        } else {
+            d.receive(notice)?;
+            exchange(&mut d, &socket, live("second", 34)?)?;
+            assert!(d.begin_generation("Try again").is_ok());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn an_old_reply_cannot_replace_a_new_request_after_refresh_or_reinspection() -> Result<()> {
+    for lost_target in [false, true] {
+        let (mut d, owner, socket) = inspected()?;
+        d.command(owner, "ask", "")?;
+        let old = d.begin_generation("Show only the cell")?;
+        notify(&mut d, &socket, "first")?;
+        assert!(d.dialog.is_none() && !d.generating());
+        if lost_target {
+            assert!(
+                exchange(
+                    &mut d,
+                    &socket,
+                    Reply::Error {
+                        message: "Selection moved".into()
+                    }
+                )
+                .is_err()
+            );
+            assert!(d.layer(owner).is_none());
+            d.command(owner, "ask", "")?;
+            let local = d.begin_generation("New panel")?;
+            assert!(!local.guide.system.contains("data-bind"));
+            assert!(!local.prompt.contains("a1"));
+            d.command(owner, "cancel", "")?;
+            d.inspect(owner)?;
+        }
+        exchange(&mut d, &socket, live("second", 29123)?)?;
+        let stale_submit = d.command(owner, "generate", "Old editor").err().unwrap();
+        assert_eq!(stale_submit.to_string(), "Open Ask Folio first");
+        assert!(!d.generating());
+        d.command(owner, "ask", "")?;
+        let current = d.begin_generation("Show only the cell")?;
+        // The private revision and value changed, but the model's view did not.
+        assert_eq!(old.prompt, current.prompt);
+        assert_eq!(old.guide.system, current.guide.system);
+        old.complete(Ok("<aside hidden></aside>".into()));
+        assert!(!d.poll());
+        assert!(d.generating() && matches!(d.dialog, Some(Dialog::Ask)));
+        current.complete(Ok(COMPACT.into()));
+        next(&mut d)?;
+        assert!(matches!(d.dialog, Some(Dialog::Review(_))));
+        d.command(owner, "accept", "")?;
+        let layer = d.layer(owner).unwrap();
+        assert_eq!(layer.source, COMPACT);
+        assert_eq!(layer.values.get("a1"), Some(29123));
+        assert!(d.plugins[&owner].busy.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn unrelated_native_updates_leave_a_builtin_model_request_intact() -> Result<()> {
+    let (mut d, owner, socket) = inspected()?;
+    d.command(App::Calendar, "ask", "")?;
+    let job = d.begin_generation("Show today's agenda")?;
+    notify(&mut d, &socket, "first")?;
+    exchange(&mut d, &socket, live("second", 19)?)?;
+    assert!(d.generating());
+    job.complete(Ok(AGENDA.into()));
+    next(&mut d)?;
+    d.command(App::Calendar, "accept", "")?;
+    assert_eq!(d.layer(App::Calendar).unwrap().source, AGENDA);
+    assert_eq!(d.layer(owner).unwrap().values.get("a1"), Some(19));
     Ok(())
 }

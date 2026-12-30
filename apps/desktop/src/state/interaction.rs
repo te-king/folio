@@ -142,6 +142,23 @@ impl Desktop {
     pub fn binding(&self, app: App) -> Option<&Binding> {
         self.layer(app)?.binding.as_ref()
     }
+    /// Check both the UI state and the worker's latest observation. A
+    /// queued notification must already prevent edits and confirmation.
+    pub(super) fn current_inspection(&self, app: App) -> Result<Option<u64>> {
+        let Some(binding) = self.binding(app) else {
+            return Ok(None);
+        };
+        ensure!(
+            !binding.stale
+                && self
+                    .plugins
+                    .get(&app)
+                    .is_some_and(|plugin| plugin.connection.is_current(binding.issued_by)),
+            "App controls changed. Wait for refresh or inspect again"
+        );
+        Ok(Some(binding.issued_by))
+    }
+
     pub fn inspect(&mut self, app: App) -> Result<()> {
         let pid = self
             .plugins
@@ -210,20 +227,21 @@ impl Desktop {
         let Some(Dialog::Waiting(_, job)) = self.dialog.take() else {
             unreachable!()
         };
-        let inspecting = matches!(job, Job::Inspect);
-        let result = self.accept_reply(app, job, reply);
-        // An inspection can retire the previous watch before failing. Remove
-        // the old grant before deciding whether to refresh a pending notice.
-        if inspecting && result.is_err() && self.binding(app).is_some() {
+        let supersedes = matches!(job, Job::Inspect)
+            || matches!(reply, Reply::Snapshot(_) | Reply::Executed { .. });
+        let result = self.accept_reply(app, id, job, reply);
+        // Inspection can retire the previous watch even on failure. A new
+        // receipt also supersedes it, even if its readback fails verification.
+        if supersedes && result.is_err() && self.binding(app).is_some() {
             self.discard(app);
         }
         result
     }
-    fn accept_reply(&mut self, app: App, job: Job, reply: Reply) -> Result<()> {
+    fn accept_reply(&mut self, app: App, id: u64, job: Job, reply: Reply) -> Result<()> {
         match (job, reply) {
             (_, Reply::Error { message }) => bail!("{message}"),
             (Job::Inspect, Reply::Snapshot(snapshot)) => {
-                self.show_binding(app, Binding::new(snapshot, None))?
+                self.show_binding(app, Binding::new(id, snapshot, None))?
             }
             (
                 Job::Prepare(change),
@@ -233,6 +251,7 @@ impl Desktop {
                     note,
                 },
             ) => {
+                self.current_inspection(app)?;
                 ensure!(
                     self.binding(app)
                         .is_some_and(|b| b.snapshot.revision == revision),
@@ -267,7 +286,7 @@ impl Desktop {
                     }
                     _ => bail!("Unexpected receipt. Check the app and refresh"),
                 };
-                self.replace_binding(app, Binding::new(snapshot, undo))?;
+                self.replace_binding(app, Binding::new(id, snapshot, undo))?;
             }
             _ => bail!("Unexpected provider response"),
         }
@@ -344,7 +363,7 @@ mod tests {
             })?
         )?;
         let message = d.rx.recv_timeout(Duration::from_secs(2))?;
-        d.receive(message)
+        d.receive(message).map(|_| ())
     }
 
     fn snapshot() -> Result<Reply> {
@@ -387,8 +406,8 @@ mod tests {
                 .is_err()
         );
         d.command(owner, "ask", "")?;
-        d.pending = Some((owner, 70));
-        d.receive(Message::Model(70, owner, Ok(html.into())))?;
+        let id = d.begin_generation("Edit this panel")?.id;
+        d.receive(Message::Model(id, owner, Ok(html.into())))?;
         d.command(owner, "accept", "")?;
         assert_eq!(d.layer(owner).unwrap().values.get("a1"), Some(12345));
         assert!(d.binding(owner).is_some());
@@ -413,7 +432,14 @@ mod tests {
         };
         unchanged.revision = "next".into();
         assert!(exchange(&mut d, &socket, Reply::Snapshot(unchanged)).is_err());
-        assert!(d.binding(owner).unwrap().undo.is_none());
+        assert!(d.binding(owner).is_none());
+        assert!(d.panel_command(owner, "restore-change", "").is_err());
+        assert!(
+            d.begin_generation("Restore the old input")?
+                .guide
+                .system
+                .contains("Local calculator only")
+        );
         Ok(())
     }
 
@@ -422,7 +448,7 @@ mod tests {
         let snapshot: Snapshot =
             serde_json::from_str(include_str!("../../../../examples/interaction.json"))?;
         snapshot.validate()?;
-        let grants = Binding::new(snapshot, None).grants();
+        let grants = folio_html::Grant::from_snapshot(&snapshot);
         let panel =
             folio_html::parse_granted(include_str!("../../../../examples/proof.html"), &grants)?
                 .context("Expected a proof panel")?;
@@ -475,8 +501,8 @@ mod tests {
                 .is_err()
         );
         d.command(owner, "ask", "")?;
-        d.pending = Some((owner, 71));
-        d.receive(Message::Model(71, owner, Ok(html.into())))?;
+        let id = d.begin_generation("Edit this panel")?.id;
+        d.receive(Message::Model(id, owner, Ok(html.into())))?;
         d.command(owner, "accept", "")?;
         assert!(d.plugins[&owner].busy.is_none());
         assert!(d.panel_command(owner, "toggle:color", "").is_err());
@@ -505,9 +531,9 @@ mod tests {
         d.command(owner, "cancel", "")?;
         assert!(d.command(owner, "confirm-change", "").is_err());
         d.command(owner, "ask", "")?;
-        d.pending = Some((owner, 72));
+        let id = d.begin_generation("Edit this panel")?.id;
         d.receive(Message::Model(
-            72,
+            id,
             owner,
             Ok(r#"<aside aria-label="Subset"><ol data-bind="pages"></ol></aside>"#.into()),
         ))?;

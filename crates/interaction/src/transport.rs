@@ -7,7 +7,11 @@ use std::{
     os::{fd::OwnedFd, unix::net::UnixStream},
     path::Path,
     process::{Child, Command, Stdio},
-    sync::mpsc::{self, SyncSender},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+        mpsc::{self, SyncSender},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -18,6 +22,7 @@ pub struct Connection {
     requests: SyncSender<(u64, Request)>,
     socket: UnixStream,
     wake: UnixStream,
+    snapshot: Arc<AtomicU64>,
 }
 impl Connection {
     pub fn sidecar(
@@ -49,6 +54,20 @@ impl Connection {
         let stream = BufReader::new(socket.try_clone()?);
         let (wake, mut signal) = UnixStream::pair()?;
         wake.set_nonblocking(true)?;
+        // Invalidate before queuing the event. Input may run before the
+        // host next drains its mailbox. Keep provider revisions off this path.
+        let snapshot = Arc::new(AtomicU64::new(EVENT_ID));
+        let current = snapshot.clone();
+        let deliver = move |id, result: Result<Reply>| {
+            match &result {
+                Ok(Reply::Snapshot(_) | Reply::Executed { .. }) => {
+                    current.store(id, Ordering::Release)
+                }
+                Ok(Reply::Changed { .. }) | Err(_) => current.store(EVENT_ID, Ordering::Release),
+                Ok(Reply::Prepared { .. } | Reply::Error { .. }) => {}
+            }
+            deliver(id, result);
+        };
         thread::Builder::new()
             .name("folio-interaction".into())
             .spawn(move || {
@@ -88,8 +107,17 @@ impl Connection {
             requests,
             socket,
             wake,
+            snapshot,
         })
     }
+
+    /// Has the worker observed a snapshot from this unique request ID
+    /// without a later invalidation, replacement or disconnect? Providers
+    /// must still check the revision and target at the point of mutation.
+    pub fn is_current(&self, request_id: u64) -> bool {
+        request_id != EVENT_ID && self.snapshot.load(Ordering::Acquire) == request_id
+    }
+
     pub fn send(&self, id: u64, request: Request) -> Result<()> {
         ensure!(id != EVENT_ID, "Reserved request ID");
         self.requests

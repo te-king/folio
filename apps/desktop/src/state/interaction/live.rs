@@ -65,7 +65,7 @@ impl Desktop {
         match plugin.busy {
             Some(Flight::Refresh(n)) if n == id => {
                 plugin.busy = None;
-                self.receive_refresh(app, reply)
+                self.receive_refresh(app, id, reply)
             }
             Some(Flight::Foreground(n)) if n == id => {
                 plugin.busy = None;
@@ -93,12 +93,14 @@ impl Desktop {
         Ok(())
     }
 
-    fn receive_refresh(&mut self, app: App, reply: Reply) -> Result<()> {
+    fn receive_refresh(&mut self, app: App, id: u64, reply: Reply) -> Result<()> {
         if !self.binding(app).is_some_and(|b| b.stale) {
             return Ok(());
         }
         let refreshed = match reply {
-            Reply::Snapshot(snapshot) => self.replace_binding(app, Binding::new(snapshot, None)),
+            Reply::Snapshot(snapshot) => {
+                self.replace_binding(app, Binding::new(id, snapshot, None))
+            }
             _ => Err(anyhow::anyhow!("Live update unavailable")),
         };
         if refreshed.is_err() {

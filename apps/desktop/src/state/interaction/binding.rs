@@ -5,15 +5,18 @@ use folio_html::Grant;
 use folio_interaction::{Kind, Value};
 
 pub struct Binding {
+    /// Host request that issued this snapshot, independent of provider revision text.
+    pub(in crate::state) issued_by: u64,
     pub snapshot: Snapshot,
     pub undo: Option<Values>,
     pub draft: Values,
     pub stale: bool,
 }
 impl Binding {
-    pub fn new(snapshot: Snapshot, undo: Option<Values>) -> Self {
+    pub(super) fn new(issued_by: u64, snapshot: Snapshot, undo: Option<Values>) -> Self {
         let draft = snapshot.values();
         Self {
+            issued_by,
             snapshot,
             undo,
             draft,
@@ -154,10 +157,13 @@ impl Desktop {
     }
     pub(super) fn show_binding(&mut self, app: App, binding: Binding) -> Result<()> {
         let inspection = folio_html::Inspection::new(&binding.snapshot)?;
-        self.publish(app, inspection.source, Some(inspection.panel));
-        let layer = self.layers.get_mut(&app).unwrap();
-        layer.values = folio_html::Values::new(&layer.panel, None);
-        layer.binding = Some(binding);
+        self.publish(
+            app,
+            inspection.source,
+            Some(inspection.panel),
+            PanelUpdate::Inspection,
+        );
+        self.layers.get_mut(&app).unwrap().binding = Some(binding);
         self.context = app;
         self.windows.activate(self.panel_target(app));
         Ok(())
@@ -197,7 +203,7 @@ impl Desktop {
         panel: Option<Panel>,
     ) {
         let binding = self.layers.get_mut(&app).and_then(|l| l.binding.take());
-        self.publish(app, src, panel);
+        self.publish(app, src, panel, PanelUpdate::Edit);
         if let Some(layer) = self.layers.get_mut(&app)
             && let Some(mut binding) = binding
             && layer.panel.uses_grants(binding.snapshot.binding_names())

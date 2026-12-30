@@ -5,6 +5,7 @@ pub use presentation::{Anchor, Presentation};
 mod actions;
 mod calendar;
 mod files;
+mod generation;
 use crate::{
     App, Mode,
     windows::{Content, WindowBindings},
@@ -39,6 +40,13 @@ pub const AGENDA: &str = include_str!("../../../examples/agenda.html");
 pub const IMAGES: &str = include_str!("../../../examples/images.html");
 pub const LARGEST: &str = include_str!("../../../examples/largest.html");
 pub const SEARCH: &str = include_str!("../../../examples/search.html");
+
+/// Numeric drafts belong to a particular inspection or local panel.
+enum PanelUpdate {
+    Local,
+    Inspection,
+    Edit,
+}
 
 pub struct Layer {
     pub binding: Option<Binding>,
@@ -87,7 +95,7 @@ pub enum Dialog {
     Event(EventId),
     File(EntryId),
     Names(folio_files::rename::RenamePlan),
-    Review(String, Option<Panel>),
+    Review(generation::Review),
 }
 pub enum Message {
     Plugin(App, u64, Result<folio_interaction::Reply>),
@@ -119,7 +127,7 @@ pub struct Desktop {
     pub dialog: Option<Dialog>,
     pub error: Option<String>,
     pub model: Option<String>,
-    pub pending: Option<(App, u64)>,
+    pending: Option<generation::Pending>,
     revision: u64,
     pub wake: Arc<AtomicWaker>,
     tx: mpsc::Sender<Message>,
@@ -202,10 +210,10 @@ impl Desktop {
     pub fn install(&mut self, app: App, source: String) -> Result<()> {
         self.ensure_instance(app)?;
         let parsed = folio_html::parse(app.capabilities(), &source)?;
-        self.publish(app, source, parsed);
+        self.publish(app, source, parsed, PanelUpdate::Local);
         Ok(())
     }
-    fn publish(&mut self, app: App, source: String, parsed: Option<Panel>) {
+    fn publish(&mut self, app: App, source: String, parsed: Option<Panel>, update: PanelUpdate) {
         let previous = self.layers.remove(&app);
         if let Some(panel) = parsed {
             let mut presentation = previous
@@ -218,6 +226,11 @@ impl Desktop {
                 presentation = Presentation::Popup;
             }
             let anchor = previous.as_ref().map_or(self.anchor, |l| l.anchor);
+            let previous = previous.filter(|old| match update {
+                PanelUpdate::Local => old.binding.is_none(),
+                PanelUpdate::Inspection => false,
+                PanelUpdate::Edit => true,
+            });
             let values = folio_html::Values::new(&panel, previous.as_ref().map(|l| &l.values));
             let draft = previous
                 .filter(|old| old.panel.field() == panel.field())
@@ -260,14 +273,17 @@ impl Desktop {
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
         while let Ok(msg) = self.rx.try_recv() {
-            changed = true;
-            if let Err(e) = self.receive(msg) {
-                self.error = Some(e.to_string())
+            match self.receive(msg) {
+                Ok(dirty) => changed |= dirty,
+                Err(e) => {
+                    self.error = Some(e.to_string());
+                    changed = true;
+                }
             }
         }
         changed
     }
-    fn receive(&mut self, msg: Message) -> Result<()> {
+    fn receive(&mut self, msg: Message) -> Result<bool> {
         match msg {
             Message::Plugin(app, id, result) => self.plugin_reply(app, id, result)?,
             Message::Disk(app, incarnation, c) => {
@@ -278,58 +294,10 @@ impl Desktop {
                     browser.apply_read(data)?
                 }
             }
-            Message::Model(id, app, result)
-                if self.pending == Some((app, id)) && app == self.context =>
-            {
-                self.pending = None;
-                let html = result?;
-                ensure!(
-                    html != "REFUSE",
-                    "This request is outside the available controls"
-                );
-                let parsed = self.parse_proposal(app, &html)?;
-                self.dialog = Some(Dialog::Review(html, parsed));
-            }
-            _ => {}
+            Message::Model(id, app, result) => return self.receive_model(id, app, result),
+            Message::Thumbnail => {}
         }
-        Ok(())
-    }
-    fn request(&mut self, prompt: &str) -> Result<()> {
-        ensure!(self.pending.is_none(), "Waiting for a response");
-        ensure!(
-            !prompt.trim().is_empty() && prompt.len() <= 1024,
-            "Enter a short request"
-        );
-        let model = self
-            .model
-            .clone()
-            .context("Use --model to enable local generation")?;
-        let app = self.context;
-        let current = self.layer(app).map(|l| l.source.clone());
-        let (tx, wake, prompt, id) = (
-            self.tx.clone(),
-            self.wake.clone(),
-            prompt.to_owned(),
-            self.revision,
-        );
-        self.revision += 1;
-        self.pending = Some((app, id));
-        let guide = match self.binding(app) {
-            Some(binding) => folio_html::Instructions::for_grants(&binding.grants()),
-            _ => app.capabilities().instructions(),
-        };
-        std::thread::spawn(move || {
-            let result = folio_ollama::generate(
-                &model,
-                &folio_html::prompt(&prompt, current.as_deref()),
-                &guide.system,
-                guide.format.as_ref(),
-            )
-            .map(|reply| reply.response);
-            let _ = tx.send(Message::Model(id, app, result));
-            wake.wake();
-        });
-        Ok(())
+        Ok(true)
     }
 
     pub fn prepare_previews(&mut self) {
@@ -380,20 +348,16 @@ impl Desktop {
         {
             return Ok(LayoutEffect::Unchanged);
         }
-        if self.binding(app).is_some_and(|b| b.stale)
-            && matches!(
-                action,
-                A::Adjust(..)
-                    | A::OpenProperty(_)
-                    | A::EditProperty(..)
-                    | A::SaveProperty
-                    | A::Preview(_)
-                    | A::Confirm
-                    | A::Generate
-                    | A::Accept
-            )
-        {
-            bail!("App controls are refreshing")
+        if matches!(
+            action,
+            A::Adjust(..)
+                | A::OpenProperty(_)
+                | A::EditProperty(..)
+                | A::SaveProperty
+                | A::Preview(_)
+                | A::Confirm
+        ) {
+            self.current_inspection(app)?;
         }
         self.error = None;
         let target = app.owner();
@@ -486,6 +450,12 @@ impl Desktop {
                 self.dialog = Some(Dialog::Ask);
             }
             A::Generate => {
+                // A delayed submit from a canceled editor must not start
+                // another request against whichever window now has focus.
+                ensure!(
+                    matches!(self.dialog, Some(Dialog::Ask)),
+                    "Open Ask Folio first"
+                );
                 self.request(value)?;
                 return Ok(LayoutEffect::Unchanged);
             }
@@ -537,13 +507,9 @@ impl Desktop {
                         c.page = 0;
                         self.cancel();
                     }
-                    A::Accept => {
-                        if let Some(Dialog::Review(src, panel)) = self.dialog.take() {
-                            self.accept_proposal(app, src, panel)
-                        }
-                    }
+                    A::Accept => self.accept_model(app)?,
                     A::Preset(src) => self.install(app, src.into())?,
-                    A::Dismiss => self.publish(app, String::new(), None),
+                    A::Dismiss => self.publish(app, String::new(), None, PanelUpdate::Local),
                     A::Search => self.dialog = Some(Dialog::Search),
                     A::Filter | A::Clear => {
                         let q = if matches!(action, A::Clear) {
@@ -649,15 +615,16 @@ mod tests {
     #[test]
     fn stale_and_invalid_proposals_never_replace_user_work() {
         let mut d = demo();
-        d.pending = Some((App::Calendar, d.revision));
-        let request = d.revision;
+        let request = d.begin_generation("Agenda").unwrap().id;
         d.install(App::Calendar, FOCUS.into()).unwrap();
-        d.receive(Message::Model(request, App::Calendar, Ok(AGENDA.into())))
-            .unwrap();
-        assert!(d.dialog.is_none());
-        d.pending = Some((App::Calendar, d.revision));
         assert!(
-            d.receive(Message::Model(d.revision, App::Calendar, Ok(IMAGES.into())))
+            !d.receive(Message::Model(request, App::Calendar, Ok(AGENDA.into())))
+                .unwrap()
+        );
+        assert!(d.dialog.is_none());
+        let id = d.begin_generation("Focus").unwrap().id;
+        assert!(
+            d.receive(Message::Model(id, App::Calendar, Ok(IMAGES.into())))
                 .is_err()
         );
         assert_eq!(d.layer(App::Calendar).unwrap().source, FOCUS);
@@ -666,8 +633,8 @@ mod tests {
     fn valid_proposals_are_reviewed_and_bound_to_one_app() {
         let mut d = demo();
         d.install(App::Files, IMAGES.into()).unwrap();
-        d.pending = Some((App::Calendar, d.revision));
-        d.receive(Message::Model(d.revision, App::Calendar, Ok(FOCUS.into())))
+        let id = d.begin_generation("Focus").unwrap().id;
+        d.receive(Message::Model(id, App::Calendar, Ok(FOCUS.into())))
             .unwrap();
         assert!(d.layer(App::Calendar).is_none());
         d.command(App::Calendar, "accept", "").unwrap();
@@ -707,8 +674,7 @@ mod tests {
             d.browser(App::Files).files.location
         );
         let instance = d.browser(other).incarnation;
-        let id = d.revision;
-        d.pending = Some((other, id));
+        let id = d.begin_generation("Images")?.id;
         d.command(other, "close", "")?;
         assert!(d.command(other, "list", "").is_err());
         d.command(App::Files, "new-files", "")?;

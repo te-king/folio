@@ -429,3 +429,54 @@ fn interaction_accessible_slider_updates_without_moving_focus() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+#[ignore = "requires GTK3 and PyGObject"]
+fn interaction_native_selection_invalidates_generation_and_allows_retry() -> Result<()> {
+    use folio_interaction::Value;
+    let mut c = inspect_client("examples/print-studio", &[], "app")?;
+    let owner = App::Guest(FIRST);
+    c.click("#wayland-0-0");
+    let previous = c.state.binding(owner).unwrap().snapshot.revision.clone();
+    c.state.command(owner, "ask", "")?;
+    let old = c.state.begin_generation("Only show the sections")?;
+    // Queue a real native selection change on the focused seat just before
+    // the next frame gives the modal keyboard focus.
+    let control = c.session.as_ref().unwrap().display.control(FIRST);
+    for (code, down) in [(56, true), (46, true), (46, false), (56, false)] {
+        control.input(folio_wayland::Input::Key { code, down });
+    }
+    c.update();
+    let deadline = Instant::now() + Duration::from_secs(6);
+    while c.state.binding(owner).unwrap().snapshot.revision == previous {
+        c.read_guest();
+        if c.state.poll() {
+            c.update();
+        }
+        assert!(Instant::now() < deadline, "No selection change");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!c.state.generating() && c.state.dialog.is_none());
+    let sections = Value::Selection(vec!["pages".into()]);
+    assert_eq!(c.state.binding(owner).unwrap().draft["sections"], sections);
+    c.dom.resolve_at_time_origin();
+    c.click(".ask");
+    let fresh = c.state.begin_generation("Only show the sections")?;
+    assert_eq!(old.prompt, fresh.prompt);
+    assert_eq!(old.guide.system, fresh.guide.system);
+    old.complete(Ok("<aside hidden></aside>".into()));
+    if c.state.poll() {
+        c.update();
+    }
+    assert!(c.state.generating() && matches!(c.state.dialog, Some(Dialog::Ask)));
+    let source = r#"<aside aria-label="Booklet"><ol data-bind="sections"></ol></aside>"#;
+    fresh.complete(Ok(source.into()));
+    assert!(c.state.poll());
+    c.update();
+    c.dom.resolve_at_time_origin();
+    assert!(matches!(c.state.dialog, Some(Dialog::Review(_))));
+    c.click("[data-action=accept]");
+    assert_eq!(c.state.layer(owner).unwrap().source, source);
+    assert_eq!(c.state.binding(owner).unwrap().draft["sections"], sections);
+    Ok(())
+}

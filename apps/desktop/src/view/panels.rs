@@ -402,7 +402,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         Dialog::Event(_)=>{"Event details"}
                         Dialog::File(_)=>{"Quick look"}
                         Dialog::Names(_)=>{"Review photo names"}
-                        Dialog::Review(_,_)=>{"Review suggestion"}
+                        Dialog::Review(_)=>{"Review suggestion"}
                     }
                 }
                 @if !matches!(dialog,Dialog::Waiting(_,crate::state::interaction::Job::Apply(_))){
@@ -437,7 +437,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         button data-action="tickets"{"Ticket forecast"}
                         @if s.context.capabilities()==folio_html::Capabilities::Local{button data-action="print-estimate"{"Print estimate"}}
                     }
-                    @if s.pending.is_some(){p{"Waiting for local model…"}}
+                    @if s.generating(){p{"Waiting for local model…"}}
                     @else if s.model.is_some(){(editor("","Describe a panel…","generate","Generate"))}
                 }
                 Dialog::Search=>{(editor(if cal{&s.calendar.query}else{s.browser(s.context).files.query()},"Contains…","filter","Search"))}
@@ -467,9 +467,9 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         p{"Read-only folder. No files will be changed."}
                     }
                 }
-                Dialog::Review(source,panel)=>{
-                    p{(if panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}
-                    pre{(source)}
+                Dialog::Review(review)=>{
+                    p{(if review.panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}
+                    pre{(review.source)}
                     button.primary data-action="accept"{"Apply"}
                 }
             }
