@@ -18,7 +18,7 @@ jobs:
       - name: Keep window policy independent of the desktop and native clients
         run: |
           cargo tree --locked --edges normal --prefix none -p folio-shell > "$RUNNER_TEMP/shell.txt"
-          if grep -E '^(folio-(desktop|wayland|calendar|files|html|ollama)|smithay|blitz-[^ ]+|winit|wayland-[^ ]+|vello|wgpu) ' "$RUNNER_TEMP/shell.txt"; then
+          if grep -E '^(folio-(desktop|wayland|calendar|files|html|ollama|interaction)|smithay|blitz-[^ ]+|winit|wayland-[^ ]+|vello|wgpu) ' "$RUNNER_TEMP/shell.txt"; then
             echo 'Window policy must stay independent of clients and rendering.'
             exit 1
           fi
@@ -28,6 +28,14 @@ jobs:
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           cargo test --locked -p folio-wayland --test clients -- --ignored
           cargo test --locked -p folio-desktop --lib embedded_ -- --ignored
+      - name: Exercise app plugins, live Calc and the accessibility adapter
+        run: |
+          sudo apt-get install -y at-spi2-core dbus-daemon gir1.2-atspi-2.0 gir1.2-gtk-3.0 python3-gi libreoffice-calc libreoffice-gtk3 python3-uno
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          export GSETTINGS_BACKEND=memory
+          unset NO_AT_BRIDGE
+          /usr/bin/python3 tests/interaction/providers.py
+          dbus-run-session -- cargo test --locked -p folio-desktop --lib interaction_ -- --ignored --test-threads=1
       - name: Test local model protocol on loopback
         run: cargo test --locked -p folio-ollama loopback_protocol -- --ignored
       - name: Check the HTML evaluator without a display or model server

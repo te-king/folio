@@ -1,3 +1,5 @@
+pub mod interaction;
+use interaction::{Binding, Job, Plugin, Proposal, Registrations};
 mod presentation;
 pub use presentation::{Anchor, Presentation};
 mod actions;
@@ -39,6 +41,7 @@ pub const LARGEST: &str = include_str!("../../../examples/largest.html");
 pub const SEARCH: &str = include_str!("../../../examples/search.html");
 
 pub struct Layer {
+    pub binding: Option<Binding>,
     pub presentation: Presentation,
     pub anchor: Anchor,
     pub panel: Panel,
@@ -69,6 +72,8 @@ impl Layer {
     }
 }
 pub enum Dialog {
+    Waiting(u64, Job),
+    Proposal(Proposal),
     Closed,
     Search,
     Ask,
@@ -79,6 +84,7 @@ pub enum Dialog {
     Review(String, Option<Panel>),
 }
 pub enum Message {
+    Plugin(App, u64, Result<folio_interaction::Reply>),
     Disk(App, u64, reads::Completion),
     Thumbnail,
     Model(u64, App, Result<String>),
@@ -91,6 +97,8 @@ pub enum LayoutEffect {
 }
 
 pub struct Desktop {
+    pub registrations: Registrations,
+    pub plugins: BTreeMap<App, Plugin>,
     pub default_presentation: Presentation,
     pub anchor: Anchor,
     pub popup_focus: Option<App>,
@@ -128,6 +136,8 @@ impl Desktop {
         let wake = Arc::new(AtomicWaker::new());
         let files = FilesController::new(source, live, App::Files, 0, &tx, &wake)?;
         let state = Self {
+            registrations: Default::default(),
+            plugins: BTreeMap::new(),
             windows: WindowBindings::new(mode, active),
             default_presentation: Presentation::Inline,
             anchor: Anchor::default(),
@@ -209,6 +219,7 @@ impl Desktop {
             self.layers.insert(
                 app,
                 Layer {
+                    binding: None,
                     panel,
                     source,
                     draft,
@@ -252,6 +263,7 @@ impl Desktop {
     }
     fn receive(&mut self, msg: Message) -> Result<()> {
         match msg {
+            Message::Plugin(app, id, result) => self.plugin_reply(app, id, result)?,
             Message::Disk(app, incarnation, c) => {
                 if let Some(browser) = self.browsers.get_mut(&app)
                     && browser.incarnation == incarnation
@@ -269,7 +281,7 @@ impl Desktop {
                     html != "REFUSE",
                     "This request is outside the available controls"
                 );
-                let parsed = folio_html::parse(app.capabilities(), &html)?;
+                let parsed = self.parse_proposal(app, &html)?;
                 self.dialog = Some(Dialog::Review(html, parsed));
             }
             _ => {}
@@ -296,8 +308,19 @@ impl Desktop {
         );
         self.revision += 1;
         self.pending = Some((app, id));
+        let guide = match self.binding(app) {
+            Some(binding) if !binding.snapshot.controls.is_empty() => {
+                let names = binding
+                    .snapshot
+                    .controls
+                    .iter()
+                    .map(|c| c.name.as_str())
+                    .collect::<Vec<_>>();
+                folio_html::Instructions::for_bindings(&names)
+            }
+            _ => app.capabilities().instructions(),
+        };
         std::thread::spawn(move || {
-            let guide = app.capabilities().instructions();
             let result = folio_ollama::generate(
                 &model,
                 &folio_html::prompt(&prompt, current.as_deref()),
@@ -362,6 +385,9 @@ impl Desktop {
         self.error = None;
         let target = app.owner();
         match action {
+            A::Inspect => self.inspect(app)?,
+            A::Preview(undo) => self.prepare_change(app, undo)?,
+            A::Confirm => self.apply_change(app)?,
             A::Place(mode) => self.place_panel(app, mode)?,
             A::CycleAnchor => {
                 let layer = self.layers.get_mut(&app).context("No panel")?;
@@ -489,7 +515,7 @@ impl Desktop {
                     }
                     A::Accept => {
                         if let Some(Dialog::Review(src, panel)) = self.dialog.take() {
-                            self.publish(app, src, panel)
+                            self.accept_proposal(app, src, panel)
                         }
                     }
                     A::Preset(src) => self.install(app, src.into())?,

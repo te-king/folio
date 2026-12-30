@@ -4,7 +4,7 @@ use super::{Attrs, Block, Capabilities, Feed, Panel};
 use anyhow::{Context, Result, bail, ensure};
 use std::collections::BTreeMap;
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Number {
     pub label: String,
     pub name: String,
@@ -14,6 +14,23 @@ pub struct Number {
     pub initial: i64,
 }
 impl Number {
+    pub fn valid(&self) -> bool {
+        let n = &self.name;
+        (1..=24).contains(&n.len())
+            && n.as_bytes()[0].is_ascii_lowercase()
+            && n.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            && !matches!(n.as_str(), "prefix" | "title" | "query")
+            && !self.label.trim().is_empty()
+            && self.label.chars().count() <= 40
+            && !self.label.chars().any(char::is_control)
+            && self.min >= -1_000_000
+            && self.min < self.max
+            && self.max <= 1_000_000
+            && self.step > 0
+            && self.accepts(self.max)
+            && self.accepts(self.initial)
+    }
     pub(super) fn parse(
         label: String,
         mut attrs: Attrs,
@@ -26,17 +43,7 @@ impl Number {
         );
         let name = attrs.remove("name").context("Missing name")?;
         ensure!(
-            (1..=24).contains(&name.len())
-                && name.as_bytes()[0].is_ascii_lowercase()
-                && name
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_'),
-            "Invalid name"
-        );
-        ensure!(
-            field(blocks, &name).is_none()
-                && profile.feed(&name).is_err()
-                && !matches!(name.as_str(), "prefix" | "title" | "query"),
+            field(blocks, &name).is_none() && profile.feed(&name).is_err(),
             "Duplicate or reserved name"
         );
         let mut read = |key: &str| -> Result<i64> {
@@ -46,15 +53,7 @@ impl Number {
                 .parse()?)
         };
         let (min, max, step, initial) = (read("min")?, read("max")?, read("step")?, read("value")?);
-        ensure!(
-            attrs.is_empty()
-                && -1_000_000 <= min
-                && min < max
-                && max <= 1_000_000
-                && step > 0
-                && (max - min) % step == 0,
-            "Invalid range"
-        );
+        ensure!(attrs.is_empty(), "Unsupported number attributes");
         let n = Self {
             label,
             name,
@@ -63,10 +62,7 @@ impl Number {
             step,
             initial,
         };
-        ensure!(
-            n.accepts(initial),
-            "Initial value is outside the range or off step"
-        );
+        ensure!(n.valid(), "Invalid number control");
         Ok(n)
     }
     fn accepts(&self, v: i64) -> bool {

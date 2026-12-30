@@ -142,6 +142,7 @@ impl Session {
     pub fn start(
         dom: &mut BaseDocument,
         argv: &[&[OsString]],
+        channels: BTreeMap<usize, std::os::unix::net::UnixStream>,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self> {
         dom.resolve_at_time_origin();
@@ -160,7 +161,7 @@ impl Session {
                 Launch { argv: args, size }
             })
             .collect();
-        let display = Compositor::start(&launches, wake)?;
+        let display = Compositor::start_with_channels(&launches, channels, wake)?;
         let mut session = Self {
             display,
             slots: BTreeMap::new(),

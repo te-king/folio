@@ -79,6 +79,12 @@ pub struct PanelView {
 #[derive(PartialEq)]
 pub enum PanelBlock {
     Heading(String, Presentation, bool),
+    Context(String, Vec<String>),
+    Interaction {
+        changed: bool,
+        undo: bool,
+        available: bool,
+    },
     Number {
         label: String,
         name: String,
@@ -111,6 +117,21 @@ pub enum PanelBlock {
 impl PanelBlock {
     pub fn html(&self) -> Markup {
         match self {
+            Self::Context(context, facts) => html! {div.provider{
+                strong{(context)}
+                @for fact in facts{small{(fact)}}
+            }},
+            Self::Interaction {
+                changed,
+                undo,
+                available,
+            } => html! {div.actions.provider-actions{
+                @if *available {
+                    @if *changed{button.primary data-action="preview-change"{"Review changes"}}
+                    @if *undo{button data-action="restore-change"{"Review undo"}}
+                    button data-action="inspect"{"Refresh"}
+                }@else{small{"Provider disconnected"}}
+            }},
             Self::Heading(title, mode, native) => html! {
                 div.heading{
                     strong title=(title){(title)}
@@ -225,6 +246,13 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
             matches!(app, App::Guest(_)),
         ));
     }
+    if let Some(binding) = &layer.binding {
+        let snapshot = &binding.snapshot;
+        blocks.push(PanelBlock::Context(
+            snapshot.context.clone(),
+            snapshot.facts.clone(),
+        ));
+    }
     let count = |feed| rows(s, app, feed, 0).0;
     for block in &p.blocks {
         let rendered = match block {
@@ -293,6 +321,13 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
         };
         blocks.push(rendered);
     }
+    if let Some(binding) = &layer.binding {
+        blocks.push(PanelBlock::Interaction {
+            changed: binding.proposed(layer) != binding.snapshot.values(),
+            undo: binding.undo.is_some(),
+            available: s.plugins.contains_key(&app),
+        });
+    }
     PanelView {
         app,
         presentation: layer.presentation,
@@ -336,6 +371,8 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
             div.heading{
                 strong{
                     @match dialog{
+                        Dialog::Waiting(..)=>{"App controls"}
+                        Dialog::Proposal(p)=>{(if p.restoring{"Review undo"}else{"Review changes"})}
                         Dialog::Closed=>{"Window closed"}
                         Dialog::Ask=>{"Ask Folio"}
                         Dialog::Search=>{"Search " (if cal{"Calendar"}else{"Files"})}
@@ -346,15 +383,35 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         Dialog::Review(_,_)=>{"Review suggestion"}
                     }
                 }
-                button data-action="cancel" aria-label="Cancel"{(dark("close"))}
+                @if !matches!(dialog,Dialog::Waiting(_,crate::state::interaction::Job::Apply{..})){
+                    button data-action="cancel" aria-label="Cancel"{(dark("close"))}
+                }
             }
             @match dialog{
+                Dialog::Waiting(_,job)=>p{(match job{
+                    crate::state::interaction::Job::Inspect=>"Reading this window…",
+                    crate::state::interaction::Job::Prepare{..}=>"Checking the selection…",
+                    crate::state::interaction::Job::Apply{..}=>"Applying reviewed changes…",
+                })},
+                Dialog::Proposal(proposal)=>@if let Some(binding)=s.binding(s.context){
+                    @if let App::Guest(id) = s.context {
+                        small{"Application · "(s.windows.names[&id])}
+                    }
+                    strong{(binding.snapshot.title)" · "(binding.snapshot.context)}
+                    @for c in &binding.snapshot.controls{
+                        @if let Some(value)=proposal.values.get(&c.name) && *value!=c.value{
+                            p{(c.label)"  "(c.value)" → "strong{(value)}}
+                    }}
+                    p{(proposal.note)}
+                    button.primary data-action="confirm-change"{(if proposal.restoring{"Undo in app"}else{"Apply in app"})}
+                }
                 Dialog::Closed=>{p{"This request ended when its window closed."}}
                 Dialog::Ask=>{
                     @if let App::Guest(id)=s.context{
-                        p{"For "(s.windows.names[&id])" · local controls only"}
+                        p{"For "(s.windows.names[&id]) (if s.plugins.contains_key(&s.context){" · integration enabled"}else{" · local controls only"})}
                     }@else if s.context==App::Local{p{"Standalone · local controls only"}}@else{p{"For " (if cal{"Calendar"}else{"Files"})}}
                     div.actions{
+                        @if s.plugins.contains_key(&s.context){button data-action="inspect"{"App controls"}}
                         @if cal{button data-action="focus"{"Focus time"} button data-action="agenda"{"Agenda"}}
                         @else if s.context.capabilities()==folio_html::Capabilities::Files{button data-action="images"{"Images"} button data-action="largest"{"Largest files"} button data-action="refine"{"Quick search"} button data-action="rename"{"Number photos"}}
                         button data-action="tickets"{"Ticket forecast"}

@@ -7,6 +7,9 @@ use folio_wayland::WindowId as Guest;
 
 #[derive(Debug)]
 pub enum Action {
+    Inspect,
+    Preview(bool),
+    Confirm,
     Cancel,
     Show(App),
     Tile,
@@ -92,6 +95,10 @@ impl Action {
             ["minimize"] => Minimize,
             ["close"] => Close,
             ["ask"] => Ask,
+            ["inspect"] if matches!(app, App::Guest(_)) => Inspect,
+            ["preview-change"] => Preview(false),
+            ["restore-change"] => Preview(true),
+            ["confirm-change"] => Confirm,
             ["inline"] => Place(Presentation::Inline),
             ["popup"] => Place(Presentation::Popup),
             ["detach"] => Place(Presentation::Window),
@@ -176,10 +183,12 @@ impl Action {
 impl Dialog {
     pub fn allows(&self, command: &Action) -> bool {
         use Action::*;
-        matches!(command, Cancel)
+        (matches!(command, Cancel) && !matches!(self, Self::Waiting(_, Job::Apply { .. })))
             || match self {
                 Self::Search => matches!(command, Filter),
-                Self::Ask => matches!(command, Generate | Preset(_)),
+                Self::Ask => matches!(command, Generate | Preset(_) | Inspect),
+                Self::Waiting(..) => false,
+                Self::Proposal(_) => matches!(command, Confirm),
                 Self::Draft(..) => matches!(command, Calendar(CalendarAction::Save)),
                 Self::Event(_) => matches!(command, Calendar(CalendarAction::Remove)),
                 Self::File(..) | Self::Closed => false,

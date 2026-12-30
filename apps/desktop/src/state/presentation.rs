@@ -79,6 +79,7 @@ impl Desktop {
     }
     pub fn guest_exited(&mut self, id: folio_wayland::WindowId) {
         let app = App::Guest(id);
+        self.plugins.remove(&app);
         self.discard(app);
         if self.context == app {
             if self.dialog.is_some() {

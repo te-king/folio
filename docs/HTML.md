@@ -83,3 +83,17 @@ The host supplies the target and placement independently of the fragment.
 | folio --panel FILE --panel-placement window without --app or --embed | A standalone local tool with workspace persistence disabled |
 
 Choose a corner with --anchor top-left, top-right, bottom-left or bottom-right. Top right is the default. In a running session, invoke Ask Folio on the desired client. The local profile supports plain and conditional paragraphs, labeled numeric fields and calculated outputs. [Print estimate](../examples/print.html) works over an unmodified Wayland client. Its values are supplied directly in the panel.
+
+## Inputs from native apps
+
+After inspecting a [registered plugin](Interactions.md), a generated panel for that same window may reference its granted input names.
+
+```html
+<aside aria-label="Ticket estimate">
+  <input data-bind="b2">
+  <input data-bind="b3">
+  <output data-calc="b2 * b3">Revenue</output>
+</aside>
+```
+
+The host supplies the labels, bounds, steps and starting values. A binding takes no other attributes. Unknown names, duplicate inputs, local fields shadowing grants, forms and action attributes are rejected. Expressions can reference earlier fields. A local `--panel` file has no grants. The model only proposes the layout. Applying changes to the app uses a separate review.

@@ -184,7 +184,11 @@ struct Connected {
     child: ManagedProcess,
     size: Size,
 }
-fn spawn(index: usize, Launch { argv, size }: &Launch<'_>) -> Result<Connected> {
+fn spawn(
+    index: usize,
+    Launch { argv, size }: &Launch<'_>,
+    channel: Option<UnixStream>,
+) -> Result<Connected> {
     let (program, args) = argv.split_first().context("Missing Wayland program")?;
     ensure!(size.0 > 0 && size.1 > 0, "The embedded surface has no area");
     let (socket, remote) = UnixStream::pair()?;
@@ -198,10 +202,19 @@ fn spawn(index: usize, Launch { argv, size }: &Launch<'_>) -> Result<Connected> 
         .env("GDK_BACKEND", "wayland")
         .env("QT_QPA_PLATFORM", "wayland")
         .stdin(Stdio::null())
-        .fd_mappings(vec![FdMapping {
-            parent_fd: remote.into(),
-            child_fd: 3,
-        }])?;
+        .env_remove("FOLIO_INTERACTION_FD");
+    let mut descriptors = vec![FdMapping {
+        parent_fd: remote.into(),
+        child_fd: 3,
+    }];
+    if let Some(socket) = channel {
+        command.env("FOLIO_INTERACTION_FD", "4");
+        descriptors.push(FdMapping {
+            parent_fd: socket.into(),
+            child_fd: 4,
+        });
+    }
+    command.fd_mappings(descriptors)?;
     let child = ManagedProcess(
         command
             .spawn()
@@ -217,17 +230,35 @@ fn spawn(index: usize, Launch { argv, size }: &Launch<'_>) -> Result<Connected> 
 
 /// A shared display and seat. Each child receives its own inherited socket.
 pub struct Compositor {
+    pids: BTreeMap<usize, u32>,
     tx: Sender<Request>,
     mailbox: Arc<Mailbox>,
     thread: Option<JoinHandle<()>>,
 }
 impl Compositor {
     pub fn start(launches: &[Launch<'_>], wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
+        Self::start_with_channels(launches, BTreeMap::new(), wake)
+    }
+    pub fn pid(&self, index: usize) -> Option<u32> {
+        self.pids.get(&index).copied()
+    }
+
+    /// Optional, per-launch private application channels. The compositor
+    /// only transfers the descriptor and never parses application messages.
+    pub fn start_with_channels(
+        launches: &[Launch<'_>],
+        mut channels: BTreeMap<usize, UnixStream>,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Result<Self> {
         ensure!(!launches.is_empty(), "No Wayland clients requested");
+        ensure!(
+            channels.keys().all(|i| *i < launches.len()),
+            "Unknown client channel"
+        );
         let mut clients = Vec::new();
         let mut initial = Changes::default();
         for (index, launch) in launches.iter().enumerate() {
-            match spawn(index, launch) {
+            match spawn(index, launch, channels.remove(&index)) {
                 Ok(client) => clients.push(client),
                 Err(e) => {
                     initial.exits.insert(index, Err(format!("{e:#}")));
@@ -239,6 +270,7 @@ impl Compositor {
         {
             anyhow::bail!("{e}");
         }
+        let pids = clients.iter().map(|c| (c.index, c.child.0.id())).collect();
         let count = launches.len();
         let (tx, rx) = channel::channel();
         let mailbox = Arc::new(Mailbox {
@@ -257,6 +289,7 @@ impl Compositor {
                 }
             })?;
         Ok(Self {
+            pids,
             tx,
             mailbox,
             thread: Some(thread),

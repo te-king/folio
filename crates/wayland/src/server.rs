@@ -310,10 +310,14 @@ pub(super) fn run(
         }
         display.flush_clients()?;
     }
-    drop(display);
+    // DisplayHandle keeps the backend alive too. Release every owner before
+    // waiting so launchers can see EOF and reap their children.
+    let mut peers = std::mem::take(&mut server.peers);
+    drop((events, server, dh, display));
     // Give all children the same grace period, then ManagedProcess reaps them.
-    for _ in 0..20 {
-        if server.peers.values_mut().all(|p| {
+    let deadline = Instant::now() + CLIENT_EXIT_GRACE;
+    while Instant::now() < deadline {
+        if peers.values_mut().all(|p| {
             p.process
                 .as_mut()
                 .is_none_or(|child| matches!(child.0.try_wait(), Ok(Some(_))))
@@ -324,6 +328,8 @@ pub(super) fn run(
     }
     Ok(())
 }
+// Client launchers may need to wait for and reap a nested process.
+const CLIENT_EXIT_GRACE: Duration = Duration::from_millis(500);
 impl Server {
     fn time(&self) -> u32 {
         self.start.elapsed().as_millis() as u32
@@ -338,7 +344,7 @@ impl Server {
             }
             let since = peer.disconnected.get_or_insert_with(Instant::now);
             let result = match child.0.try_wait() {
-                Ok(None) if since.elapsed() < Duration::from_millis(100) => continue,
+                Ok(None) if since.elapsed() < CLIENT_EXIT_GRACE => continue,
                 Ok(Some(status)) if !status.success() => {
                     Err(format!("Wayland client exited with {status}"))
                 }

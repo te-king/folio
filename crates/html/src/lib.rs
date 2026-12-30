@@ -86,6 +86,14 @@ pub struct Panel {
     pub blocks: Vec<Block>,
 }
 impl Panel {
+    /// App-provided metrics share the same expression language as data-calc.
+    pub fn add_local_metric(&mut self, expression: &str, label: String) -> Result<()> {
+        ensure!(self.blocks.len() < 16, "Too many controls");
+        let expr = Expression::parse(expression, Capabilities::Local, &self.blocks)?;
+        self.blocks
+            .push(Block::Calculation(expr, clean(&label, 40)?));
+        Ok(())
+    }
     pub fn field(&self) -> Option<&'static str> {
         self.blocks.iter().find_map(|b| match b {
             Block::Draft { .. } => Some("title"),
@@ -102,6 +110,18 @@ pub struct Instructions {
 pub fn prompt(request: &str, current: Option<&str>) -> String {
     let current = current.unwrap_or("none");
     format!("Current panel definition: {current}\nRequest: {request}")
+}
+impl Instructions {
+    /// Only names from a validated grant may be included in this prompt.
+    pub fn for_bindings(names: &[&str]) -> Self {
+        let keys = names.join(", ");
+        Self {
+            system: format!(
+                r#"Return one <aside aria-label="Estimate"> with up to 16 children. Available app input names: {keys}. Bind using <input data-bind="NAME"> with an exact listed name. Use each once. Keep existing bindings unless asked to remove them. Use earlier inputs in <output data-calc="NAME * 2">Double</output> or <p data-if="NAME > 50">Large</p>. Integer + - * / and comparisons only. The host fills in labels, constraints and values and handles review and apply. No data access, actions, scripts, links, styles or Markdown. Return <aside hidden></aside> to dismiss or REFUSE for unsupported requests."#
+            ),
+            format: None,
+        }
+    }
 }
 impl Capabilities {
     pub fn instructions(self) -> Instructions {
@@ -235,6 +255,19 @@ fn only(attrs: Attrs, key: &str) -> Result<String> {
 
 /// None is an explicit dismissal. Errors leave the current panel intact.
 pub fn parse(app: Capabilities, html: &str) -> Result<Option<Panel>> {
+    parse_fragment(app, html, &[])
+}
+/// Bind names only against the capabilities of this specific app snapshot.
+/// Labels, defaults and constraints are exclusively supplied by the host.
+pub fn parse_bound(html: &str, controls: &[Number]) -> Result<Option<Panel>> {
+    let mut names = std::collections::HashSet::new();
+    ensure!(
+        controls.len() <= 8 && controls.iter().all(|n| n.valid() && names.insert(&n.name)),
+        "Invalid controls"
+    );
+    parse_fragment(Capabilities::Local, html, controls)
+}
+fn parse_fragment(app: Capabilities, html: &str, controls: &[Number]) -> Result<Option<Panel>> {
     let mut f = Fragment::new(html)?;
     let mut attrs = f.open("aside")?;
     let panel = if attrs.len() == 1 && attrs.get("hidden").is_some_and(String::is_empty) {
@@ -258,16 +291,35 @@ pub fn parse(app: Capabilities, html: &str) -> Result<Option<Panel>> {
             let tag = tag.clone();
             ensure!(blocks.len() < 16, "Too many controls");
             let mut attrs = f.open(&tag)?;
-            if tag != "label" && !attrs.contains_key("data-calc") && !attrs.contains_key("data-if")
+            if tag != "label"
+                && tag != "input"
+                && !attrs.contains_key("data-calc")
+                && !attrs.contains_key("data-if")
             {
                 ensure!(seen.insert(tag.clone()), "Repeated <{tag}>");
             }
             blocks.push(match tag.as_str() {
+                "input" => {
+                    let name = only(attrs, "data-bind")?;
+                    let number = controls
+                        .iter()
+                        .find(|n| n.name == name)
+                        .context("No grant for this binding")?;
+                    ensure!(
+                        bindings::field(&blocks, &name).is_none(),
+                        "Repeated binding"
+                    );
+                    Block::Number(number.clone())
+                }
                 "label" if attrs.is_empty() => {
                     let Some(Part::Text(text)) = f.0.next() else {
                         bail!("Expected a field label")
                     };
                     let number = Number::parse(clean(&text, 40)?, f.open("input")?, app, &blocks)?;
+                    ensure!(
+                        !controls.iter().any(|n| n.name == number.name),
+                        "A local field cannot shadow a binding"
+                    );
                     f.close("label")?;
                     Block::Number(number)
                 }
@@ -458,5 +510,46 @@ mod local_tests {
         ] {
             assert!(parse(Capabilities::Local, src).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod binding_tests {
+    use super::*;
+
+    #[test]
+    fn bound_names_are_scoped_and_cannot_be_redeclared_or_reconfigured() -> Result<()> {
+        let controls = [Number {
+            name: "price".into(),
+            label: "Price".into(),
+            min: 1,
+            max: 20,
+            step: 1,
+            initial: 5,
+        }];
+        let wrap = |body: &str| format!("<aside aria-label='Cost'>{body}</aside>");
+        let valid = wrap("<input data-bind='price'><output data-calc='price*2'>Pair</output>");
+        assert!(parse(Capabilities::Local, &valid).is_err());
+        let mut panel = parse_bound(&valid, &controls)?.unwrap();
+        assert!(panel.add_local_metric("images", "Files".into()).is_err());
+        assert!(panel.add_local_metric("price + 1", "Each".into()).is_ok());
+        let mut values = Values::new(&panel, None);
+        values.adjust(&panel, "price", true)?;
+        let Block::Calculation(expr, _) = &panel.blocks[1] else {
+            panic!()
+        };
+        assert_eq!(expr.evaluate(&values, &|_| 0), Some(12));
+        for body in [
+            "<input data-bind='other'>",
+            "<input data-bind='price' value='10'>",
+            "<input data-bind='price'><input data-bind='price'>",
+            "<input data-bind='price' data-action='confirm-change'>",
+            "<button data-action='confirm-change'>Apply</button>",
+            "<label>Fake<input type='number' name='price' min='1' max='9' step='1' value='6'></label>",
+            "<output data-calc='price'>Leak</output>",
+        ] {
+            assert!(parse_bound(&wrap(body), &controls).is_err(), "{body}");
+        }
+        Ok(())
     }
 }

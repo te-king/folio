@@ -1178,6 +1178,7 @@ dependencies = [
  "folio-calendar",
  "folio-files",
  "folio-html",
+ "folio-interaction",
  "folio-ollama",
  "folio-shell",
  "folio-wayland",
@@ -1224,6 +1225,15 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "html5ever",
+ "serde_json",
+]
+
+[[package]]
+name = "folio-interaction"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "serde",
  "serde_json",
 ]
 

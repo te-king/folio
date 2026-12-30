@@ -115,6 +115,12 @@ struct Options {
     /// Stable layout label per --embed, in order. Supply all labels before the first --embed.
     #[arg(long = "client-id", value_name = "LABEL")]
     client_ids: Vec<String>,
+    /// Opt in a launch by 1-based index. Use N=app or N=./trusted-executable.
+    #[arg(long = "plugin", value_name = "N=PROVIDER")]
+    plugins: Vec<String>,
+    /// Inspect the selected launch on startup and show its app controls.
+    #[arg(long, value_name = "N", conflicts_with = "panel")]
+    inspect: Option<usize>,
     /// Launch a Wayland app. Repeat --embed for another app. Put Folio options first.
     #[arg(long, num_args=1.., allow_hyphen_values=true, conflicts_with="html",value_name="COMMAND")]
     embed: Vec<OsString>,
@@ -144,6 +150,8 @@ pub fn run(default: Mode) -> Result<()> {
     let options = Options::parse();
     let clients = commands(&options.embed)?;
     let launches = windows::Launches::new(&clients, &options.client_ids)?;
+    let registrations =
+        state::interaction::Registrations::parse(options.plugins, options.inspect, clients.len())?;
     let embedding = !clients.is_empty();
     let standalone = options.panel.is_some()
         && options.panel_placement == state::Presentation::Window
@@ -176,6 +184,7 @@ pub fn run(default: Mode) -> Result<()> {
     };
     let live = options.snapshot.is_none() && options.html.is_none();
     let mut state = state::Desktop::new(mode, options.date, source, options.model, live)?;
+    state.registrations = registrations;
     let panel = options.panel.is_some();
     state.default_presentation = options.panel_placement;
     state.anchor = options.anchor;

@@ -1,0 +1,209 @@
+#!/usr/bin/python3
+"""Launch an isolated LibreOffice Calc instance and expose its selected inputs."""
+import argparse
+import contextlib
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import tempfile
+import time
+
+from folio_plugin import Reading, Rejected, serve
+
+
+class Calc:
+    def __init__(self, desktop, doc, demo=False):
+        import uno
+        self.input_formats = (uno.getConstantByName("com.sun.star.util.NumberFormat.NUMBER")
+                              | uno.getConstantByName("com.sun.star.util.NumberFormat.CURRENCY"))
+        self.demo = demo
+        self.desktop = desktop
+        self.doc = doc
+        self.controller = doc.CurrentController
+
+    def selection(self):
+        if (self.desktop.CurrentComponent != self.doc
+                or self.doc.CurrentController != self.controller):
+            raise Rejected("Return to the original Calc document.")
+        selected = self.controller.Selection
+        if not hasattr(selected, "RangeAddress"):
+            raise Rejected("Select a single rectangular range.")
+        a = selected.RangeAddress
+        width, height = a.EndColumn - a.StartColumn + 1, a.EndRow - a.StartRow + 1
+        if not 1 <= width * height <= 8:
+            raise Rejected("Select up to eight input cells.")
+        sheet = self.doc.Sheets.getByIndex(a.Sheet)
+        if sheet.Name != self.controller.ActiveSheet.Name:
+            raise Rejected("Return to the selected sheet.")
+        return sheet, selected, width, height
+
+    def read(self, pid):
+        return self.describe(*self.selection())
+
+    def describe(self, sheet, selected, width, height):
+        context = selected.AbsoluteName.replace("$", "")[:120]
+        identity = (self.doc, sheet.Name, selected.AbsoluteName, width, height)
+        formats = self.doc.getNumberFormats()
+        format_keys = []
+        controls = []
+        for y in range(height):
+            for x in range(width):
+                cell = selected.getCellByPosition(x, y)
+                ref = cell.AbsoluteName.rsplit(".", 1)[-1].replace("$", "")
+                value = cell.Value
+                format_keys.append(cell.NumberFormat)
+                number_type = formats.getByKey(format_keys[-1]).Type
+                if (self.doc.isReadonly() or sheet.isProtected() or cell.IsMerged
+                        or not number_type & self.input_formats
+                        or cell.Type.value != "VALUE" or not value.is_integer()
+                        or abs(value) > 1000000):
+                    return Reading(identity, "Calc selection", context,
+                                   facts=["Select unprotected, whole-number or currency inputs.",
+                                          "Formulas, dates, merged cells and text are left untouched."])
+                controls.append(dict(name=ref.lower(), label=ref, min=-1000000,
+                                     max=1000000, step=1, value=int(value)))
+        identity += (tuple(format_keys),)
+        if (self.demo and context == "Launch.B2:B3"
+                and sheet.getCellRangeByName("B4").Formula == "=B2*B3"
+                and sheet.getCellRangeByName("A2:A3").DataArray == (("Attendance",), ("Ticket price",))):
+            controls[0]["label"] = "Attendance · B2"
+            controls[1]["label"] = "Ticket price · B3"
+            revenue = sheet.getCellRangeByName("B4").Value
+            return Reading(identity, "Ticket forecast", context, controls,
+                           [f"Current revenue  {revenue:,.0f}"], reversible=True,
+                           metrics=[dict(label="Projected revenue", expression="b2 * b3")])
+        total = sum(c["value"] for c in controls)
+        return Reading(identity, "Calc selection", context, controls,
+                       [f"Current sum  {total}"], reversible=True)
+
+    def preview(self, reading, values):
+        result = (f'Projected revenue  {values["b2"] * values["b3"]:,}' if reading.metrics
+                  else f"New sum  {sum(values.values()):,}")
+        return result + ". Calc will recalculate formulas. Save manually in Calc."
+
+    def commit(self, reading, values):
+        # Re-read after acquiring the controller lock. One rectangular write
+        # prevents per-cell round trips and never touches surrounding formulas.
+        self.doc.lockControllers()
+        try:
+            sheet, selected, width, height = self.selection()
+            if self.describe(sheet, selected, width, height) != reading:
+                raise Rejected("Selection changed. Refresh and review again.")
+            data = [float(values[c["name"]]) for c in reading.controls]
+            selected.setDataArray(tuple(tuple(data[y*width:(y+1)*width]) for y in range(height)))
+        finally:
+            self.doc.unlockControllers()
+
+
+def prop(uno, name, value):
+    item = uno.createUnoStruct("com.sun.star.beans.PropertyValue")
+    item.Name, item.Value = name, value
+    return item
+
+
+def connect(pipe, process):
+    import uno
+    local = uno.getComponentContext()
+    resolver = local.ServiceManager.createInstanceWithContext(
+        "com.sun.star.bridge.UnoUrlResolver", local)
+    for attempt in range(120):
+        if process.poll() is not None:
+            raise RuntimeError("Calc stopped before connecting")
+        try:
+            remote = resolver.resolve(f"uno:{pipe};urp;StarOffice.ComponentContext")
+            return remote.ServiceManager.createInstanceWithContext(
+                "com.sun.star.frame.Desktop", remote)
+        except Exception as e:
+            if attempt == 119:
+                raise RuntimeError("UNO endpoint unavailable") from e
+            time.sleep(0.05)
+    raise RuntimeError("Calc did not open the private UNO pipe")
+
+
+def load(desktop, path):
+    import uno
+    url = path.resolve(strict=True).as_uri() if path else "private:factory/scalc"
+    options = (
+        prop(uno, "MacroExecutionMode", uno.getConstantByName("com.sun.star.document.MacroExecMode.NEVER_EXECUTE")),
+        prop(uno, "UpdateDocMode", uno.getConstantByName("com.sun.star.document.UpdateDocMode.NO_UPDATE")),
+    ) if path else ()
+    doc = desktop.loadComponentFromURL(url, "_blank", 0, options)
+    if not doc or not doc.supportsService("com.sun.star.sheet.SpreadsheetDocument"):
+        raise RuntimeError("Open a Calc spreadsheet")
+    if not path:
+        sheet = doc.Sheets.getByIndex(0)
+        sheet.Name = "Launch"
+        sheet.getCellRangeByName("A1:B4").DataArray = (
+            ("Ticket forecast", "Plan"), ("Attendance", 380.0),
+            ("Ticket price", 55.0), ("Revenue", 0.0))
+        sheet.getCellRangeByName("B4").Formula = "=B2*B3"
+        sheet.Columns.getByIndex(0).Width = 5500
+        sheet.Columns.getByIndex(1).Width = 3400
+        sheet.getCellRangeByName("A1:B1").CellBackColor = 0xDBDEF7
+        doc.CurrentController.select(sheet.getCellRangeByName("B2:B3"))
+        doc.setModified(False)
+    return doc
+
+
+@contextlib.contextmanager
+def office(headless, path):
+    program = shutil.which("libreoffice") or shutil.which("soffice")
+    if not program:
+        raise RuntimeError("Install LibreOffice Calc and python3-uno")
+    pipe = "pipe,name=folio_" + secrets.token_hex(20)
+    with tempfile.TemporaryDirectory(prefix="folio-calc-") as tmp:
+        args = [program, "-env:UserInstallation=" + Path(tmp).as_uri(),
+                "--nodefault", "--nologo", "--nofirststartwizard", "--norestore",
+                f"--accept={pipe};urp;StarOffice.ComponentContext"]
+        env = os.environ.copy()
+        env.pop("FOLIO_INTERACTION_FD", None)
+        fds = ()
+        if headless:
+            args.append("--headless")
+        else:
+            # LibreOffice restarts once when initializing a profile. Complete
+            # that restart before giving it a single-use Wayland connection.
+            bootstrap = env.copy()
+            bootstrap.pop("WAYLAND_SOCKET", None)
+            subprocess.run(args[:-1] + ["--headless", "--terminate_after_init"],
+                           env=bootstrap, stdout=subprocess.DEVNULL, check=True, timeout=12)
+            env["SAL_USE_VCLPLUGIN"] = "gtk3"
+            if "WAYLAND_SOCKET" in env:
+                fds = (int(env["WAYLAND_SOCKET"]),)
+        proc = subprocess.Popen(args, pass_fds=fds, env=env,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+        for fd in fds:
+            os.close(fd)
+        try:
+            desktop = connect(pipe, proc)
+            doc = load(desktop, path)
+            provider = Calc(desktop, doc, demo=path is None)
+            provider.process = proc
+            yield provider
+        finally:
+            if headless and proc.poll() is None:
+                with contextlib.suppress(Exception):
+                    doc.dispose()
+                    desktop.terminate()
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                proc.terminate()
+                proc.wait(timeout=3)
+
+
+if __name__ == "__main__":
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("file", nargs="?", type=Path)
+    args.add_argument("--headless", action="store_true", help="Test the protocol over stdio")
+    options = args.parse_args()
+    with office(options.headless, options.file) as provider:
+        if options.headless:
+            serve(provider)
+        else:
+            # Losing the optional integration must not close a live document.
+            with contextlib.suppress(OSError, ValueError):
+                serve(provider, provider.process)
+            provider.process.wait()

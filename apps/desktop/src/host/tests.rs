@@ -681,5 +681,6 @@ fn cascade_can_raise_and_reopen_a_fifth_independent_window() {
     assert!(c.state.windows.lookup(Content::Native(last)).is_none());
 }
 
+mod interaction;
 mod navigation;
 mod rendering;

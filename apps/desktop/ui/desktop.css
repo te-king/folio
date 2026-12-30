@@ -405,3 +405,10 @@ folio-window .panel.popup {
   .popup.top-right,.popup.bottom-right {right:12px}
   .popup.top-left,.popup.bottom-left {left:12px}
 }
+
+.provider {display:flex;flex-direction:column;gap:4px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
+.provider strong {font-size:14px}
+.provider-actions {margin-top:14px;margin-bottom:0}
+.provider-actions .primary {color:white;background:#5859a4}
+.modal > small {display:block;margin-bottom:8px;color:var(--muted)}
+.modal > strong,.modal > small,.modal > p {overflow-wrap:anywhere}

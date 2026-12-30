@@ -49,9 +49,28 @@ In Files, change the prefix, increment the starting number or toggle a row to ex
 
 Use the panel heading to float it over the content, change corners, detach it into a separate window or close it. A detached tool has its own dock icon and window controls. The split icon returns it to its owner. Press Escape while the popup has focus to dismiss it.
 
-With a native window active, **Ask Folio** offers local calculators. Clicking the client returns keyboard control to it. These panels can calculate from entered values. They have no access to native document contents or editing commands. The print example estimates a price and never submits a print job.
+By default, **Ask Folio** offers local calculators over a native window. Clicking the client returns keyboard control to it. These panels can calculate from entered values. They have no access to native document contents or editing commands. The print example estimates a price and never submits a print job.
 
 See the [phone layout](previews/rename-mobile.png), [standalone forecast](previews/standalone.png) and [HTML contract](docs/HTML.md).
+
+## Connect native app controls
+
+An app can implement the [interaction API](docs/Interactions.md) directly or use an adapter. Each launch opts in separately. The same popup handles inspection, local calculations, review, apply and reviewed undo. Only launch trusted plugins. They run with your user permissions.
+
+```sh
+# GTK app with its own integration
+cargo run --locked -p folio-desktop -- --plugin 1=app --inspect 1 --embed ./examples/print-studio
+
+# The same GTK app through Linux accessibility
+cargo run --locked -p folio-desktop -- --plugin 1=./plugins/folio-atspi --inspect 1 --embed ./examples/print-studio
+
+# Unsaved Calc example using LibreOffice UNO
+cargo run --locked -p folio-desktop -- --plugin 1=app --inspect 1 --embed ./plugins/folio-calc
+```
+
+See [dependencies, protocol and examples](docs/Interactions.md). Omit `--inspect 1` to open the popup later from **Ask Folio → App controls**. Use **Refresh** after changing the selection. **Apply in app** modifies the live application. Save spreadsheets in Calc before exiting Folio.
+
+![Ticket forecast bound to the selected cells of LibreOffice Calc](previews/calc-interaction.png)
 
 ## Switch windows and keep your layout
 

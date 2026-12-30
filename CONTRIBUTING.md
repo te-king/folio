@@ -38,3 +38,17 @@ The loopback test starts a temporary HTTP listener. It needs no installed model.
 - Retain the evaluator's independence from the native host. Record model and suite names with measurements.
 
 Read [Architecture](docs/Architecture.md) and [HTML panels](docs/HTML.md) for the current boundaries.
+
+## Native interactions
+
+Run the normal workspace tests for framing, reply validation, window routing and model grants. For the [live integrations](docs/Interactions.md), install `libreoffice-calc libreoffice-gtk3 python3-uno python3-gi gir1.2-gtk-3.0 gir1.2-atspi-2.0 at-spi2-core dbus-daemon`. Use a private runtime directory and session bus.
+
+```sh
+export XDG_RUNTIME_DIR="$(mktemp -d)"
+export GSETTINGS_BACKEND=memory
+unset NO_AT_BRIDGE
+/usr/bin/python3 tests/interaction/providers.py
+dbus-run-session -- cargo test --locked -p folio-desktop --lib interaction_ -- --ignored --test-threads=1
+```
+
+These tests exercise real GTK and LibreOffice windows through the popup, reject an ambiguous accessibility target, verify stale proposals and read back the spreadsheet formula. They use disposable documents.

@@ -97,6 +97,10 @@ pub fn snapshot(
         client.layout = layout;
         client.embed(argv)?;
         client.session.as_ref().unwrap().snapshot()?;
+        if let Some(app) = client.state.registrations.inspect.take() {
+            client.state.inspect_for_export(app)?;
+            client.update();
+        }
         // Reconcile additional toplevels and their resize replies using the
         // same CSS bounds as the live host. Animation or a fixed-size client
         // cannot hold a snapshot open indefinitely.
@@ -198,9 +202,10 @@ impl EventHandler for Input<'_> {
 }
 
 struct Client {
+    // Close interaction sockets before the compositor waits for its children.
+    state: Desktop,
     session: Option<Session>,
     dom: HtmlDocument,
-    state: Desktop,
     previous: view::Scene,
     grab: Option<frames::Grab>,
     frame_dirty: bool,
@@ -237,7 +242,10 @@ impl Client {
     }
     fn embed(&mut self, argv: &[&[OsString]]) -> Result<()> {
         let wake = self.state.wake.clone();
-        let session = Session::start(&mut self.dom, argv, move || wake.wake())?;
+        let channels = self.state.registrations.channels()?;
+        let session = Session::start(&mut self.dom, argv, channels.guests, move || wake.wake())?;
+        self.state
+            .connect_plugins(&session.display, channels.host)?;
         self.session = Some(session);
         self.apply_keyboard(false);
         Ok(())
@@ -275,6 +283,17 @@ impl Client {
                             self.state.windows.activate(Content::Native(id));
                         }
                         session.add(id, image.size);
+                        rebuild = true;
+                    }
+                    if frame.is_some()
+                        && self.state.registrations.inspect == Some(App::Guest(id))
+                        && self.state.dialog.is_none()
+                    {
+                        self.state.registrations.inspect = None;
+                        self.state.windows.activate(Content::Native(id));
+                        if let Err(e) = self.state.inspect(App::Guest(id)) {
+                            self.state.error = Some(e.to_string());
+                        }
                         rebuild = true;
                     }
                     session.present(id, frame);

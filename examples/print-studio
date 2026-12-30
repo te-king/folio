@@ -1,0 +1,66 @@
+#!/usr/bin/python3
+"""The same GTK app works on its own, with AT-SPI, or as a Folio provider."""
+import os
+from pathlib import Path
+import sys
+
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import GLib, Gtk
+
+window = Gtk.Window(title="Print Studio")
+window.set_default_size(820, 480)
+window.connect("destroy", Gtk.main_quit)
+box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, margin=48)
+window.add(box)
+
+
+def label(text):
+    widget = Gtk.Label(xalign=0)
+    widget.set_markup(text)
+    box.pack_start(widget, False, False, 0)
+    return widget
+
+
+label('<span size="xx-large" weight="bold">Print settings</span>')
+label("Field notes   /   A5 booklet")
+label("Copies")
+copies = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 100, 1)
+copies.set_halign(Gtk.Align.START)
+copies.set_size_request(410, -1)
+copies.set_value(12)
+copies.set_digits(0)
+copies.get_accessible().set_name("Copies")
+box.pack_start(copies, False, False, 0)
+total = label("")
+
+
+def update(scale):
+    total.set_markup(f"<b>{int(scale.get_value()) * 8} sheets</b>    ·    8 sheets per copy")
+
+
+copies.connect("value-changed", update)
+update(copies)
+window.show_all()
+
+if "FOLIO_INTERACTION_FD" in os.environ:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugins"))
+    from folio_plugin import Reading, Session, serve_glib
+
+    class Booklet:
+        def read(self, pid):
+            return Reading("field-notes", "Booklet estimate", "Field notes · A5",
+                           [dict(name="copies", label="Copies", min=1, max=100,
+                                 step=1, value=int(copies.get_value()))],
+                           ["8 sheets per copy"], reversible=True,
+                           metrics=[dict(label="Sheets needed", expression="copies * 8")])
+
+        def preview(self, reading, values):
+            return f'{values["copies"] * 8} sheets. Updates the estimate only.'
+
+        def commit(self, reading, values):
+            copies.set_value(values["copies"])
+
+    serve_glib(GLib, Session(Booklet()))
+
+Gtk.main()

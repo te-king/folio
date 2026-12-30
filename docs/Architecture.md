@@ -104,3 +104,11 @@ The shell owns presentation. Only a host action or launch option chooses a place
 A panel always retains its original target and grants. Detachment preserves numeric controls and text drafts, and closing its source closes any detached tool. Standalone tools have a local profile and no parent. The local profile allows only bounded controls and calculations. It grants no feeds, forms, process, file or guest API access.
 
 Clicks over a guest reach Smithay only when Blitz hits the actual native surface or an existing guest pointer grab owns the sequence. A focused popup suspends the guest keyboard seat and scopes Tab traversal to its own controls. A click back in the client or popup dismissal restores the seat. Native xdg popups retain their own lifecycle.
+
+## Optional native interactions
+
+`crates/interaction` defines a versioned request/reply protocol and a bounded worker per channel. `crates/wayland` transfers an optional file descriptor when spawning a client, reports its PID and handles Wayland independently of the interaction protocol. The host can alternatively start an adapter executable connected over stdin and stdout. A launch has at most one provider. Only the first native window receives its grant.
+
+`apps/desktop/src/state/interaction.rs` binds the provider to that window. Its snapshot supplies data for validated `data-bind` fields. Model review and app review are separate. Inspection and preparation are cancellable. Late responses are ignored. Once the user confirms, the host waits for readback or reports an uncertain outcome. The app must revalidate its private target identity and values before writing. Undo uses the same path with the prior values.
+
+The protocol carries typed data and constrained arithmetic. The shell renders the diff, confirmation controls and errors. Optional adapters run with the user's privileges. See [Native interaction plugins](Interactions.md) for the trust model, GTK example, Calc integration and AT-SPI limits.
