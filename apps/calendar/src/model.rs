@@ -129,7 +129,7 @@ impl Calendar {
             .filter(|e| self.visible[e.group as usize])
     }
     pub fn matches(&self, e: &Event) -> bool {
-        e.title.to_lowercase().contains(&self.query.to_lowercase())
+        self.query.is_empty() || e.title.to_lowercase().contains(&self.query.to_lowercase())
     }
     pub fn gaps(&self) -> Vec<Slot> {
         let mut free = vec![];

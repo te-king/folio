@@ -135,9 +135,9 @@ impl Files {
                 self.data.view = view;
                 return;
             }
-            Intent::Clear => self.data.query.clear(),
+            Intent::Clear => self.data.set_query(String::new()),
             Intent::Filter => {
-                self.data.query = value.text("query").to_owned();
+                self.data.set_query(value.text("query").to_owned());
                 if let Some(view) = value.choice("view") {
                     self.data.view = if view == "list" {
                         View::List
@@ -213,7 +213,7 @@ impl Files {
             Action::Prompt => self.overlay = Overlay::Prompt(String::new(), TextEditor::default()),
             Action::Search => self.overlay = Overlay::Search(TextEditor::default()),
             Action::ClearSearch => {
-                self.data.query.clear();
+                self.data.set_query(String::new());
                 self.overlay = Overlay::None;
                 self.viewport.first = 0;
                 self.panel_page = 0
@@ -255,7 +255,7 @@ impl Files {
         Ok(Command::Redraw)
     }
     fn move_selection(&mut self, delta: isize) -> Option<Action> {
-        let ids = self.data.feed(Feed::Entries);
+        let ids = self.data.visible();
         let last = ids.len().checked_sub(1)?;
         let index = ids
             .iter()
@@ -269,7 +269,9 @@ impl Files {
                 editor.apply(text, 120, edit);
             }
             Overlay::Search(editor) => {
-                if editor.apply(&mut self.data.query, 120, edit) {
+                let mut query = self.data.query().to_owned();
+                if editor.apply(&mut query, 120, edit) {
+                    self.data.set_query(query);
                     self.data.selection = None;
                     self.viewport.first = 0;
                     self.panel_page = 0;
@@ -307,7 +309,7 @@ impl Files {
             Key::Named(PageUp) => Action::Scroll(-(self.viewport.rows as isize)),
             Key::Named(Backspace) => Action::Up,
             Key::Named(F5) => Action::Refresh,
-            Key::Named(Escape) if !self.data.query.is_empty() => Action::ClearSearch,
+            Key::Named(Escape) if !self.data.query().is_empty() => Action::ClearSearch,
             Key::Named(Escape) if self.ui.layout.panel.is_some() => Action::Dismiss,
             Key::Named(Escape) => Action::ClearSelection,
             Key::Character(t) => match t.as_str() {
@@ -447,7 +449,7 @@ fn main() -> Result<()> {
     }
     if !options.query.is_empty() {
         app.data.selection = None;
-        app.data.query = options.query;
+        app.data.set_query(options.query);
     }
     launch.start(app, "Folio Files", Files::patch)
 }

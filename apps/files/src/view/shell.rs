@@ -31,7 +31,7 @@ pub(super) fn header(u: &mut Ui, f: &Frame, d: &Browser, layout: &Layout<FilesSc
     for t in layout.tools.iter().rev() {
         right -= step;
         let (icon, active, action) = match t {
-            Tool::Search => (SEARCH, !d.query.is_empty(), Action::Search),
+            Tool::Search => (SEARCH, !d.query().is_empty(), Action::Search),
             Tool::View(v) => (
                 if *v == View::Grid { GRID } else { LIST },
                 *v == d.view,

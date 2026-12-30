@@ -133,7 +133,7 @@ fn retained_slots_follow_structure_and_uninterrupted_layer_lifetimes() -> Result
         .unwrap()
         .0;
     a.input(Input::Click(hit.center()));
-    assert_eq!(a.data.query, "fern");
+    assert_eq!(a.data.query(), "fern");
     a.ui.transaction(&["@drop shorter;", "@drop adaptive;", ADAPTIVE])?;
     assert_eq!(a.ui.forms.focused_id(), None);
     let fresh = frame(&mut a);

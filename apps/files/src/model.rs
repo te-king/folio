@@ -3,7 +3,87 @@ use crate::{
     storage::{Entry, Kind, Source, display},
 };
 use anyhow::{Context, Result};
-use std::path::{Path, PathBuf};
+use std::{
+    cell::OnceCell,
+    cmp::Reverse,
+    collections::BinaryHeap,
+    path::{Path, PathBuf},
+};
+
+const MAX_ROWS: usize = folio_components::MAX_LIST_ROWS as usize;
+
+/// A panel needs a count and a bounded prefix. Only the main collection
+/// needs random access to the entire filtered set.
+pub struct FeedRows<'a> {
+    pub count: usize,
+    pub ids: &'a [usize],
+}
+
+#[derive(Default)]
+struct Prefix {
+    count: usize,
+    ids: Vec<usize>,
+}
+impl Prefix {
+    fn push(&mut self, id: usize) {
+        self.count += 1;
+        if self.ids.len() < MAX_ROWS {
+            self.ids.push(id);
+        }
+    }
+}
+
+#[derive(Default)]
+struct Matches {
+    ids: Vec<usize>,
+    images: Prefix,
+    folders: Prefix,
+    largest: OnceCell<Vec<usize>>,
+}
+impl Matches {
+    fn collect(entries: &[Entry], query: &str) -> Self {
+        let query = query.to_lowercase();
+        let mut out = Self::default();
+        for (id, entry) in entries.iter().enumerate() {
+            if !query.is_empty() && !entry.name.to_lowercase().contains(&query) {
+                continue;
+            }
+            out.ids.push(id);
+            match entry.kind {
+                Kind::Folder => out.folders.push(id),
+                Kind::Image => out.images.push(id),
+                _ => {}
+            }
+        }
+        out
+    }
+
+    fn largest(&self, entries: &[Entry]) -> &[usize] {
+        self.largest.get_or_init(|| {
+            // The worst retained row is at the root. Directory order
+            // breaks equal-size ties exactly as the original stable sort did.
+            let mut best = BinaryHeap::with_capacity(MAX_ROWS);
+            for &id in &self.ids {
+                let entry = &entries[id];
+                if entry.kind == Kind::Folder {
+                    continue;
+                }
+                let key = (Reverse(entry.bytes), id);
+                if best.len() < MAX_ROWS {
+                    best.push(key);
+                } else if let Some(mut worst) = best.peek_mut()
+                    && key < *worst
+                {
+                    *worst = key;
+                }
+            }
+            best.into_sorted_vec()
+                .into_iter()
+                .map(|(_, id)| id)
+                .collect()
+        })
+    }
+}
 
 #[derive(PartialEq, Eq, Clone, Debug)]
 pub enum Location {
@@ -34,9 +114,10 @@ impl Location {
 pub struct Browser {
     pub source: Source,
     pub location: Location,
-    pub entries: Vec<Entry>,
+    entries: Vec<Entry>,
+    matches: OnceCell<Matches>,
     pub selection: Option<usize>,
-    pub query: String,
+    query: String,
     pub view: View,
     pub zoom: usize,
     pub pins: Vec<Location>,
@@ -74,6 +155,7 @@ impl Browser {
             source,
             location,
             entries,
+            matches: OnceCell::new(),
             back,
             pins,
             places,
@@ -98,6 +180,7 @@ impl Browser {
             Location::Recents => self.recent.clone(),
             Location::Dir(p) => self.source.entries(p)?,
         };
+        self.matches.take();
         self.entries = entries;
         self.query.clear();
         self.selection = None;
@@ -137,22 +220,45 @@ impl Browser {
         self.recent.truncate(50);
         Ok(Some(entry))
     }
-    pub fn feed(&self, feed: Feed) -> Vec<usize> {
-        let query = self.query.to_lowercase();
-        let mut ids: Vec<_> = self
-            .entries
-            .iter()
-            .enumerate()
-            .filter(|(_, entry)| {
-                feed.accepts(entry)
-                    && (query.is_empty() || entry.name.to_lowercase().contains(&query))
-            })
-            .map(|(id, _)| id)
-            .collect();
-        if feed == Feed::Largest {
-            ids.sort_by_key(|&id| std::cmp::Reverse(self.entries[id].bytes))
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+    pub fn set_query(&mut self, value: String) {
+        if self.query != value {
+            self.query = value;
+            self.matches.take();
         }
-        ids
+    }
+    fn matches(&self) -> &Matches {
+        self.matches
+            .get_or_init(|| Matches::collect(&self.entries, &self.query))
+    }
+    pub fn visible(&self) -> &[usize] {
+        &self.matches().ids
+    }
+    pub fn feed(&self, feed: Feed, limit: usize) -> FeedRows<'_> {
+        let m = self.matches();
+        let (count, ids): (_, &[usize]) = match feed {
+            Feed::Entries => (m.ids.len(), &m.ids),
+            Feed::Images => (m.images.count, &m.images.ids),
+            Feed::Folders => (m.folders.count, &m.folders.ids),
+            Feed::Largest => {
+                let count = m.ids.len() - m.folders.count;
+                let ids = if limit == 0 {
+                    &[][..]
+                } else {
+                    m.largest(&self.entries)
+                };
+                (count, ids)
+            }
+        };
+        FeedRows {
+            count,
+            ids: &ids[..limit.min(ids.len())],
+        }
     }
 }
 impl Feed {
@@ -165,3 +271,6 @@ impl Feed {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -4,6 +4,9 @@ use anyhow::{Result, bail, ensure};
 use folio_fis::{MAX_DEPTH, Node, Tree, Value};
 use std::collections::BTreeMap;
 
+/// Maximum number of rows any FIS list can request from a host feed.
+pub const MAX_LIST_ROWS: u32 = 10;
+
 #[derive(Debug, PartialEq)]
 pub struct Panel<F, I> {
     pub owner: String,
@@ -304,8 +307,12 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                 "list" => {
                     leaf()?;
                     check(&["items", "limit"], &[])?;
-                    let Value::Number(limit @ 1..=10) = n.props["limit"] else {
-                        bail!(SchemaError::invalid(n, "limit", "1 to 10"))
+                    let Value::Number(limit @ 1..=MAX_LIST_ROWS) = n.props["limit"] else {
+                        bail!(SchemaError::invalid(
+                            n,
+                            "limit",
+                            format!("1 to {MAX_LIST_ROWS}")
+                        ))
                     };
                     Widget::List {
                         limit: limit as usize,

@@ -7,29 +7,15 @@ pub(super) struct PanelState<'a> {
     pub compact: bool,
     pub data: &'a Calendar,
 }
-pub(super) fn panel(
+pub(super) fn panel<'a>(
     u: &mut Ui,
     r: Rect,
     panel: &Panel,
-    gaps: &[Slot],
+    gaps: impl Fn() -> &'a [Slot],
     stacked: bool,
     state: PanelState,
 ) {
     let data = state.data;
-    let days = data.days();
-    let mut events: Vec<_> = data
-        .events
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| {
-            data.visible[e.group as usize]
-                && data.matches(e)
-                && days.contains(&e.slot.date)
-                && (data.view != View::Month || e.slot.date.month() == data.date.month())
-        })
-        .collect();
-    events.sort_by_key(|(_, e)| (e.slot.date, e.slot.hour));
-
     chrome::panel(
         u,
         r,
@@ -45,27 +31,44 @@ pub(super) fn panel(
             turn: Action::Page,
         },
         |feed, limit| match feed {
-            Feed::Gaps => FeedData::new(gaps.iter(), limit, "M12 5V19M5 12H19", |&s| {
+            Feed::Gaps => FeedData::new(gaps().iter(), limit, "M12 5V19M5 12H19", |&s| {
                 (
                     s.date.strftime("%a, %b %-d").to_string(),
                     s.label(),
                     Action::New(s),
                 )
             }),
-            Feed::Events => FeedData::new(events.iter(), limit, NEXT, |&(id, e)| {
-                (
-                    e.title.clone(),
-                    format!(
-                        "{} · {}",
-                        e.slot.date.strftime("%a %-d"),
-                        crate::model::hour(e.slot.hour)
-                    ),
-                    Action::Inspect(id),
-                )
-            }),
+            Feed::Events => event_rows(data, limit),
         },
     );
 }
+fn event_rows(data: &Calendar, limit: usize) -> FeedData<Action> {
+    let days = data.days();
+    let events = data.events.iter().enumerate().filter(|(_, e)| {
+        data.visible[e.group as usize]
+            && data.matches(e)
+            && days.contains(&e.slot.date)
+            && (data.view != View::Month || e.slot.date.month() == data.date.month())
+    });
+    if limit == 0 {
+        return FeedData::from_rows(events.count(), NEXT, std::iter::empty());
+    }
+    let mut events: Vec<_> = events.collect();
+    events.sort_by_key(|(_, e)| (e.slot.date, e.slot.hour));
+
+    FeedData::new(events.into_iter(), limit, NEXT, |(id, e)| {
+        (
+            e.title.clone(),
+            format!(
+                "{} · {}",
+                e.slot.date.strftime("%a %-d"),
+                crate::model::hour(e.slot.hour)
+            ),
+            Action::Inspect(id),
+        )
+    })
+}
+
 pub(super) fn modal(u: &mut Ui, screen: Rect, overlay: &mut Overlay, data: &Calendar) {
     u.c.fill(screen, 0., rgba(0x202144, 75));
     let w = (screen.width() - 26.).min(400.);

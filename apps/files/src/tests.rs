@@ -28,7 +28,7 @@ fn layers_compose_without_resetting_user_state() -> Result<()> {
     let mut a = app();
     a.perform(Action::Select(6))?;
     a.perform(Action::View(View::List))?;
-    a.data.query = "jpg".into();
+    a.data.set_query("jpg".into());
     a.patch(sheet::IMAGES)?;
     assert_eq!(a.ui.layout.body, Some(Feed::Images));
     a.patch(sheet::COMPACT)?;
@@ -44,7 +44,7 @@ fn layers_compose_without_resetting_user_state() -> Result<()> {
     a.perform(Action::Dismiss)?;
     assert_eq!(a.ui.layout, app().ui.layout);
     assert_eq!(a.data.view, View::List);
-    assert_eq!(a.data.query, "jpg");
+    assert_eq!(a.data.query(), "jpg");
     assert_eq!(a.data.selection, Some(6));
     Ok(())
 }
@@ -139,15 +139,15 @@ fn click_and_keyboard_drive_app_and_layers() {
     click(&mut a, &mut c, |a| {
         matches!(a, Action::Place(Place::Recents))
     });
-    assert_eq!(a.data.entries.len(), 1);
-    assert_eq!(a.data.entries[0].name, "Brief.md");
+    assert_eq!(a.data.entries().len(), 1);
+    assert_eq!(a.data.entries()[0].name, "Brief.md");
     click(&mut a, &mut c, |a| matches!(a, Action::Back));
     click(&mut a, &mut c, |a| matches!(a, Action::View(View::List)));
     assert_eq!(a.data.view, View::List);
     press(&mut a, Key::Character("/".into()));
     press(&mut a, Key::Character("FeRn".into()));
     press(&mut a, Key::Named(NamedKey::Enter));
-    assert_eq!(a.data.feed(Feed::Entries), [6]);
+    assert_eq!(a.data.visible(), [6]);
     press(&mut a, Key::Named(NamedKey::ArrowDown));
     press(&mut a, Key::Named(NamedKey::Enter));
     assert!(matches!(a.overlay, Overlay::Inspect { index: 6, .. }));
@@ -157,31 +157,32 @@ fn click_and_keyboard_drive_app_and_layers() {
 fn feeds_follow_navigation_and_filter() -> Result<()> {
     let mut a = app();
     a.perform(Action::Images)?;
-    assert_eq!(a.data.feed(Feed::Images).len(), 4);
+    assert_eq!(a.data.feed(Feed::Images, 0).count, 4);
     let sizes: Vec<_> = a
         .data
-        .feed(Feed::Largest)
+        .feed(Feed::Largest, 10)
+        .ids
         .iter()
-        .map(|&i| a.data.entries[i].bytes)
+        .map(|&i| a.data.entries()[i].bytes)
         .collect();
     assert_eq!(sizes.len(), 6);
     assert!(sizes.windows(2).all(|w| w[0] >= w[1]));
     a.perform(Action::Open(0))?;
     assert_eq!(a.data.location.name(), "Assets");
-    assert!(a.data.feed(Feed::Images).is_empty());
+    assert!(a.data.feed(Feed::Images, 0).count == 0);
     a.perform(Action::Back)?;
-    assert_eq!(a.data.feed(Feed::Images).len(), 4);
+    assert_eq!(a.data.feed(Feed::Images, 0).count, 4);
     a.perform(Action::Forward)?;
     assert_eq!(a.data.location.name(), "Assets");
     a.perform(Action::Up)?;
     assert_eq!(a.data.location.name(), "Spring launch");
     assert!(a.ui.has("images"));
-    a.data.query = "jpg".into();
-    assert_eq!(a.data.feed(Feed::Largest).len(), 4);
+    a.data.set_query("jpg".into());
+    assert_eq!(a.data.feed(Feed::Largest, 0).count, 4);
     a.perform(Action::Pin(1))?;
     assert_eq!(a.data.location.name(), "Pictures");
     assert!(a.data.forward.is_empty());
-    assert!(a.data.query.is_empty());
+    assert!(a.data.query().is_empty());
     Ok(())
 }
 
@@ -257,8 +258,14 @@ fn disk_reads_are_rooted_and_history_failures_are_atomic() -> Result<()> {
     symlink("Folder", root.join("link"))?;
     let source = Source::disk(&root)?;
     let mut app = Files::new(sheet::BASE, source.clone(), true)?;
-    assert_eq!(app.data.entries.len(), 2);
-    assert_eq!(app.data.entries[0].name, "Folder");
+    assert_eq!(app.data.entries().len(), 2);
+    assert_eq!(app.data.entries()[0].name, "Folder");
+    assert_eq!(app.data.feed(Feed::Largest, 1).ids, [1]);
+    fs::write(root.join("extra.txt"), b"a longer file")?;
+    app.perform(Action::Refresh)?;
+    let latest = app.data.feed(Feed::Largest, 1);
+    assert_eq!(latest.count, 2);
+    assert_eq!(app.data.entries()[latest.ids[0]].name, "extra.txt");
     assert!(source.entries(Path::new("..")).is_err());
     assert!(source.entries(Path::new("link")).is_err());
     assert!(source.read(Path::new("/etc/hosts"), 1024).is_err());
@@ -269,7 +276,11 @@ fn disk_reads_are_rooted_and_history_failures_are_atomic() -> Result<()> {
     app.perform(Action::Back)?;
     fs::rename(root.join("Folder"), root.join("Moved"))?;
     symlink("Moved", root.join("Folder"))?;
+    app.data.set_query("extra".to_owned());
+    let before = app.data.visible().to_vec();
     assert!(app.perform(Action::Forward).is_err());
+    assert_eq!(app.data.visible(), before);
+    assert_eq!(app.data.query(), "extra");
     assert_eq!(app.data.location, Location::home());
     assert_eq!(app.data.forward.len(), 1);
     assert!(source.read(Path::new("Folder/readme.txt"), 3).is_err());
@@ -335,17 +346,17 @@ fn refine_form_routes_only_submitted_values() -> Result<()> {
     hit(&mut a, Target::Control(pattern));
     press(&mut a, Key::Character("fern".into()));
     hit(&mut a, Target::Option(display, 1));
-    assert!(a.data.query.is_empty());
+    assert!(a.data.query().is_empty());
     assert_eq!(a.data.view, View::Grid);
     hit(&mut a, Target::Control(go));
     assert_eq!(a.data.view, View::List);
-    assert_eq!(a.data.feed(Feed::Entries), [6]);
+    assert_eq!(a.data.visible(), [6]);
     hit(&mut a, Target::Control(reset));
-    assert_eq!(a.data.query, "fern");
+    assert_eq!(a.data.query(), "fern");
     assert_eq!(a.ui.answer("pattern"), Some(Answer::Text(String::new())));
     assert_eq!(a.ui.answer("display"), Some(Answer::Choice("grid".into())));
     hit(&mut a, Target::Control(clear));
-    assert!(a.data.query.is_empty());
+    assert!(a.data.query().is_empty());
     assert_eq!(a.data.view, View::List);
     Ok(())
 }
@@ -372,7 +383,7 @@ fn instances_have_independent_forms_and_generated_scope() -> Result<()> {
     activate(&mut a, "second.term")?;
     press(&mut a, Key::Character("next".into()));
     activate(&mut a, "second.go")?;
-    assert_eq!(a.data.query, "next");
+    assert_eq!(a.data.query(), "next");
     assert_eq!(
         a.ui.answer("lookup.term"),
         Some(Answer::Text("first".into()))
@@ -511,7 +522,7 @@ fn adding_a_field_to_a_live_instance_is_reversible() -> Result<()> {
     a.patch(extra)?;
     assert_eq!(a.ui.forms.focused_id(), Some("lookup.term"));
     press(&mut a, Key::Named(NamedKey::Enter));
-    assert_eq!(a.data.query, "jpg");
+    assert_eq!(a.data.query(), "jpg");
     assert_eq!(a.data.view, View::List);
     a.patch("@drop display;")?;
     assert_eq!(a.ui.answer("mode"), None);
@@ -560,13 +571,13 @@ fn search_only_filters_committed_input_and_backspace_removes_a_grapheme() {
     let mut a = app();
     press(&mut a, Key::Character("/".into()));
     a.input(Input::Edit(Edit::Preedit("👩‍🎨".into(), None)));
-    assert!(a.data.query.is_empty());
+    assert!(a.data.query().is_empty());
     a.input(Input::Edit(Edit::Insert("a👩‍🎨".into())));
     press(&mut a, Key::Named(NamedKey::Backspace));
-    assert_eq!(a.data.query, "a");
+    assert_eq!(a.data.query(), "a");
     a.input(Input::Edit(Edit::SelectAll));
     a.input(Input::Edit(Edit::Insert("海".into())));
-    assert_eq!(a.data.query, "海");
+    assert_eq!(a.data.query(), "海");
 }
 
 #[test]
@@ -595,7 +606,7 @@ fn accessible_files_form_filters_without_triggering_navigation() {
     a.input(request("Name contains", A::SetValue, Some("jpg")));
     a.input(request("list", A::Click, None));
     a.input(request("Apply filter", A::Click, None));
-    assert_eq!(a.data.query, "jpg");
+    assert_eq!(a.data.query(), "jpg");
     assert_eq!(a.data.view, View::List);
     assert!(a.data.selection.is_none());
     assert!(a.notice.is_empty());
@@ -713,7 +724,7 @@ fn resizing_and_restyling_a_nested_form_preserves_its_draft_and_targets() -> Res
     a.patch("@drop translated;")?;
     assert_eq!(geometry(&mut a, 640.), wide);
     a.input(Input::Click(wide.2.center()));
-    assert_eq!(a.data.query, "fern");
+    assert_eq!(a.data.query(), "fern");
     Ok(())
 }
 
@@ -731,7 +742,7 @@ fn paged_panel_clamps_the_page_and_keeps_row_actions_after_resize() -> Result<()
         .0;
     a.input(Input::Click(next.center()));
     assert_eq!(a.panel_page, 1);
-    let images = a.data.feed(Feed::Images);
+    let images = a.data.feed(Feed::Images, 10).ids.to_vec();
     for (w, h) in [(360., 480.), (390., 720.), (1280., 900.)] {
         c.clear();
         a.draw(&mut c, w, h);
@@ -750,7 +761,7 @@ fn paged_panel_clamps_the_page_and_keeps_row_actions_after_resize() -> Result<()
                 && area.x0 == metric.x0
                 && area.y0 >= metric.y1
             {
-                let item = &a.data.entries[index];
+                let item = &a.data.entries()[index];
                 let title = format!("{}, {}", item.name, item.size());
                 assert!(
                     tree.nodes
@@ -823,7 +834,7 @@ fn native_edit_requests_expire_on_leaving_search() {
         press(&mut a, Key::Character("/".into()));
         assert_ne!(render(&mut a).focus, old);
         a.input(stale());
-        assert!(a.data.query.is_empty());
+        assert!(a.data.query().is_empty());
     }
 }
 
@@ -833,7 +844,7 @@ fn accessible_preview_includes_file_content_and_metadata() {
     let mut a = app();
     let i = a
         .data
-        .entries
+        .entries()
         .iter()
         .position(|e| e.name == "Brief.md")
         .unwrap();
@@ -848,7 +859,7 @@ fn accessible_preview_includes_file_content_and_metadata() {
             .iter()
             .any(|(_, n)| n.role() == Role::Dialog && n.label() == Some("Brief.md"))
     );
-    for text in ["Spring launch", "Deliverables", &a.data.entries[i].size()] {
+    for text in ["Spring launch", "Deliverables", &a.data.entries()[i].size()] {
         assert!(
             tree.nodes
                 .iter()
@@ -913,7 +924,7 @@ fn accessibility_focus_can_leave_inline_search_but_cannot_cross_a_modal() {
         })
     };
     a.input(set(tree.focus, "jpg"));
-    assert_eq!(a.data.query, "jpg");
+    assert_eq!(a.data.query(), "jpg");
     a.input(set(field, "fern"));
     assert!(matches!(a.overlay, Overlay::None));
     assert_eq!(a.ui.forms.focused_id(), Some("pattern"));
@@ -930,5 +941,5 @@ fn accessibility_focus_can_leave_inline_search_but_cannot_cross_a_modal() {
     a.perform(Action::Cancel).unwrap();
     assert!(matches!(a.input(set(prompt.focus, "old")), Command::Ignore));
     assert_eq!(a.ui.answer("pattern"), Some(Answer::Text("fern".into())));
-    assert_eq!(a.data.query, "jpg");
+    assert_eq!(a.data.query(), "jpg");
 }

@@ -409,9 +409,18 @@ impl<A> FeedData<A> {
         icon: &'static str,
         make_row: impl FnMut(T) -> (String, String, A),
     ) -> Self {
+        Self::from_rows(items.len(), icon, items.take(limit).map(make_row))
+    }
+    /// A host that has already selected a prefix can supply the full metric
+    /// count without allocating or formatting all the remaining rows.
+    pub fn from_rows(
+        count: usize,
+        icon: &'static str,
+        rows: impl Iterator<Item = (String, String, A)>,
+    ) -> Self {
         Self {
-            count: items.len(),
-            rows: items.take(limit).map(make_row).collect(),
+            count,
+            rows: rows.collect(),
             icon,
         }
     }

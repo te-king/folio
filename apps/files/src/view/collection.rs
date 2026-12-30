@@ -95,22 +95,22 @@ pub(super) fn collection(
     editor: Option<&mut TextEditor>,
 ) {
     u.hit(r, Action::ClearSelection);
-    let ids = d.feed(Feed::Entries);
+    let ids = d.visible();
     let footer_h = if r.height() < 230. { 32. } else { 42. };
     let bottom = rect(r.x0, r.y1 - footer_h, r.width(), footer_h);
     r.y1 = bottom.y0;
-    if editor.is_some() || !d.query.is_empty() {
+    if editor.is_some() || !d.query().is_empty() {
         let b = rect(r.x0 + 10., r.y0 + 5., r.width() - 20., 32.);
         u.c.fill(b, 9., rgb(0xf3f4fa));
         u.c.icon(SEARCH, Point::new(b.x0 + 18., b.center().y), 17., rgb(SOFT));
         let field = rect(b.x0 + 35., b.y0, b.width() - 71., 32.);
         if let Some(editor) = editor {
-            if d.query.is_empty() && !editor.composing() {
+            if d.query().is_empty() && !editor.composing() {
                 u.text(field, "Filter this folder", 14, false, SOFT)
             }
-            editor.native(u.c, field, "Search files", &d.query, rgb(INK))
+            editor.native(u.c, field, "Search files", d.query(), rgb(INK))
         } else {
-            u.text(field, &d.query, 14, false, INK)
+            u.text(field, d.query(), 14, false, INK)
         }
         u.hit(b, Action::Search);
         u.icon(
@@ -178,17 +178,20 @@ pub(super) fn collection(
             47_f64.min(area.height()),
         )
     };
-    v.layout(cols, rows, &ids, d.selection);
+    v.layout(cols, rows, ids, d.selection);
     let start = v.first * cols;
     let page = &ids[start..(start + cols * rows).min(ids.len())];
-    let mut paths: Vec<_> = page.iter().map(|&i| d.entries[i].path.as_path()).collect();
+    let mut paths: Vec<_> = page
+        .iter()
+        .map(|&i| d.entries()[i].path.as_path())
+        .collect();
     if let Some(id) = d.selection {
-        paths.push(&d.entries[id].path);
+        paths.push(&d.entries()[id].path);
     }
     thumbs.begin(&paths);
     let step = area.width() / cols as f64;
     if ids.is_empty() {
-        let msg = if !d.query.is_empty() {
+        let msg = if !d.query().is_empty() {
             "No matching items"
         } else if d.location == Location::Recents {
             "Open a file to see it here"
@@ -198,7 +201,7 @@ pub(super) fn collection(
         u.centered(area, msg, 15, false, SOFT);
     }
     for (i, &id) in page.iter().enumerate() {
-        let e = &d.entries[id];
+        let e = &d.entries()[id];
         let b = rect(
             area.x0 + (i % cols) as f64 * step,
             area.y0 + (i / cols) as f64 * line,

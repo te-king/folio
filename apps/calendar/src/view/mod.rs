@@ -44,18 +44,15 @@ pub fn draw(app: &mut CalendarApp, c: &mut Canvas, w: f64, h: f64) {
         focus,
     );
     let (grid, side) = frame.workspace(&mut u, layout.panel.as_ref());
-    let blocks = if layout.body.highlight || layout.panel.is_some() {
-        data.gaps()
-    } else {
-        Vec::new()
-    };
+    // The grid and the gaps feed share this frame's availability calculation.
+    let blocks = std::cell::LazyCell::new(|| data.gaps());
 
     if let (Some(panel), Some((pane, stacked))) = (&layout.panel, side) {
         overlay::panel(
             &mut u,
             pane,
             panel,
-            &blocks,
+            || &blocks,
             stacked,
             overlay::PanelState {
                 page: &mut app.page,
