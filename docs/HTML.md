@@ -23,6 +23,12 @@ For a follow-up such as “Keep the highlights and hide the list”, return the 
 
 Return `<aside hidden></aside>` to dismiss the panel or `REFUSE` for an unsupported request. A refusal has no effect. A proposed replacement or dismissal needs confirmation. The local built-in examples and `--panel` are applied directly.
 
+## Review a suggestion
+
+For the first example, **Layout preview** shows the `gaps` highlight, the count labeled “Open blocks” and a list limited to three rows. The follow-up preview omits the list. Previewing either layout leaves the calendar and current panel untouched.
+
+The preview shows the order of controls, declared defaults and formulas. It does not load live rows, fill in existing drafts or evaluate expressions. Use **View HTML** to check the exact fragment and **View layout** to return. **Page Up** and **Page Down** scroll long proposals. **Tab** moves between the dialog controls and **Enter** activates the focused button. Choose **Apply** to accept or **Esc** to cancel.
+
 ## Allowed HTML
 
 The maximum size is 4,096 UTF-8 bytes. An aside needs a nonempty accessible name and one to sixteen children. A plain paragraph, count, list and form may each appear once. Labeled numbers, calculations and conditional paragraphs may repeat. Order is preserved. Text is plain and escaped when displayed. The host rejects unknown attributes, duplicate attributes, invalid nesting, additional roots, custom elements, styles, scripts and external resources. Only `input` is void.

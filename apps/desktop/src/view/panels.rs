@@ -1,4 +1,5 @@
 mod interaction;
+mod preview;
 use super::*;
 use crate::state::interaction::ChangeMode;
 use folio_files::storage::Kind;
@@ -476,7 +477,22 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                             small{"Folio will give up access to the inspected controls. Choose App controls to inspect again."}
                         }
                     }
-                    pre{(review.source)}
+                    @if review.panel.is_some() {
+                        @let layout=review.preview();
+                        div.review-mode {
+                            strong{(if layout.is_some() {"Layout preview"} else {"HTML source"})}
+                            button id="review-toggle" data-action="toggle-source" {
+                                (if layout.is_some() {"View HTML"} else {"View layout"})
+                            }
+                        }
+                        @if let Some(panel) = layout {
+                            (preview::layout(panel))
+                        } @else {
+                            pre.review-source.scroll-region{(review.source)}
+                        }
+                    } @else {
+                        pre{(review.source)}
+                    }
                     button.primary data-action="accept"{"Apply"}
                 }
             }

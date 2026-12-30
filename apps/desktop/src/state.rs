@@ -449,6 +449,10 @@ impl Desktop {
                 self.windows.shell.dismiss_startup_focus();
                 self.dialog = Some(Dialog::Ask);
             }
+            A::ToggleSource => {
+                self.toggle_review_source(app)?;
+                return Ok(LayoutEffect::Unchanged);
+            }
             A::Generate => {
                 // A delayed submit from a canceled editor must not start
                 // another request against whichever window now has focus.

@@ -36,18 +36,40 @@ pub enum Feed {
     Events,
     Files(FileFeed),
 }
+impl Feed {
+    /// The same key is used in the instructions, markup and review.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Gaps => "gaps",
+            Self::Events => "events",
+            Self::Files(FileFeed::Images) => "images",
+            Self::Files(FileFeed::Folders) => "folders",
+            Self::Files(FileFeed::Entries) => "entries",
+            Self::Files(FileFeed::Largest) => "largest",
+        }
+    }
+
+    const fn named(self) -> (&'static str, Self) {
+        (self.name(), self)
+    }
+}
+
 impl Capabilities {
     pub fn feeds(self) -> &'static [(&'static str, Feed)] {
         use FileFeed::*;
         match self {
             Self::Local => &[],
-            Self::Calendar => &[("gaps", Feed::Gaps), ("events", Feed::Events)],
-            Self::Files => &[
-                ("images", Feed::Files(Images)),
-                ("entries", Feed::Files(Entries)),
-                ("folders", Feed::Files(Folders)),
-                ("largest", Feed::Files(Largest)),
-            ],
+            Self::Calendar => const { &[Feed::Gaps.named(), Feed::Events.named()] },
+            Self::Files => {
+                const {
+                    &[
+                        Feed::Files(Images).named(),
+                        Feed::Files(Entries).named(),
+                        Feed::Files(Folders).named(),
+                        Feed::Files(Largest).named(),
+                    ]
+                }
+            }
         }
     }
     fn feed(self, name: &str) -> Result<Feed> {

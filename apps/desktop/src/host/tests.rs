@@ -106,11 +106,14 @@ impl Client {
         }
     }
     fn enter(&mut self) {
+        self.enter_key(false);
+    }
+    fn enter_key(&mut self, is_auto_repeating: bool) {
         self.send(UiEventData::KeyDown(BlitzKeyEvent {
             key: Key::Named(NamedKey::Enter),
             code: Code::Enter,
             location: Location::Standard,
-            is_auto_repeating: false,
+            is_auto_repeating,
             is_composing: false,
             state: KeyState::Pressed,
             modifiers: Default::default(),

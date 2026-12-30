@@ -172,7 +172,19 @@ impl EventHandler for Input<'_> {
                 attr("data-action").or_else(|| attr("data-app").map(|_| "activate"))
             }
             DomEventData::KeyDown(k) if k.key == Key::Named(NamedKey::Escape) => Some("cancel"),
-            DomEventData::KeyDown(k) if k.key == Key::Named(NamedKey::Enter) => attr("data-enter"),
+            DomEventData::KeyDown(k)
+                if k.key == Key::Named(NamedKey::Enter)
+                    && !k.is_composing
+                    && !k.is_auto_repeating =>
+            {
+                attr("data-enter").or_else(|| {
+                    let (node, button) = focus::focused_button(&dom)?;
+                    if !chain.contains(&node) {
+                        return None;
+                    }
+                    button.attr(blitz_dom::LocalName::from("data-action"))
+                })
+            }
             DomEventData::Submit(_) => {
                 state.prevent_default();
                 None

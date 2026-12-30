@@ -30,13 +30,26 @@ pub(super) struct Pending {
     target: Target,
 }
 
+enum ReviewPage {
+    Layout,
+    Source,
+}
+
 pub struct Review {
     target: Target,
+    page: ReviewPage,
     pub source: String,
     pub panel: Option<Panel>,
 }
 
 impl Review {
+    pub fn preview(&self) -> Option<&Panel> {
+        match self.page {
+            ReviewPage::Layout => self.panel.as_ref(),
+            ReviewPage::Source => None,
+        }
+    }
+
     pub fn has_inspection(&self) -> bool {
         self.target.inspection.is_some()
     }
@@ -139,17 +152,35 @@ impl Desktop {
         };
         self.dialog = Some(Dialog::Review(Review {
             target: pending.target,
+            page: ReviewPage::Layout,
             source,
             panel,
         }));
         Ok(true)
     }
 
-    pub(super) fn accept_model(&mut self, app: App) -> Result<()> {
+    // Both review commands must retire a stale proposal even when a plugin
+    // notice is queued but the desktop has not yet processed it.
+    fn take_review(&mut self, app: App) -> Result<Review> {
         let Some(Dialog::Review(review)) = self.dialog.take() else {
             bail!("Review the suggestion first")
         };
         review.target.check(self, app)?;
+        Ok(review)
+    }
+
+    pub(super) fn toggle_review_source(&mut self, app: App) -> Result<()> {
+        let mut review = self.take_review(app)?;
+        review.page = match review.page {
+            ReviewPage::Layout => ReviewPage::Source,
+            ReviewPage::Source => ReviewPage::Layout,
+        };
+        self.dialog = Some(Dialog::Review(review));
+        Ok(())
+    }
+
+    pub(super) fn accept_model(&mut self, app: App) -> Result<()> {
+        let review = self.take_review(app)?;
         self.accept_proposal(app, review.source, review.panel);
         Ok(())
     }

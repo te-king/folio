@@ -256,10 +256,18 @@ impl Client {
         }
         for ((name, fragment), (_, old)) in next.regions.iter().zip(&previous.regions) {
             if fragment.0 != old.0 {
+                let focus = self.region_button(name);
+                let dom = &mut *self.dom;
                 let id = dom.get_element_by_id(name).expect("static mount point");
                 dom.mutate().set_inner_html(id, &fragment.0);
                 if *name == "dock" {
                     attach(dom);
+                }
+                if let Some(key) = focus
+                    && let Some(button) = dom.get_element_by_id(&key)
+                    && self.within(button, name)
+                {
+                    self.dom.set_focus_to(button);
                 }
                 changed = true;
             }

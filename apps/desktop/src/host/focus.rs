@@ -1,7 +1,7 @@
 //! Apply the shell's keyboard destination to both Blitz and the native seat.
 //! DOM IDs can be reused after a remount. Always check the owning window too.
-use super::{Client, Content, NodeId};
-use blitz_dom::local_name;
+use super::{BaseDocument, Client, Content, NodeId};
+use blitz_dom::{ElementData, local_name};
 use blitz_traits::events::UiEventData;
 use folio_shell::{Keyboard, WindowId};
 use keyboard_types::{Key, Modifiers, NamedKey};
@@ -18,6 +18,12 @@ impl Focus {
         self.editors
             .retain(|id, _| windows.shell.recent().any(|w| w == *id));
     }
+}
+
+pub(super) fn focused_button(dom: &BaseDocument) -> Option<(NodeId, &ElementData)> {
+    let node = dom.get_focussed_node_id()?;
+    let element = dom.get_node(node)?.element_data()?;
+    (element.name.local == local_name!("button")).then_some((node, element))
 }
 
 impl Client {
@@ -45,6 +51,14 @@ impl Client {
             next = self.dom.get_node(id).and_then(|n| n.parent);
         }
         false
+    }
+
+    /// Retain only a host-assigned key inside this mount. Node IDs become
+    /// invalid when the region is replaced.
+    pub(super) fn region_button(&self, name: &str) -> Option<String> {
+        let (node, button) = focused_button(&self.dom)?;
+        let key = button.attr(local_name!("id"))?;
+        self.within(node, name).then(|| key.to_owned())
     }
 
     pub(super) fn remember_editor(&mut self) -> Option<NodeId> {
@@ -133,6 +147,17 @@ impl Client {
         let UiEventData::KeyDown(k) = data else {
             return false;
         };
+        // Page through passive content without adding it to the tab order.
+        if let Key::Named(key @ (NamedKey::PageUp | NamedKey::PageDown)) = k.key
+            && self.keyboard() == Keyboard::Dialog
+            && let Ok(Some(id)) = self.dom.query_selector(".modal .scroll-region")
+            && let Some(rect) = self.dom.get_client_bounding_rect(id)
+        {
+            let direction = if key == NamedKey::PageDown { -1. } else { 1. };
+            self.dom
+                .scroll_node_by(id, 0., direction * rect.height * 0.9);
+            return true;
+        }
         if k.key != Key::Named(NamedKey::Tab) {
             return false;
         }

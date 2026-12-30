@@ -484,6 +484,9 @@ fn reviewing_dismissal_explains_access_without_releasing_it_on_cancel() -> Resul
     next(&mut d)?;
     let page = crate::view::page(&d);
     assert!(page.contains("Dismiss the current panel?"));
+    assert!(!page.contains("View HTML"));
+    d.command(owner, "toggle-source", "")?;
+    assert_eq!(crate::view::page(&d), page);
     assert!(page.contains("Folio will give up access to the inspected controls."));
     d.command(owner, "cancel", "")?;
     assert!(d.binding(owner).is_some());
@@ -494,5 +497,25 @@ fn reviewing_dismissal_explains_access_without_releasing_it_on_cancel() -> Resul
     let page = crate::view::page(&d);
     assert!(page.contains("Replace the current panel?"));
     assert!(!page.contains("access to the inspected controls"));
+    Ok(())
+}
+
+#[test]
+fn model_review_source_switch_rechecks_the_inspection() -> Result<()> {
+    let (mut d, owner, socket) = inspected()?;
+    d.command(owner, "ask", "")?;
+    d.begin_generation("Only show the cell")?
+        .complete(Ok(COMPACT.into()));
+    next(&mut d)?;
+    d.command(owner, "toggle-source", "")?;
+    let notice = queued_change(&d, &socket, "first")?;
+    assert!(d.command(owner, "toggle-source", "").is_err());
+    assert!(d.dialog.is_none());
+    assert!(d.command(owner, "accept", "").is_err());
+    d.receive(notice)?;
+    exchange(&mut d, &socket, live("second", 34)?)?;
+    let layer = d.layer(owner).unwrap();
+    assert_ne!(layer.source, COMPACT);
+    assert_eq!(layer.values.get("a1"), Some(34));
     Ok(())
 }

@@ -37,6 +37,7 @@ pub enum Action {
     ReviewNames,
     ApplyNames,
     UndoNames,
+    ToggleSource,
     Accept,
     Preset(&'static str),
     Dismiss,
@@ -122,6 +123,7 @@ impl Action {
             ["decrease", name] => Adjust((*name).into(), false),
             ["generate"] => Generate,
             ["activate"] => Activate,
+            ["toggle-source"] => ToggleSource,
             ["accept"] => Accept,
             ["dismiss"] => Dismiss,
             ["search"] if app.capabilities() != folio_html::Capabilities::Local => Search,
@@ -204,7 +206,10 @@ impl Dialog {
                 Self::Event(_) => matches!(command, Calendar(CalendarAction::Remove)),
                 Self::File(..) | Self::Closed => false,
                 Self::Names(..) => matches!(command, ApplyNames),
-                Self::Review(..) => matches!(command, Accept),
+                Self::Review(review) => {
+                    matches!(command, Accept)
+                        || (review.panel.is_some() && matches!(command, ToggleSource))
+                }
             }
     }
 }

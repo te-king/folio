@@ -357,3 +357,66 @@ fn real_root_can_review_but_cannot_apply_names() -> Result<()> {
     assert_eq!(std::fs::read_dir(temp.path())?.count(), 1);
     Ok(())
 }
+
+#[test]
+fn model_review_is_inert_and_does_not_replace_an_editor_or_its_draft() -> Result<()> {
+    let mut c = client(Mode::Files, 390, 844);
+    c.state.install(App::Files, crate::state::SEARCH.into())?;
+    c.update();
+    c.dom.resolve_at_time_origin();
+    c.click("#files-query");
+    c.send(UiEventData::Paste("Private draft".into()));
+    let field = c.node("#files-query");
+    let source = crate::state::SEARCH.replace("Contains", "Find &amp; filter");
+    c.click(".ask");
+    c.state
+        .begin_generation("Edit my form")?
+        .complete(Ok(source.clone()));
+    assert!(c.state.poll());
+    c.update();
+    c.dom.resolve_at_time_origin();
+
+    assert!(c.rect(".panel-preview").height > 0.);
+    for selector in [
+        "button",
+        "input",
+        "form",
+        "a",
+        "[tabindex]",
+        "[data-action]",
+        "[data-field]",
+        "[data-panel]",
+        "[data-enter]",
+        "[data-app]",
+        "[id]",
+    ] {
+        assert!(
+            c.dom
+                .query_selector(&format!(".panel-preview {selector}"))
+                .unwrap()
+                .is_none(),
+            "{selector}"
+        );
+    }
+    assert_eq!(c.dom.query_selector_all("#files-query").unwrap().len(), 1);
+    c.click(".panel-preview .preview-form");
+    assert!(matches!(
+        c.state.dialog,
+        Some(crate::state::Dialog::Review(_))
+    ));
+    assert_eq!(c.node("#files-query"), field);
+    let expected = render(&mut c.dom, 390, 844);
+    let mut export = parse(&view::page(&c.state), 390, 844);
+    assert!(expected == render(&mut export, 390, 844));
+    c.click("[data-action=toggle-source]");
+    assert!(c.rect(".modal pre").height > 0.);
+    assert!(c.dom.query_selector(".panel-preview").unwrap().is_none());
+    c.click("[data-action=toggle-source]");
+    assert!(c.rect(".panel-preview").height > 0.);
+    c.click(".modal [data-action=cancel]");
+    assert_eq!(c.node("#files-query"), field);
+    let original = c.state.layer(App::Files).unwrap();
+    assert_eq!(original.source, crate::state::SEARCH);
+    assert_eq!(original.draft.as_deref(), Some("Private draft"));
+    Ok(())
+}

@@ -112,6 +112,19 @@ pub enum Expression {
     Count(Feed),
     Binary(Box<Self>, &'static str, Box<Self>),
 }
+/// Show the parsed formula without consulting any host values. Explicit
+/// grouping preserves the arithmetic even when the source omitted brackets.
+impl std::fmt::Display for Expression {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Literal(n) => write!(f, "{n}"),
+            Self::Field(key) => f.write_str(key),
+            Self::Count(feed) => f.write_str(feed.name()),
+            Self::Binary(left, op, right) => write!(f, "({left} {op} {right})"),
+        }
+    }
+}
+
 impl Expression {
     pub(super) fn parse(text: &str, profile: Capabilities, blocks: &[Block]) -> Result<Self> {
         ensure!(text.len() <= 96 && text.is_ascii(), "Invalid calculation");

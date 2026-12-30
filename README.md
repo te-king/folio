@@ -134,7 +134,7 @@ Edit [examples/focus.html](examples/focus.html) and rerun the command above. For
 </aside>
 ```
 
-With an installed local Ollama model, add `--model MODEL_NAME`. Ask Folio proposes a complete HTML fragment. The host validates the proposed elements and attributes, shows the source for review and applies it only after confirmation. The prompt, app instructions and previous panel definition go to loopback. File contents, calendar entries and live input values stay in the host. Data typed into a prompt is part of the prompt.
+With an installed local Ollama model, add `--model MODEL_NAME`. Ask Folio proposes a complete HTML fragment. Folio validates the fragment and shows a read-only layout preview. Choose **View HTML** to inspect the source. Only **Apply** replaces or dismisses the current panel. The prompt, app instructions and previous panel definition go to loopback. File contents, calendar entries and live input values stay in the host. Data typed into a prompt is part of the prompt.
 
 Choose **Cancel** to close the request and ask again. If the inspected app reports a change, Folio cancels the old request and refreshes its controls. A late reply cannot replace the new suggestion.
 

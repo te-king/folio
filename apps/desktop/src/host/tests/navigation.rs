@@ -17,6 +17,8 @@ impl Client {
         let key = match code {
             Code::AltLeft => Key::Named(NamedKey::Alt),
             Code::ControlLeft => Key::Named(NamedKey::Control),
+            Code::PageUp => Key::Named(NamedKey::PageUp),
+            Code::PageDown => Key::Named(NamedKey::PageDown),
             Code::Tab => Key::Named(NamedKey::Tab),
             Code::Escape => Key::Named(NamedKey::Escape),
             Code::Backquote => Key::Character("`".into()),
@@ -729,5 +731,48 @@ fn standalone_calculator_has_no_implicit_provider_or_parent() -> Result<()> {
     assert!(c.state.windows.shown().is_empty());
     c.click("[data-action='show:calendar']");
     assert_eq!(c.state.windows.shown(), [Content::Builtin(App::Calendar)]);
+    Ok(())
+}
+
+#[test]
+fn model_review_keeps_keyboard_navigation_outside_a_long_proposal() -> Result<()> {
+    let mut c = client(Mode::Calendar, 390, 844);
+    let source = format!(
+        r#"<aside aria-label="Event report">{}</aside>"#,
+        r#"<output data-calc="events * 2">Potential seats</output>"#.repeat(16)
+    );
+    c.click(".ask");
+    c.state
+        .begin_generation("Add outputs")?
+        .complete(Ok(source.clone()));
+    assert!(c.state.poll());
+    c.update();
+    c.dom.resolve_at_time_origin();
+    let toggle = |c: &Client| c.dom.get_element_by_id("review-toggle").unwrap();
+    c.key_event(Code::Tab, Modifiers::empty(), true);
+    assert_eq!(c.dom.get_focussed_node_id(), Some(toggle(&c)));
+    for selector in [".modal pre", ".panel-preview"] {
+        c.enter();
+        let region = c.dom.query_selector(selector).unwrap().unwrap();
+        c.key_event(Code::PageDown, Modifiers::empty(), true);
+        assert!(c.dom.get_node(region).unwrap().scroll_offset().y > 0.);
+        c.key_event(Code::PageUp, Modifiers::empty(), true);
+        assert_eq!(c.dom.get_node(region).unwrap().scroll_offset().y, 0.);
+        assert_eq!(c.dom.get_focussed_node_id(), Some(toggle(&c)));
+        let apply = c.rect("[data-action=accept]");
+        assert!(apply.y + apply.height <= 844.);
+    }
+    c.key_event(Code::Tab, Modifiers::empty(), true);
+    assert_eq!(
+        c.dom.get_focussed_node_id(),
+        c.dom.query_selector("[data-action=accept]").unwrap()
+    );
+    c.enter_key(true);
+    assert!(matches!(
+        c.state.dialog,
+        Some(crate::state::Dialog::Review(_))
+    ));
+    c.enter();
+    assert_eq!(c.state.layer(App::Calendar).unwrap().source, source);
     Ok(())
 }

@@ -4,7 +4,7 @@ use crate::{
     context::Context,
     suite::{Goal, Panel, Turn},
 };
-use folio_html::{Block, Capabilities as App, ModelReply, PanelScope};
+use folio_html::{Block, Feed, ModelReply, PanelScope};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
@@ -42,8 +42,7 @@ impl Score {
         }
     }
 }
-fn matches_panel(app: App, p: &folio_html::Panel, expected: &Panel) -> bool {
-    let name = |feed| app.feeds().iter().find(|(_, f)| *f == feed).unwrap().0;
+fn matches_panel(p: &folio_html::Panel, expected: &Panel) -> bool {
     let mut count = None;
     let mut list = None;
     let mut form = None;
@@ -59,8 +58,8 @@ fn matches_panel(app: App, p: &folio_html::Panel, expected: &Panel) -> bool {
             | Block::Conditional(..)
             | Block::Calculation(..)
             | Block::Rename { .. } => return false,
-            Block::Count(f, _) => count = Some(name(*f)),
-            Block::List(f, n) => list = Some((name(*f), *n)),
+            Block::Count(f, _) => count = Some(f.name()),
+            Block::List(f, n) => list = Some((f.name(), *n)),
             Block::Draft { submit, .. } => form = Some(("draft", "title", true, submit.as_str())),
             Block::Filter { submit, .. } => {
                 form = Some(("filter", "query", false, submit.as_str()))
@@ -79,7 +78,7 @@ fn matches_panel(app: App, p: &folio_html::Panel, expected: &Panel) -> bool {
     };
     count == expected.count
         && list == expected.list
-        && p.highlight.map(name) == expected.highlight
+        && p.highlight.map(Feed::name) == expected.highlight
         && form_ok
 }
 pub fn grade(context: &mut Context, turn: &Turn, text: &str) -> Score {
@@ -98,7 +97,7 @@ pub fn grade(context: &mut Context, turn: &Turn, text: &str) -> Score {
     let correct = match (&panel, &turn.goal) {
         (None, Goal::Dismiss) => true,
         (Some(panel), Goal::Show(expected)) => matches!(
-            context.scope, PanelScope::Profile(profile) if matches_panel(profile, panel, expected)
+            context.scope, PanelScope::Profile(_) if matches_panel(panel, expected)
         ),
         (Some(panel), Goal::Layout(widgets)) => {
             panel.blocks.len() == widgets.len()

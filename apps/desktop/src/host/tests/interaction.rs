@@ -480,6 +480,19 @@ fn interaction_native_selection_invalidates_generation_and_allows_retry() -> Res
             .set_viewport(Viewport::new(width, height, 1., ColorScheme::Light));
         c.resize_desktop();
         c.dom.resolve_at_time_origin();
+        let preview = c.rect(".panel-preview");
+        assert!(preview.width > 0. && preview.x >= 0. && preview.x + preview.width <= width as f64);
+        assert!(
+            c.dom
+                .query_selector(".panel-preview button, .panel-preview input")
+                .unwrap()
+                .is_none()
+        );
+        c.click("[data-action=toggle-source]");
+        assert!(c.rect(".modal pre").height > 0.);
+        assert!(c.rect(".modal > small").height > 0.);
+        c.click("[data-action=toggle-source]");
+        assert_eq!(c.state.binding(owner).unwrap().draft["sections"], sections);
         let notice = c.rect(".modal > small");
         let apply = c.rect("[data-action=accept]");
         assert!(notice.height > 0. && notice.x >= 0. && notice.x + notice.width <= width as f64);
