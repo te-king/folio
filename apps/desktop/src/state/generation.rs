@@ -6,28 +6,10 @@ use folio_html::{Grant, ModelReply, ModelRequest, PanelScope};
 mod worker;
 pub(super) use worker::Worker;
 
-#[derive(Clone, Copy)]
-struct Target {
-    owner: App,
-    inspection: Option<u64>,
-}
-
-impl Target {
-    fn check(self, desktop: &Desktop, app: App) -> Result<()> {
-        ensure!(
-            self.owner == app
-                && desktop.context == app
-                && self.inspection == desktop.current_inspection(app)?,
-            "The app changed. Ask again"
-        );
-        Ok(())
-    }
-}
-
 pub(super) struct Pending {
     id: u64,
     scope: PanelScope,
-    target: Target,
+    target: ReviewTarget,
 }
 
 enum ReviewPage {
@@ -36,7 +18,7 @@ enum ReviewPage {
 }
 
 pub struct Review {
-    target: Target,
+    target: ReviewTarget,
     page: ReviewPage,
     pub replacement: Replacement,
 }
@@ -84,10 +66,7 @@ impl Desktop {
     pub(crate) fn begin_generation(&mut self, prompt: &str) -> Result<Generation> {
         ensure!(!self.generating(), "Waiting for a response");
         let owner = self.context;
-        let target = Target {
-            owner,
-            inspection: self.current_inspection(owner)?,
-        };
+        let target = ReviewTarget::capture(self, owner)?;
         let scope = self.panel_scope(owner);
         let request = scope.request(prompt, self.layer(owner).map(|l| l.source.as_str()))?;
         self.revision += 1;

@@ -1,5 +1,6 @@
 //! Use the real framed stream and worker, including idle notification and EOF.
 use super::*;
+mod inspection;
 mod model;
 mod notice;
 use folio_interaction::{EVENT_ID, Envelope, Kind, VERSION};
@@ -17,6 +18,14 @@ fn live(revision: &str, value: i64) -> Result<Reply> {
     *current = value;
     Ok(Reply::Snapshot(s))
 }
+fn reversible(revision: &str, n: i64) -> Result<Reply> {
+    let Reply::Snapshot(mut snapshot) = live(revision, n)? else {
+        unreachable!()
+    };
+    snapshot.reversible = true;
+    Ok(Reply::Snapshot(snapshot))
+}
+
 fn inspected() -> Result<(Desktop, App, UnixStream)> {
     let (mut d, owner, socket) = setup()?;
     d.inspect(owner)?;

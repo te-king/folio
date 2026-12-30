@@ -3,6 +3,33 @@
 use super::*;
 use folio_html::{Block, Values};
 
+/// Both model edits and fresh inspections can replace a panel. Pin the
+/// review to its owner and the host request that granted the controls.
+#[derive(Clone, Copy)]
+pub(super) struct ReviewTarget {
+    pub(super) owner: App,
+    pub(super) inspection: Option<u64>,
+}
+
+impl ReviewTarget {
+    pub(super) fn capture(desktop: &Desktop, owner: App) -> Result<Self> {
+        Ok(Self {
+            owner,
+            inspection: desktop.current_inspection(owner)?,
+        })
+    }
+
+    pub(super) fn check(self, desktop: &Desktop, app: App) -> Result<()> {
+        ensure!(
+            self.owner == app
+                && desktop.context == app
+                && self.inspection == desktop.current_inspection(app)?,
+            "The app changed. Try again"
+        );
+        Ok(())
+    }
+}
+
 pub struct Replacement {
     pub source: String,
     pub panel: Option<Panel>,
@@ -16,6 +43,7 @@ pub struct DraftChanges {
     pub discarded: Vec<String>,
     pub reset: Vec<String>,
     pub clears_exclusions: bool,
+    pub clears_undo: bool,
 }
 
 impl DraftChanges {
@@ -24,6 +52,7 @@ impl DraftChanges {
             && self.discarded.is_empty()
             && self.reset.is_empty()
             && !self.clears_exclusions
+            && !self.clears_undo
     }
 
     fn record(&mut self, key: &str, keep: bool) {
@@ -37,6 +66,33 @@ impl DraftChanges {
 }
 
 impl Layer {
+    /// Only a layout edit within the same authority can keep drafts.
+    /// Dismissal and new inspections have no migration destination.
+    pub(super) fn draft_changes(&self, destination: Option<(&Panel, &Values)>) -> DraftChanges {
+        let next = destination.map(|(panel, _)| panel);
+        let mut drafts = DraftChanges::default();
+        // Compare the actual result of numeric migration. The HTML crate
+        // owns the range and step rules.
+        for (key, current) in self.number_edits() {
+            match destination.and_then(|(_, values)| values.get(key)) {
+                Some(value) if current != value => drafts.reset.push(key.to_owned()),
+                value => drafts.record(key, value.is_some()),
+            }
+        }
+        if self.draft.is_some()
+            && let Some(key) = self.panel.field()
+        {
+            drafts.record(key, next.and_then(Panel::field) == Some(key));
+        }
+        if let Some(binding) = &self.binding {
+            for key in binding.edited_fields() {
+                drafts.record(key, next.is_some_and(|p| p.has_binding(key)));
+            }
+            drafts.clears_undo = binding.undo.is_some() && !next.is_some_and(Panel::uses_grants);
+        }
+        drafts
+    }
+
     /// Local and app integers share the expression engine. Compare with the
     /// defaults of this layer, which are refreshed on a new app revision.
     pub(super) fn number_edits(&self) -> impl Iterator<Item = (&str, i64)> {
@@ -61,27 +117,9 @@ impl Replacement {
         let numbers = next
             .map(|p| Values::new(p, previous.map(|old| &old.values)))
             .unwrap_or_default();
-        let mut drafts = DraftChanges::default();
-        if let Some(old) = previous {
-            // Compare the actual result of numeric migration. The HTML crate
-            // alone decides whether the new range and step accept a value.
-            for (key, current) in old.number_edits() {
-                match numbers.get(key) {
-                    Some(value) if current != value => drafts.reset.push(key.to_owned()),
-                    value => drafts.record(key, value.is_some()),
-                }
-            }
-            if old.draft.is_some()
-                && let Some(key) = old.panel.field()
-            {
-                drafts.record(key, next.and_then(Panel::field) == Some(key));
-            }
-            if let Some(binding) = &old.binding {
-                for key in binding.edited_fields() {
-                    drafts.record(key, next.is_some_and(|p| p.has_binding(key)));
-                }
-            }
-        }
+        let drafts = previous
+            .map(|old| old.draft_changes(next.map(|panel| (panel, &numbers))))
+            .unwrap_or_default();
         Self {
             source,
             panel,

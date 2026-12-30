@@ -100,6 +100,11 @@ pub enum Job {
     Prepare(Change),
     Apply(Change),
 }
+pub struct InspectionReview {
+    target: ReviewTarget,
+    pub drafts: DraftChanges,
+}
+
 pub struct Proposal {
     pub revision: String,
     pub token: String,
@@ -160,7 +165,36 @@ impl Desktop {
         Ok(Some(binding.issued_by))
     }
 
+    // Even a read can revoke a provider watch. Decide what needs review
+    // before changing the dialog or sending anything to the provider.
+    fn inspection_review(&self, app: App) -> Result<Option<InspectionReview>> {
+        let target = ReviewTarget::capture(self, app)?;
+        let Some(layer) = self.layer(app) else {
+            return Ok(None);
+        };
+        let drafts = layer.draft_changes(None);
+        Ok((!drafts.is_empty()).then_some(InspectionReview { target, drafts }))
+    }
+
     pub fn inspect(&mut self, app: App) -> Result<()> {
+        if let Some(review) = self.inspection_review(app)? {
+            self.idle_plugin(app)?;
+            self.context = app;
+            self.dialog = Some(Dialog::InspectReview(review));
+            return Ok(());
+        }
+        self.send_inspection(app)
+    }
+
+    pub(super) fn confirm_inspection(&mut self, app: App) -> Result<()> {
+        let Some(Dialog::InspectReview(review)) = self.dialog.take() else {
+            bail!("Review the panel replacement first")
+        };
+        review.target.check(self, app)?;
+        self.send_inspection(app)
+    }
+
+    fn send_inspection(&mut self, app: App) -> Result<()> {
         let pid = self
             .plugins
             .get(&app)
@@ -168,7 +202,7 @@ impl Desktop {
             .pid;
         self.submit(app, Job::Inspect, Request::Inspect { pid })
     }
-    fn submit(&mut self, app: App, job: Job, request: Request) -> Result<()> {
+    fn idle_plugin(&mut self, app: App) -> Result<&mut Plugin> {
         let plugin = self
             .plugins
             .get_mut(&app)
@@ -177,8 +211,12 @@ impl Desktop {
             plugin.busy.is_none() && self.pending.is_none(),
             "Wait for the previous request"
         );
+        Ok(plugin)
+    }
+    fn submit(&mut self, app: App, job: Job, request: Request) -> Result<()> {
         self.revision += 1;
         let id = self.revision;
+        let plugin = self.idle_plugin(app)?;
         plugin.connection.send(id, request)?;
         plugin.busy = Some(Flight::Foreground(id));
         self.context = app;
@@ -295,7 +333,11 @@ impl Desktop {
     }
     /// Snapshot exports have no asynchronous shell poll loop.
     pub fn inspect_for_export(&mut self, app: App) -> Result<()> {
-        self.inspect(app)?;
+        ensure!(
+            self.inspection_review(app)?.is_none(),
+            "Replacing this panel requires interactive review"
+        );
+        self.send_inspection(app)?;
         let deadline = Instant::now() + Duration::from_secs(9);
         while matches!(self.dialog, Some(Dialog::Waiting(..))) {
             let msg = self
@@ -348,12 +390,12 @@ mod tests {
         Ok((d, owner, rx))
     }
 
-    fn exchange(d: &mut Desktop, mut socket: &UnixStream, reply: Reply) -> Result<()> {
+    fn exchange(d: &mut Desktop, mut socket: &UnixStream, reply: Reply) -> Result<Request> {
         use folio_interaction::Envelope;
         use std::io::{BufRead, BufReader, Write};
         let mut frame = String::new();
         BufReader::new(socket).read_line(&mut frame)?;
-        let Envelope::<Request> { id, version, .. } = serde_json::from_str(&frame)?;
+        let Envelope::<Request> { id, version, body } = serde_json::from_str(&frame)?;
         writeln!(
             socket,
             "{}",
@@ -364,7 +406,8 @@ mod tests {
             })?
         )?;
         let message = d.rx.recv_timeout(Duration::from_secs(2))?;
-        d.receive(message).map(|_| ())
+        d.receive(message)?;
+        Ok(body)
     }
 
     fn print_studio() -> serde_json::Result<Snapshot> {

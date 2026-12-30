@@ -98,13 +98,6 @@ fn live_reset_reports_only_lost_keys_and_keeps_the_notice_out_of_the_prompt() ->
 #[test]
 fn a_receipt_can_create_undo_and_only_the_next_live_refresh_retires_it() -> Result<()> {
     let (mut d, owner, socket) = setup()?;
-    let reversible = |revision, n| -> Result<Reply> {
-        let Reply::Snapshot(mut snapshot) = live(revision, n)? else {
-            unreachable!()
-        };
-        snapshot.reversible = true;
-        Ok(Reply::Snapshot(snapshot))
-    };
     d.inspect(owner)?;
     exchange(&mut d, &socket, reversible("first", 10)?)?;
     d.panel_command(owner, "increase:a1", "")?;

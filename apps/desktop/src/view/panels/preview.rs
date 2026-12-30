@@ -15,6 +15,9 @@ pub(super) fn drafts(changes: &crate::state::DraftChanges) -> Markup {
                 @if !changes.reset.is_empty() {
                     div.loss { strong{"Reset to default"} " · " (changes.reset.join(", ")) }
                 }
+                @if changes.clears_undo {
+                    div.loss { strong{"Lose the option to undo the last app change"} }
+                }
                 @if changes.clears_exclusions {
                     div.loss { strong{"Clear photo exclusions"} }
                 }

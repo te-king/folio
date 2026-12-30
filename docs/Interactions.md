@@ -35,7 +35,11 @@ All Folio options precede the first `--embed`. Each `--plugin N=...` is a separa
   --embed ./plugins/folio-calc --embed ./examples/print-studio
 ```
 
-Activate a window and open **Ask Folio → App controls**. The optional `--inspect N` opens that popup on startup. **Refresh** takes a fresh snapshot and resets the draft, layout of the controls and single-step undo. Closing the parent drops its grant and any detached tool. Secondary windows have no grant. There is no automatic discovery, registration by title, implicit fallback or persistent authorization.
+Activate a window and open **Ask Folio → App controls**. The optional `--inspect N` opens that popup on startup. **Refresh** takes a fresh snapshot and rebuilds the panel from the app’s controls. Closing the parent drops its grant and any detached tool. Secondary windows have no grant. There is no automatic discovery, registration by title, implicit fallback or persistent authorization.
+
+Both **Refresh** and **Ask Folio → App controls** ask before discarding edits or single-step undo. In Print Studio, increase **Copies** in the panel and choose **Refresh**. The review lists `copies` without the draft value. **Keep panel** or Escape preserves the draft and the live subscription. **Replace panel** starts a new inspection. This sends no settings to the app. With no edits or undo, inspection starts immediately.
+
+Once an inspection is sent, the provider may retire the old subscription. Cancelling the pending read or receiving a failure closes superseded app controls. A live change during review cancels the review and follows the usual [live update rules](#live-updates).
 
 ## Real LibreOffice Calc
 

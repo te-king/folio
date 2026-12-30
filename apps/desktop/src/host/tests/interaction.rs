@@ -44,6 +44,68 @@ fn inspect_client(program: &str, args: &[&str], plugin: &str) -> Result<Client> 
     Ok(c)
 }
 
+fn assert_guest_render(c: &Client, pixels: Vec<u8>, width: u32, height: u32) {
+    // Compare both DOMs against the same guest buffer, even if GTK
+    // has queued a later frame on the compositor thread.
+    let mut fresh = parse(&view::page(&c.state), width, height);
+    c.session.as_ref().unwrap().bind(&mut fresh, FIRST);
+    assert!(
+        pixels == render(&mut fresh, width, height),
+        "Panel diverged at {width}"
+    );
+}
+
+#[test]
+#[ignore = "requires GTK3 and PyGObject"]
+fn interaction_manual_refresh_protects_drafts_on_desktop_and_phone() -> Result<()> {
+    let mut c = inspect_client("examples/print-studio", &[], "app")?;
+    let owner = App::Guest(FIRST);
+    let surface = c.dom.get_element_by_id("wayland-0-0").unwrap();
+    c.click("[data-action='increase:copies']");
+    c.click("[data-action='toggle:duplex']");
+    c.click("[data-action='pick:sections:0']");
+    let proposed = |c: &Client| {
+        c.state
+            .binding(owner)
+            .unwrap()
+            .proposed(c.state.layer(owner).unwrap())
+    };
+    let draft = proposed(&c);
+    c.click(".ask");
+    c.click(".modal [data-action=inspect]");
+    assert!(matches!(c.state.dialog, Some(Dialog::InspectReview(_))));
+    let modal = c.dom.query_selector(".modal").unwrap().unwrap();
+    let text = c.dom.get_node(modal).unwrap().text_content();
+    assert!(text.contains("copies, duplex, sections"), "{text}");
+    for private in ["13", "Cover", "pages", "Field notes", "A5"] {
+        assert!(!text.contains(private), "{private}");
+    }
+    for (width, height) in [(390, 844), (1280, 800)] {
+        c.dom
+            .set_viewport(Viewport::new(width, height, 1., ColorScheme::Light));
+        c.resize_desktop();
+        let pixels = render(&mut c.dom, width, height);
+        let impact = c.rect(".draft-impact");
+        for action in ["cancel", "confirm-inspect"] {
+            let button = c.rect(&format!(".replace-actions [data-action={action}]"));
+            assert!(button.width > 0. && button.x >= 0. && button.x + button.width <= width as f64);
+            assert!(
+                button.height > 0.
+                    && impact.y + impact.height <= button.y
+                    && button.y + button.height <= height as f64
+            );
+        }
+        assert_eq!(c.dom.get_element_by_id("wayland-0-0"), Some(surface));
+        assert_guest_render(&c, pixels, width, height);
+    }
+    // The initial keyboard destination must be safe.
+    c.enter();
+    assert!(c.state.dialog.is_none());
+    assert_eq!(proposed(&c), draft);
+    assert_eq!(c.dom.get_element_by_id("wayland-0-0"), Some(surface));
+    Ok(())
+}
+
 fn exercise(program: &str, plugin: &str, key: &str, initial: i64) -> Result<()> {
     let mut c = inspect_client(program, &[], plugin)?;
     let owner = App::Guest(FIRST);
@@ -63,6 +125,8 @@ fn exercise(program: &str, plugin: &str, key: &str, initial: i64) -> Result<()> 
     assert!(c.state.command(owner, "confirm-change", "").is_err());
     // A new read must still observe the original app state.
     c.click("[data-action=inspect]");
+    assert!(matches!(c.state.dialog, Some(Dialog::InspectReview(_))));
+    c.click("[data-action=confirm-inspect]");
     wait_for_provider(&mut c);
     assert_eq!(value(&c), initial);
     c.click(&format!("[data-action='increase:{key}']"));
@@ -323,6 +387,7 @@ fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
     }
     c.click("[data-action=cancel]");
     c.click("[data-action=inspect]");
+    c.click("[data-action=confirm-inspect]");
     wait_for_provider(&mut c);
     assert!(
         c.state.binding(app).unwrap().snapshot.collections[1]
@@ -419,14 +484,7 @@ fn interaction_native_selection_updates_without_moving_focus() -> Result<()> {
         let bounds = c.rect(".refresh-notice");
         assert!(bounds.height > 0. && bounds.x >= 0. && bounds.x + bounds.width <= width as f64);
         assert_eq!(c.dom.get_element_by_id("wayland-0-0"), Some(surface));
-        // Compare both DOMs against the same guest buffer, even if GTK
-        // has queued a later frame on the compositor thread.
-        let mut fresh = parse(&view::page(&c.state), width, height);
-        c.session.as_ref().unwrap().bind(&mut fresh, FIRST);
-        assert!(
-            pixels == render(&mut fresh, width, height),
-            "Live refresh diverged at {width}"
-        );
+        assert_guest_render(&c, pixels, width, height);
     }
     c.click("[data-action=dismiss-update]");
     assert!(c.dom.query_selector(".refresh-notice").unwrap().is_none());

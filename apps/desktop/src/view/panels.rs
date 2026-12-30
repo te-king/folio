@@ -401,6 +401,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
             div.heading{
                 strong{
                     @match dialog{
+                        Dialog::InspectReview(_)=>{"Replace this panel?"}
                         Dialog::Waiting(..)=>{"App controls"}
                         Dialog::Proposal(p)=>{(match p.change.mode{ChangeMode::Undo=>"Review undo",ChangeMode::Action(_)=>"Review action",ChangeMode::Edit=>"Review changes"})}
                         Dialog::Property{label,..}=>{(label)}
@@ -419,6 +420,14 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                 }
             }
             @match dialog{
+                Dialog::InspectReview(review)=>{
+                    p{"Folio will read the app’s current controls and replace this panel. This won’t change the app."}
+                    div.scroll-region{(preview::drafts(&review.drafts))}
+                    div.actions.replace-actions{
+                        button data-action="cancel"{"Keep panel"}
+                        button.danger data-action="confirm-inspect"{"Replace panel"}
+                    }
+                }
                 Dialog::Waiting(_,job)=>p{(match job{
                     crate::state::interaction::Job::Inspect=>"Reading this window…",
                     crate::state::interaction::Job::Prepare(_)=>"Checking the selection…",

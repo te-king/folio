@@ -43,7 +43,7 @@ pub const SEARCH: &str = include_str!("../../../examples/search.html");
 
 mod replacement;
 pub use replacement::DraftChanges;
-use replacement::Replacement;
+use replacement::{Replacement, ReviewTarget};
 
 pub struct Layer {
     pub binding: Option<Binding>,
@@ -83,6 +83,7 @@ pub enum Dialog {
         value: String,
         max_length: usize,
     },
+    InspectReview(interaction::InspectionReview),
     Waiting(u64, Job),
     Proposal(Proposal),
     Closed,
@@ -348,6 +349,7 @@ impl Desktop {
         let target = app.owner();
         match action {
             A::Inspect => self.inspect(app)?,
+            A::ConfirmInspect => self.confirm_inspection(app)?,
             A::Preview(mode) => self.prepare_change(app, mode)?,
             A::EditProperty(name, edit) => self.edit_property(app, &name, edit)?,
             A::OpenProperty(name) => self.open_property(app, name)?,

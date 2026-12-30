@@ -17,12 +17,15 @@ impl Desktop {
             self.plugins.remove(&app);
             let applying = self.context == app
                 && matches!(self.dialog, Some(Dialog::Waiting(_, Job::Apply(_))));
-            let waiting = self.context == app && matches!(self.dialog, Some(Dialog::Waiting(..)));
+            let waiting = matches!(
+                self.dialog,
+                Some(Dialog::Waiting(..) | Dialog::InspectReview(_))
+            );
             let bound = self.binding(app).is_some();
             if bound {
                 self.discard(app);
             }
-            if waiting || (bound && self.context == app) {
+            if self.context == app && (waiting || bound) {
                 self.cancel();
                 if applying {
                     bail!("Lost contact during apply. Check the app before retrying");
@@ -50,7 +53,8 @@ impl Desktop {
                     || matches!(
                         self.dialog,
                         Some(
-                            Dialog::Proposal(_)
+                            Dialog::InspectReview(_)
+                                | Dialog::Proposal(_)
                                 | Dialog::Property { .. }
                                 | Dialog::Review(..)
                                 | Dialog::Waiting(_, Job::Prepare(_))

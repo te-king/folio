@@ -70,6 +70,8 @@ cargo run --locked -p folio-desktop -- --plugin 1=app --inspect 1 --embed ./plug
 
 Try [live updates](docs/Interactions.md#live-updates) by clicking inside Print Studio. With the app API, press **Alt+C** to toggle Cover. With the accessibility adapter, press **Alt+O** to focus Copies and use the left and right arrows. The panel follows changes while Print Studio keeps keyboard focus. A native change closes stale reviews. If a live update clears edits or undo, the affected panel explains what changed.
 
+**Refresh** and **Ask Folio → App controls** show which edits or undo you would lose before replacing a panel. Choose **Keep panel** to leave the draft and live subscription intact.
+
 In Print Studio, try **Create proof** after changing Copies to 13. Review the exact settings and choose **Run in app**. The app records an in-memory proof without sending a print job or updating its settings. [See the typed popup](previews/print-interaction.png) and [review dialog](previews/proof-review.png).
 
 See [dependencies, protocol and examples](docs/Interactions.md). Omit `--inspect 1` to open the popup later from **Ask Folio → App controls**. In Calc, `--live` watches the inspected cells. Selecting another range closes the panel. Open **App controls** again to inspect it. For manual **Refresh**, use Calc without `--live` or select `./plugins/folio-atspi` for accessibility. **Apply in app** modifies the live application. Save spreadsheets in Calc before exiting Folio.
