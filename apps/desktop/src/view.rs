@@ -1,5 +1,5 @@
 //! Standard HTML controls plus a handful of Folio shell elements. All styling
-//! lives in CSS. Only the built-in stylesheet and host-rendered parts are raw.
+//! lives in CSS. Only the built-in stylesheet is inserted as raw text.
 mod calendar;
 mod files;
 mod panels;
@@ -12,24 +12,53 @@ use crate::{
 };
 use folio_calendar::{Group, View};
 use folio_files::model::{Location, Place, View as FileView};
-use folio_shell::{Layout, WindowId};
+use folio_shell::{Frame, Layout, WindowId};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
-pub type Parts = [(&'static str, String); 4];
-pub fn page(s: &mut Desktop) -> String {
-    // Static exports use the same CSS properties the host updates in place.
-    let mut geometry = String::new();
-    for &id in s.windows.shell.shown() {
-        let window = s.windows.content(id);
-        if let Some(frame) = s.windows.shell.frame(id) {
-            geometry.push_str(&format!(
-                "#{}{{{}}}",
-                window.element(),
-                frame_style(frame.bounds, frame.z)
-            ));
+/// The live host retains this description between updates. Exports serialize
+/// exactly the same window templates, including their initial geometry.
+pub struct Scene {
+    pub layout: &'static str,
+    pub windows: Vec<Window>,
+    pub regions: [(&'static str, Markup); 3],
+}
+
+pub struct Window {
+    pub frame: Frame,
+    pub title: String,
+    pub class: &'static str,
+    pub header: Markup,
+    pub surface: Surface,
+}
+
+pub enum Surface {
+    Builtin(App, Box<AppView>),
+    Native(folio_wayland::WindowId),
+}
+
+pub struct AppView {
+    pub rail: Markup,
+    pub query: Option<Markup>,
+    pub section: Section,
+    pub panel: Option<panels::PanelView>,
+}
+
+pub enum Section {
+    Calendar(Markup),
+    Files(files::BrowserView),
+}
+
+impl Section {
+    pub fn html(&self) -> Markup {
+        match self {
+            Section::Calendar(calendar) => calendar.clone(),
+            Section::Files(files) => files.html(),
         }
     }
-    document(&parts(s), &geometry)
+}
+
+pub fn page(s: &Desktop) -> String {
+    scene(s).document()
 }
 
 pub fn frame_style(r: Rect, z: usize) -> String {
@@ -44,52 +73,127 @@ pub fn frame_style(r: Rect, z: usize) -> String {
     )
 }
 
-pub fn document(parts: &Parts, geometry: &str) -> String {
-    html! {(DOCTYPE) html lang="en"{
-        head{
-            meta charset="utf-8";
-            meta name="viewport" content="width=device-width,initial-scale=1";
-            title{"Folio"}
-            style{(PreEscaped(include_str!("../ui/desktop.css"))) (PreEscaped(geometry))}
-        }
-        body{
-            @for (id,part) in parts{div id=(id){(PreEscaped(part))}}
-            div id="snap-preview" aria-hidden="true"{}
-            div id="switcher" aria-live="polite"{}
-        }
-    }}
-    .into_string()
+impl Scene {
+    pub fn document(&self) -> String {
+        html! {(DOCTYPE) html lang="en"{
+            head{
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width,initial-scale=1";
+                title{"Folio"}
+                style{(PreEscaped(include_str!("../ui/desktop.css")))}
+            }
+            body{
+                div id="workspace" {
+                    main id="windows" class=(self.layout) {
+                        @for window in &self.windows { (window.html()) }
+                    }
+                }
+                @for (id,part) in &self.regions {div id=(id){(part)}}
+                div id="snap-preview" aria-hidden="true"{}
+                div id="switcher" aria-live="polite"{}
+            }
+        }}
+        .into_string()
+    }
 }
-pub fn parts(s: &mut Desktop) -> Parts {
-    files::prepare(s);
-    let shown = s.windows.shell.shown().to_vec();
-    let mode = s.windows.shell.layout();
-    let layout = match (mode, shown.len()) {
+
+pub fn scene(s: &Desktop) -> Scene {
+    let shell = &s.windows.shell;
+    let shown = shell.shown();
+    let layout = match (shell.layout(), shown.len()) {
         (Layout::Floating, _) => "floating paired",
         (Layout::Maximized, _) => "expanded",
         (_, 0 | 1) => "single",
         (_, 2) => "paired",
         _ => "paired grid",
     };
-    let desktop = html! {
-        main class=(layout) {
-            @for key in shown{
-                @let maximized = s.windows.shell.maximized(key);
-                @match s.windows.content(key){
-                    Content::Builtin(app)=>(window(s,app,maximized)),
-                    Content::Native(id)=>(embedded(id,&s.windows.names[&id],s.windows.guest()==Some(id),maximized)),
+    let windows = shown.iter().map(|&key| Window::new(s, key)).collect();
+    let error = html! {@if let Some(msg)=&s.error{div.toast role="alert"{(msg) button data-action="cancel" aria-label="Dismiss"{(dark("close"))}}}};
+    Scene {
+        layout,
+        windows,
+        regions: [
+            ("dock", dock(s)),
+            ("overlay", panels::dialog(s)),
+            ("notice", error),
+        ],
+    }
+}
+
+impl Window {
+    fn new(s: &Desktop, key: WindowId) -> Self {
+        let shell = &s.windows.shell;
+        let frame = shell.frame(key).expect("presented window has bounds");
+        let active = shell.active() == Some(key);
+        let expanded = shell.maximized(key);
+        match s.windows.content(key) {
+            Content::Builtin(app) => {
+                let title = match app {
+                    App::Calendar => "Calendar",
+                    App::Files => "Files",
+                };
+                Self {
+                    frame,
+                    title: title.into(),
+                    class: if active { "active" } else { "inactive" },
+                    header: header(s, app, title, expanded),
+                    surface: Surface::Builtin(app, Box::new(app_view(s, app))),
+                }
+            }
+            Content::Native(id) => {
+                let title = &s.windows.names[&id];
+                Self {
+                    frame,
+                    title: title.clone(),
+                    class: if active {
+                        "guest active"
+                    } else {
+                        "guest inactive"
+                    },
+                    header: guest_header(id, title, expanded),
+                    surface: Surface::Native(id),
                 }
             }
         }
-    };
-    let error = html! {@if let Some(msg)=&s.error{div.toast role="alert"{(msg) button data-action="cancel" aria-label="Dismiss"{(dark("close"))}}}};
-    [
-        ("workspace", desktop.into_string()),
-        ("dock", dock(s).into_string()),
-        ("overlay", panels::dialog(s).into_string()),
-        ("notice", error.into_string()),
-    ]
+    }
+
+    pub fn element(&self) -> String {
+        match self.surface {
+            Surface::Native(id) => Content::Native(id),
+            Surface::Builtin(app, _) => Content::Builtin(app),
+        }
+        .element()
+    }
+
+    pub fn html(&self) -> Markup {
+        let style = frame_style(self.frame.bounds, self.frame.z);
+        let title = &self.title;
+        let (app, action) = match self.surface {
+            Surface::Native(id) => (None, Some(format!("guest-focus:{id}"))),
+            Surface::Builtin(app, _) => (Some(name(app)), None),
+        };
+        html! {
+            folio-window id=(self.element()) class=(self.class) style=(style) aria-label=(title) data-action=[action] data-app=[app] {
+                header{(self.header)}
+                (handles())
+                @match &self.surface {
+                    Surface::Native(id) => folio-surface id=(format!("wayland-{id}")) tabindex="0" role="application" aria-label=(title){},
+                    Surface::Builtin(_,body) => div.content{
+                        aside.rail{(body.rail)}
+                        folio-surface aria-label=(title){
+                            @if let Some(query)=&body.query{(query)}
+                            div.surface-body{
+                                (body.section.html())
+                                @if let Some(panel)=&body.panel{(panel.html())}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
+
 fn guest_icon(title: &str) -> &'static str {
     match title
         .split(" · ")
@@ -148,17 +252,13 @@ fn handles() -> Markup {
     }
 }
 
-fn embedded(id: folio_wayland::WindowId, title: &str, active: bool, expanded: bool) -> Markup {
-    html! {folio-window id=(Content::Native(id).element()) class=(if active{"guest active"}else{"guest inactive"}) aria-label=(title) data-action=(format!("guest-focus:{id}")){
-        header{
-            h1{(icon(guest_icon(title))) (title)}
-            (tool(&format!("guest-hide:{id}"),"Minimize","minimize",false))
-            (tool(&format!("guest-zoom:{id}"),"Maximize or restore","maximize",expanded))
-            (tool(&format!("guest-close:{id}"),"Ask application to close","close",false))
-        }
-        (handles())
-        folio-surface id=(format!("wayland-{id}")) tabindex="0" role="application" aria-label=(title){}
-    }}
+fn guest_header(id: folio_wayland::WindowId, title: &str, expanded: bool) -> Markup {
+    html! {
+        h1{(icon(guest_icon(title))) (title)}
+        (tool(&format!("guest-hide:{id}"),"Minimize","minimize",false))
+        (tool(&format!("guest-zoom:{id}"),"Maximize or restore","maximize",expanded))
+        (tool(&format!("guest-close:{id}"),"Ask application to close","close",false))
+    }
 }
 fn dock(s: &Desktop) -> Markup {
     let active = s.windows.active();
@@ -187,77 +287,82 @@ fn tool(cmd: &str, title: &str, glyph: &str, active: bool) -> Markup {
 fn nav(cmd: &str, title: &str, glyph: &str, active: bool) -> Markup {
     html! {button.nav.selected[active] aria-pressed=(active.to_string()) data-action=(cmd){(icon(glyph)) span{(title)}}}
 }
-fn window(s: &mut Desktop, app: App, maximized: bool) -> Markup {
+fn header(s: &Desktop, app: App, title: &str, maximized: bool) -> Markup {
     let cal = app == App::Calendar;
     let c = &s.calendar;
     let f = &s.files;
     let query = if cal { &c.query } else { f.query() };
-    let title = if cal { "Calendar" } else { "Files" };
-    html! {folio-window id=(Content::Builtin(app).element()) class=(if s.windows.active()==Some(Content::Builtin(app)){"active"}else{"inactive"}) aria-label=(title) data-app=(name(app)){
-        header{
-            h1{(icon(name(app)))(title)}
-            @if cal{
-                (tool("prev","Previous","prev",false))
-                strong.period{(c.date.strftime("%B %Y").to_string())}
-                (tool("next","Next","next",false))
-                button.today data-action="today"{"Today"}
-                div.spacer{}
-                button.add data-action="new" aria-label="New event"{"+" span{" Event"}}
-            }@else{
-                (tool("back","Back","prev",false))
-                (tool("forward","Forward","next",false))
-                @if let Some(parent)=f.location.parent(){
-                    button.parent data-action="parent"{(parent.name())}
-                    span.slash{"/"}
-                }
-                strong.path{(f.location.name())}
-                div.spacer{}
-                (tool("grid","Grid","grid",f.view==FileView::Grid))
-                (tool("list","List","list",f.view==FileView::List))
+    html! {
+        h1{(icon(name(app)))(title)}
+        @if cal{
+            (tool("prev","Previous","prev",false))
+            strong.period{(c.date.strftime("%B %Y").to_string())}
+            (tool("next","Next","next",false))
+            button.today data-action="today"{"Today"}
+            div.spacer{}
+            button.add data-action="new" aria-label="New event"{"+" span{" Event"}}
+        }@else{
+            (tool("back","Back","prev",false))
+            (tool("forward","Forward","next",false))
+            @if let Some(parent)=f.location.parent(){
+                button.parent data-action="parent"{(parent.name())}
+                span.slash{"/"}
             }
-            (tool("search","Search","search",!query.is_empty()))
-            div.controls{
-                (tool("minimize","Minimize","minimize",false))
-                (tool("maximize","Maximize or restore","maximize",maximized))
-                (tool("close","Close","close",false))
+            strong.path{(f.location.name())}
+            div.spacer{}
+            (tool("grid","Grid","grid",f.view==FileView::Grid))
+            (tool("list","List","list",f.view==FileView::List))
+        }
+        (tool("search","Search","search",!query.is_empty()))
+        div.controls{
+            (tool("minimize","Minimize","minimize",false))
+            (tool("maximize","Maximize or restore","maximize",maximized))
+            (tool("close","Close","close",false))
+        }
+    }
+}
+
+fn app_view(s: &Desktop, app: App) -> AppView {
+    let cal = app == App::Calendar;
+    let c = &s.calendar;
+    let f = &s.files;
+    let query = if cal { &c.query } else { f.query() };
+    let rail = html! {
+        @if cal{
+            (nav("day","Day","calendar",c.view==View::Day))
+            (nav("week","Week","week",c.view==View::Week))
+            (nav("month","Month","month",c.view==View::Month))
+            h3{"Calendars"}
+            @for (i,g) in Group::ALL.iter().enumerate(){
+                button.group aria-label=(g.name()) aria-pressed=(c.visible[i].to_string()) data-action=(format!("group:{i}")){
+                    i class=(format!("check group-{i}")){@if c.visible[i]{(icon("check"))}}
+                    span{(g.name())}
+                }
+            }
+        }@else{
+            @for (i,(place,glyph)) in [(Place::Recents,"recent"),(Place::Home,"home"),(Place::Documents,"paper"),(Place::Downloads,"download")].iter().enumerate(){
+                @if let Some(loc)=f.place(*place){(nav(&format!("place:{i}"),&loc.name(),glyph,f.location==loc))}
+            }
+            @if !f.pins.is_empty(){h3{"Pinned"}}
+            @for (i,loc) in f.pins.iter().enumerate(){
+                @let selected=matches!((loc,&f.location),(Location::Dir(p),Location::Dir(d)) if d.starts_with(p));
+                @let glyph=match loc.name().as_str(){"Pictures"=>"pictures","Archive"=>"archive",_=>"files"};
+                (nav(&format!("pin:{i}"),&loc.name(),glyph,selected))
             }
         }
-        (handles())
-        div.content{
-            aside.rail{
-                @if cal{
-                    (nav("day","Day","calendar",c.view==View::Day))
-                    (nav("week","Week","week",c.view==View::Week))
-                    (nav("month","Month","month",c.view==View::Month))
-                    h3{"Calendars"}
-                    @for (i,g) in Group::ALL.iter().enumerate(){
-                        button.group aria-label=(g.name()) aria-pressed=(c.visible[i].to_string()) data-action=(format!("group:{i}")){
-                            i class=(format!("check group-{i}")){@if c.visible[i]{(icon("check"))}}
-                            span{(g.name())}
-                        }
-                    }
-                }@else{
-                    @for (i,(place,glyph)) in [(Place::Recents,"recent"),(Place::Home,"home"),(Place::Documents,"paper"),(Place::Downloads,"download")].iter().enumerate(){
-                        @if let Some(loc)=f.place(*place){(nav(&format!("place:{i}"),&loc.name(),glyph,f.location==loc))}
-                    }
-                    @if !f.pins.is_empty(){h3{"Pinned"}}
-                    @for (i,loc) in f.pins.iter().enumerate(){
-                        @let selected=matches!((loc,&f.location),(Location::Dir(p),Location::Dir(d)) if d.starts_with(p));
-                        @let glyph=match loc.name().as_str(){"Pictures"=>"pictures","Archive"=>"archive",_=>"files"};
-                        (nav(&format!("pin:{i}"),&loc.name(),glyph,selected))
-                    }
-                }
-                div.spacer{}
-                @if cal{(nav("focus","Focus time","spark",s.layer(app).is_some()))}
-                @else{(nav("ask","Ask Folio","spark",false))}
-            }
-            folio-surface aria-label=(title){
-                @if !query.is_empty(){button.query data-action="clear"{"Search · "(query)" ×"}}
-                div.surface-body{
-                    @if cal{(calendar::view(s))}@else{(files::view(s))}
-                    @if let Some(layer)=s.layer(app){(panels::panel(s,app,&layer.panel))}
-                }
-            }
-        }
-    }}
+        div.spacer{}
+        @if cal{(nav("focus","Focus time","spark",s.layer(app).is_some()))}
+        @else{(nav("ask","Ask Folio","spark",false))}
+    };
+    AppView {
+        rail,
+        query: (!query.is_empty())
+            .then(|| html! {button.query data-action="clear"{"Search · "(query)" ×"}}),
+        section: if cal {
+            Section::Calendar(calendar::view(s))
+        } else {
+            Section::Files(files::view(s))
+        },
+        panel: s.layer(app).map(|l| panels::panel(s, app, l)),
+    }
 }

@@ -184,8 +184,9 @@ pub fn run(default: Mode) -> Result<()> {
     if live {
         return host::launch(state, w, h, &clients, layout);
     }
+    state.prepare_previews();
     if let Some(path) = options.html {
-        fs::write(path, view::page(&mut state))?;
+        fs::write(path, view::page(&state))?;
     }
     if let Some(path) = options.snapshot {
         host::snapshot(state, w, h, &path, &clients, layout)?;

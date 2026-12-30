@@ -1,53 +1,92 @@
 use super::*;
-use folio_files::{
-    model::EntryId,
-    storage::{Entry, Kind},
-};
-pub(super) fn prepare(s: &mut Desktop) {
-    let mut paths = s
-        .visible_ids()
-        .iter()
-        .map(|&i| &s.files.entries()[i])
-        .filter(|e| e.kind == Kind::Image)
-        .map(|e| e.path.as_path())
-        .collect::<Vec<_>>();
-    if let Some(Dialog::File(id, _)) = s.dialog
-        && let Some(e) = s.files.entry(id)
-    {
-        paths.push(&e.path);
-    }
-    s.previews.begin(&paths);
-}
+use folio_files::{model::EntryId, storage::Kind};
 pub(super) fn cmd(id: EntryId) -> String {
     format!("entry:{}:{}", id.snapshot, id.index)
 }
-fn art(entry: &Entry, src: Option<&String>) -> Markup {
-    html! {
-        @if let Some(uri)=src{img src=(uri) alt=(entry.name);}
-        @else{(icons::file(entry.kind))}
+/// Scenes share the same encoded thumbnail until the cache changes.
+#[derive(PartialEq)]
+pub struct Item {
+    pub id: EntryId,
+    name: String,
+    kind: Kind,
+    image: Option<std::sync::Arc<str>>,
+    dim: bool,
+    picked: bool,
+    details: Option<(String, String)>,
+}
+
+impl Item {
+    pub fn html(&self) -> Markup {
+        html! {
+            button.item.faded[self.dim].picked[self.picked] data-action=(cmd(self.id)) title=(self.name){
+                div.art{
+                    @if let Some(uri)=self.image.as_deref(){img src=(uri) alt=(self.name);}
+                    @else{(icons::file(self.kind))}
+                }
+                span{(self.name)}
+                @if let Some((date,size))=&self.details{small{(date)}small{(size)}}
+            }
+        }
     }
 }
-pub(super) fn view(s: &mut Desktop) -> Markup {
+
+pub struct BrowserView {
+    pub items: Vec<Item>,
+    class: String,
+    footer: Markup,
+    empty: Option<&'static str>,
+}
+
+impl BrowserView {
+    pub fn html(&self) -> Markup {
+        html! {section.browser{
+            div class=(self.class){
+                @for item in &self.items { (item.html()) }
+                @if let Some(text)=self.empty{p{(text)}}
+            }
+            (self.footer)
+        }}
+    }
+
+    /// Keep the scroll container for thumbnail, selection and highlight
+    /// changes. A new page or listing starts at the top.
+    pub fn same_page(&self, other: &Self) -> bool {
+        self.class == other.class
+            && self.empty == other.empty
+            && self.footer.0 == other.footer.0
+            && self
+                .items
+                .iter()
+                .map(|item| item.id)
+                .eq(other.items.iter().map(|item| item.id))
+    }
+}
+
+pub(super) fn view(s: &Desktop) -> BrowserView {
     let f = &s.files;
     let highlight = s.layer(App::Files).and_then(|l| l.panel.highlight);
     let list = f.view == FileView::List;
-    let ids = s.visible_ids().to_vec();
     let count = f.visible().len();
     let pages = count.div_ceil(s.page_size());
-    html! {section.browser{
-        div class=(format!("collection {} zoom{}",if list{"rows"}else{"tiles"},f.zoom)){
-            @for i in ids{
-                @let e=&f.entries()[i];
-                @let img=if e.kind==Kind::Image{s.previews.get(&f.source,&e.path)}else{None};
-                @let dim=matches!(highlight, Some(folio_html::Feed::Files(feed)) if !e.matches_feed(feed));
-                button.item.faded[dim].picked[f.selection==Some(i)] data-action=(cmd(f.id(i))) title=(e.name){
-                    div.art{(art(e,img))}
-                    span{(e.name)}
-                    @if list{small{(e.date())}small{(e.size())}}
-                }
+    let items = s
+        .visible_ids()
+        .iter()
+        .map(|&i| {
+            let e = &f.entries()[i];
+            let dim =
+                matches!(highlight, Some(folio_html::Feed::Files(feed)) if !e.matches_feed(feed));
+            Item {
+                id: f.id(i),
+                name: e.name.clone(),
+                kind: e.kind,
+                image: s.previews.get(&e.path).cloned(),
+                picked: f.selection == Some(i),
+                dim,
+                details: list.then(|| (e.date(), e.size())),
             }
-            @if count==0{p{@if s.reads.busy(){"Loading…"}@else{"No items"}}}
-        }
+        })
+        .collect();
+    let footer = html! {
         footer{
             span{(count)@if count==1{" item"}@else{" items"}}
             @if pages>1{
@@ -65,5 +104,19 @@ pub(super) fn view(s: &mut Desktop) -> Markup {
                 button data-action="refresh"{"Refresh"}
             }
         }
-    }}
+    };
+    BrowserView {
+        class: format!(
+            "collection {} zoom{}",
+            if list { "rows" } else { "tiles" },
+            f.zoom
+        ),
+        empty: (count == 0).then_some(if s.reads.busy() {
+            "Loading…"
+        } else {
+            "No items"
+        }),
+        items,
+        footer,
+    }
 }

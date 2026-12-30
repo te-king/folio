@@ -170,9 +170,10 @@ impl Session {
             focused: None,
         };
         for (i, launch) in launches.iter().enumerate() {
-            session.add(WindowId::first(i), launch.size);
+            let id = WindowId::first(i);
+            session.add(id, launch.size);
+            session.bind(dom, id);
         }
-        session.rebind(dom);
         Ok(session)
     }
     pub fn add(&mut self, id: WindowId, size: Size) {
@@ -194,12 +195,10 @@ impl Session {
         }
         self.slots.remove(&id);
     }
-    pub fn rebind(&self, dom: &mut BaseDocument) {
-        for (&id, slot) in &self.slots {
-            if let Some(node) = dom.get_element_by_id(&element(id)) {
-                dom.mutate()
-                    .set_custom_widget(node, Box::new(Surface(slot.clone())));
-            }
+    pub fn bind(&self, dom: &mut BaseDocument, id: WindowId) {
+        if let Some(node) = dom.get_element_by_id(&element(id)) {
+            dom.mutate()
+                .set_custom_widget(node, Box::new(Surface(self.slots[&id].clone())));
         }
     }
     pub fn snapshot(&self) -> Result<()> {

@@ -1,6 +1,6 @@
 //! Frame gestures live above both HTML event dispatch and the Wayland seat.
 //! Only a handle, empty title bar space, or a validated xdg request can start one.
-use super::{Client, Content, view};
+use super::{Client, Content};
 use crate::windows::{Area, Drag, HANDLES, Target};
 use blitz_dom::{LocalName, QualName};
 use blitz_traits::events::{BlitzPointerEvent, BlitzPointerId, MouseEventButton, UiEventData};
@@ -19,32 +19,12 @@ impl Client {
         Area::new(w.floor() as i32, h.floor() as i32)
     }
 
-    fn apply_frame(&mut self, key: WindowId) {
-        if let Some(frame) = self.state.windows.shell.frame(key)
-            && let Some(id) = self
-                .dom
-                .get_element_by_id(&self.state.windows.content(key).element())
-        {
-            let style = QualName::new(None, Default::default(), blitz_dom::local_name!("style"));
-            self.dom
-                .mutate()
-                .set_attribute(id, style, &view::frame_style(frame.bounds, frame.z));
-        }
-    }
-
-    pub(super) fn apply_layout(&mut self) {
-        for key in self.state.windows.shell.shown().to_vec() {
-            self.apply_frame(key);
-        }
-    }
-
     pub(super) fn resize_desktop(&mut self) {
         let area = self.area();
         if self.state.windows.shell.area() != area {
             self.cancel_grab();
             self.state.windows.shell.resize(area);
             self.update();
-            self.apply_layout();
         }
     }
 
@@ -192,7 +172,6 @@ impl Client {
             self.preview(None);
             g.gesture.finish(&mut self.state.windows.shell);
             self.update();
-            self.apply_layout();
             self.redraw_frames();
         }
     }
@@ -204,7 +183,6 @@ impl Client {
             self.preview(None);
             g.gesture.cancel(&mut self.state.windows.shell);
             self.update();
-            self.apply_layout();
             self.redraw_frames();
         }
         if self.layout_deferred {

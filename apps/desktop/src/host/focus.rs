@@ -43,28 +43,23 @@ impl Client {
         false
     }
 
-    pub(super) fn remember_editor(&mut self) {
-        let Some(node) = self.dom.get_focussed_node_id() else {
-            return;
-        };
-        let Some(el) = self.dom.get_node(node).and_then(|n| n.element_data()) else {
-            return;
-        };
-        if el.text_input_data().is_none() {
-            return;
-        }
-        let Some(field) = el.attr(local_name!("id")) else {
-            return;
-        };
-        for id in self.state.windows.shell.recent() {
-            if self.within(node, &self.state.windows.content(id).element()) {
-                self.focus.editors.insert(id, field.to_owned());
-                break;
-            }
-        }
+    pub(super) fn remember_editor(&mut self) -> Option<NodeId> {
+        let node = self.dom.get_focussed_node_id()?;
+        let el = self.dom.get_node(node)?.element_data()?;
+        el.text_input_data()?;
+        let field = el.attr(local_name!("id"))?;
+        // Before reconciliation, the current DOM belongs to the previous
+        // presentation. The shell may already have closed or reopened an app.
+        let owner = self
+            .previous
+            .windows
+            .iter()
+            .find(|w| self.within(node, &w.element()))?;
+        self.focus.editors.insert(owner.frame.id, field.to_owned());
+        Some(node)
     }
 
-    pub(super) fn apply_keyboard(&mut self, remounted: bool) {
+    pub(super) fn apply_keyboard(&mut self, editor_removed: bool) {
         let target = self.keyboard();
         let changed = self.focus.applied.replace(target) != Some(target);
         let window = match target {
@@ -95,7 +90,7 @@ impl Client {
                 let root = content.element();
                 let valid = current
                     .filter(|&n| self.within(n, &root) || (!changed && self.within(n, "dock")));
-                if changed || remounted {
+                if changed || editor_removed {
                     self.focus
                         .editors
                         .get(&id)

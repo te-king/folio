@@ -302,7 +302,7 @@ fn snapped_frames_match_a_fresh_render_of_the_saved_workspace() -> Result<()> {
     let mut file = LayoutSession::open(path, Default::default(), false, false)?;
     file.restore(&mut next.state.windows, Area::new(1600, 880));
     next.state.context = App::Files;
-    let html = view::page(&mut next.state);
+    let html = view::page(&next.state);
     let restored = render(&mut parse(&html, 1600, 880), 1600, 880);
     assert!(pixels == restored, "Reload changed the visible desktop");
     Ok(())

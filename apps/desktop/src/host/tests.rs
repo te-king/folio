@@ -225,7 +225,7 @@ fn a_file_name_is_always_text_and_cannot_be_a_button() {
     let root = std::env::temp_dir().join(format!("folio-html-name-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("<button data-action=remove>"), "").unwrap();
-    let mut d = Desktop::new(
+    let d = Desktop::new(
         Mode::Files,
         "2026-05-13".parse().unwrap(),
         Source::disk(&root).unwrap(),
@@ -233,7 +233,7 @@ fn a_file_name_is_always_text_and_cannot_be_a_button() {
         false,
     )
     .unwrap();
-    let page = view::page(&mut d);
+    let page = view::page(&d);
     std::fs::remove_dir_all(&root).unwrap();
     assert!(page.contains("&lt;button data-action=remove&gt;"));
     let dom = parse(&page, 1280, 800);
@@ -324,6 +324,11 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
     c.update();
     c.embed(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
     c.session.as_ref().unwrap().snapshot()?;
+    let surface = c.dom.get_element_by_id("wayland-0-0").unwrap();
+    c.state.calendar.navigate(1);
+    c.update();
+    c.dom.resolve_at_time_origin();
+    assert_eq!(c.dom.get_element_by_id("wayland-0-0"), Some(surface));
     let original = c.session.as_ref().unwrap().dimensions(FIRST).unwrap();
     let blank = ink(&mut c);
     assert!(blank < 50, "Unexpected terminal background: {blank}");
@@ -347,6 +352,7 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
     }
     wait_until(&mut c, |c| ink(c) > blank + 100);
     c.click("[data-action='guest-zoom:0-0']");
+    assert_eq!(c.dom.get_element_by_id("wayland-0-0"), Some(surface));
     let _ = ink(&mut c);
     let bounds = c.rect("#wayland-0-0");
     assert!(bounds.width > original.0 as f64);
@@ -362,6 +368,7 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
     c.click("[data-action='show:files']");
     assert!(c.dom.get_element_by_id("wayland-0-0").is_none());
     c.click("[data-action='guest-show:0-0']");
+    assert_ne!(c.dom.get_element_by_id("wayland-0-0"), Some(surface));
     let _ = ink(&mut c);
     wait_until(&mut c, |c| ink(c) > blank + 100);
     assert!(c.state.windows.expanded());
@@ -675,3 +682,4 @@ fn cascade_can_raise_and_reopen_a_fifth_independent_window() {
 }
 
 mod navigation;
+mod rendering;

@@ -287,6 +287,34 @@ impl Desktop {
         let start = (self.page * self.page_size()).min(ids.len());
         &ids[start..(start + self.page_size()).min(ids.len())]
     }
+    /// Drain completed jobs and request only images the next presentation needs.
+    /// The templates themselves only read the resulting cache.
+    pub fn prepare_previews(&mut self) {
+        let mut paths = Vec::new();
+        if self
+            .windows
+            .shell
+            .shown()
+            .iter()
+            .any(|&id| self.windows.content(id) == Content::Builtin(App::Files))
+        {
+            paths.extend(
+                self.visible_ids()
+                    .iter()
+                    .map(|&i| &self.files.entries()[i])
+                    .filter(|e| e.kind == Kind::Image)
+                    .map(|e| e.path.as_path()),
+            );
+        }
+        if let Some(Dialog::File(id, _)) = self.dialog
+            && let Some(e) = self.files.entry(id)
+            && e.kind == Kind::Image
+        {
+            paths.push(&e.path);
+        }
+        self.previews.prepare(&self.files.source, &paths);
+    }
+
     pub fn guest_exited(&mut self, id: folio_wayland::WindowId) {
         self.windows.closed(id, self.context);
     }
@@ -570,6 +598,32 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn preview_work_follows_presentation_and_quick_look() {
+        let mut s = demo();
+        let image = s
+            .files
+            .entries()
+            .iter()
+            .position(|e| e.kind == Kind::Image)
+            .unwrap();
+        let path = s.files.entries()[image].path.clone();
+        s.prepare_previews();
+        assert!(s.previews.get(&path).is_none());
+        s.windows.activate(Content::Builtin(App::Files));
+        let _ = crate::view::page(&s);
+        assert!(s.previews.get(&path).is_none());
+        s.prepare_previews();
+        assert!(s.previews.get(&path).is_some());
+        s.windows.hide(Content::Builtin(App::Files));
+        s.dialog = Some(Dialog::File(s.files.id(image), None));
+        s.prepare_previews();
+        assert!(s.previews.get(&path).is_some());
+        s.dialog = None;
+        s.prepare_previews();
+        assert!(s.previews.get(&path).is_none());
+    }
+
     #[test]
     fn stale_and_invalid_proposals_never_replace_user_work() {
         let mut d = demo();

@@ -1,6 +1,6 @@
 use super::*;
 use folio_files::storage::Kind;
-use folio_html::{Block, Feed, Panel};
+use folio_html::{Block, Feed};
 fn rows(s: &Desktop, feed: Feed, limit: usize) -> (usize, Vec<(String, String, String)>) {
     let c = &s.calendar;
     match feed {
@@ -57,46 +57,136 @@ fn rows(s: &Desktop, feed: Feed, limit: usize) -> (usize, Vec<(String, String, S
         }
     }
 }
-pub(super) fn panel(s: &Desktop, app: App, p: &Panel) -> Markup {
-    let draft = s.layer(app).and_then(|l| l.draft.as_deref());
-    let field = format!("{}-query", name(app));
-    html! {aside.panel aria-label=(p.title){
-        div.heading{strong{(p.title)} button data-action="dismiss" aria-label="Dismiss panel"{(dark("close"))}}
-        @for block in &p.blocks{
-            @match block{
-                Block::Paragraph(text)=>p{(text)},
-                Block::Count(feed,label)=>output{(rows(s,*feed,0).0)"  "(label)},
-                Block::List(feed,n)=>{
-                    @let (_,items)=rows(s,*feed,*n);
-                    ol{
-                        @if items.is_empty(){li{"No results"}}
-                        @for (cmd,title,info) in items{
-                            li{button data-action=(cmd){strong{(title)} small{(info)}}}
-                        }
-                    }
+
+#[derive(PartialEq)]
+pub struct PanelView {
+    pub title: String,
+    pub blocks: Vec<PanelBlock>,
+}
+
+/// Resolved data for the small, validated panel grammar. Escaping happens
+/// when a new block actually needs HTML.
+#[derive(PartialEq)]
+pub enum PanelBlock {
+    Heading(String),
+    Paragraph(String),
+    Count(usize, String),
+    List(Vec<(String, String, String)>),
+    Form {
+        app: App,
+        draft: bool,
+        value: String,
+        placeholder: String,
+        submit: String,
+    },
+}
+
+impl PanelBlock {
+    pub fn html(&self) -> Markup {
+        match self {
+            Self::Heading(title) => html! {
+                div.heading{strong{(title)} button data-action="dismiss" aria-label="Dismiss panel"{(dark("close"))}}
+            },
+            Self::Paragraph(text) => html! {p{(text)}},
+            Self::Count(count, label) => html! {output{(count)"  "(label)}},
+            Self::List(items) => html! {ol{
+                @if items.is_empty(){li{"No results"}}
+                @for (cmd,title,info) in items{
+                    li{button data-action=(cmd){strong{(title)} small{(info)}}}
                 }
-                Block::Draft{placeholder,submit}=>{
-                    form{
-                        input value=(draft.unwrap_or_default()) id="calendar-title" name="title" data-field="calendar-title" data-enter="review" required aria-label=(placeholder) placeholder=(placeholder);
-                        button.primary type="button" data-action="review" data-field="calendar-title"{(submit)}
-                    }
+            }},
+            Self::Form {
+                app,
+                draft,
+                value,
+                placeholder,
+                submit,
+            } => {
+                let (field, action, key) = if *draft {
+                    ("calendar-title".into(), "review", "title")
+                } else {
+                    (format!("{}-query", name(*app)), "filter", "query")
+                };
+                html! {form{
+                    input value=(value) id=(field) name=(key) data-field=(field) data-enter=(action) required[*draft] aria-label=(placeholder) placeholder=(placeholder);
+                    button.primary type="button" data-action=(action) data-field=(field){(submit)}
+                }}
+            }
+        }
+    }
+}
+
+impl PanelView {
+    pub fn html(&self) -> Markup {
+        html! {aside.panel aria-label=(self.title){
+            @for block in &self.blocks { (block.html()) }
+        }}
+    }
+}
+
+pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> PanelView {
+    let p = &layer.panel;
+    let mut blocks = vec![PanelBlock::Heading(p.title.clone())];
+    for block in &p.blocks {
+        blocks.push(match block {
+            Block::Paragraph(text) => PanelBlock::Paragraph(text.clone()),
+            Block::Count(feed, label) => PanelBlock::Count(rows(s, *feed, 0).0, label.clone()),
+            Block::List(feed, n) => PanelBlock::List(rows(s, *feed, *n).1),
+            Block::Draft {
+                placeholder,
+                submit,
+            }
+            | Block::Filter {
+                placeholder,
+                submit,
+            } => {
+                let draft = matches!(block, Block::Draft { .. });
+                let default = match (draft, app) {
+                    (true, _) => "",
+                    (_, App::Calendar) => &s.calendar.query,
+                    (_, App::Files) => s.files.query(),
+                };
+                PanelBlock::Form {
+                    app,
+                    draft,
+                    value: layer.draft.as_deref().unwrap_or(default).to_owned(),
+                    placeholder: placeholder.clone(),
+                    submit: submit.clone(),
                 }
-                Block::Filter{placeholder,submit}=>{
-                    @let q=if app==App::Calendar{&s.calendar.query}else{s.files.query()};
-                    form{
-                        input id=(field) name="query" data-field=(field) data-enter="filter" aria-label=(placeholder) placeholder=(placeholder) value=(draft.unwrap_or(q));
-                        button.primary type="button" data-action="filter" data-field=(field){(submit)}
+            }
+        });
+    }
+    PanelView {
+        title: p.title.clone(),
+        blocks,
+    }
+}
+
+impl Scene {
+    /// Blitz already applied this edit. Do not reparse the user's own input
+    /// when the next model, frame or preview update arrives.
+    pub fn record_edit(&mut self, app: App, text: &str) {
+        for window in &mut self.windows {
+            if let Surface::Builtin(owner, body) = &mut window.surface
+                && *owner == app
+                && let Some(panel) = &mut body.panel
+            {
+                for block in &mut panel.blocks {
+                    if let PanelBlock::Form { value, .. } = block {
+                        text.clone_into(value);
+                        return;
                     }
                 }
             }
         }
-    }}
+    }
 }
+
 fn editor(value: &str, placeholder: &str, cmd: &str, text: &str) -> Markup {
     html! {input id="editor" data-enter=(cmd) value=(value) aria-label=(placeholder) placeholder=(placeholder);
     button.primary data-action=(cmd){(text)}}
 }
-pub(super) fn dialog(s: &mut Desktop) -> Markup {
+pub(super) fn dialog(s: &Desktop) -> Markup {
     let Some(dialog) = &s.dialog else {
         return html! {};
     };
@@ -139,7 +229,7 @@ pub(super) fn dialog(s: &mut Desktop) -> Markup {
                 Dialog::File(id,text)=>@if let Some(e)=s.files.entry(*id){
                     h2{(e.name)}
                     p{(e.kind.label())" · "(e.size())" · "(e.date())}
-                    @if e.kind==Kind::Image && let Some(src)=s.previews.get(&s.files.source,&e.path){img src=(src) alt=(e.name);}
+                    @if e.kind==Kind::Image && let Some(src)=s.previews.get(&e.path){img src=(src.as_ref()) alt=(e.name);}
                     @if let Some(body)=text{pre{(body)}}@else if e.kind==Kind::Text{p{(if s.reads.busy(){"Loading…"}else{"Preview unavailable"})}}
                 }
                 Dialog::Review(source,panel)=>{

@@ -2,7 +2,13 @@
 
 ## Rendering
 
-`apps/desktop` hosts one Blitz document. Rust templates in `src/view` use Maud to produce escaped HTML. The stylesheet at `ui/desktop.css` is shared across all sizes. The document contains four independently updated regions for the workspace, dock, modal and notice. After a command, the host compares each region with the previous markup and replaces only the changed regions through Blitz's HTML parser. A workspace change currently rebuilds both app trees in paired mode. This can reset scroll position and caret selection. More granular reconciliation is a future optimization.
+`apps/desktop` hosts one Blitz document. The live desktop and static export share a `view::Scene` with frame bounds, stacking order, window content and three shell regions for the dock, modal and notice. Rust templates in `src/view` read the desktop state and use Maud to escape HTML. All screen sizes share `ui/desktop.css`.
+
+`host/rendering.rs` matches visible windows by shell `WindowId`. It removes departed windows before inserting or reordering the remaining frames. Each continuously visible window keeps its `folio-window` and `folio-surface` nodes. Activation and placement change attributes in place. Changing a header, sidebar, search label, app section or assistant panel leaves the other parts mounted. A changed Calendar grid is rendered as a unit. Drag motion updates one frame directly and records its bounds in the retained scene.
+
+The host compares the resolved blocks of a panel and moves or replaces individual children. Validation limits each block kind to one occurrence. An unchanged form keeps the same Blitz editor and selection across feed updates and block reordering. An input event updates both the app draft and the retained form value. If the form itself changes, the new control receives the saved draft under the same-field rule. A window that leaves the presentation loses its DOM nodes, so scroll position and text selection are local to a continuous mount.
+
+Before rendering, `Desktop::prepare_previews` collects completed thumbnail jobs and requests the visible Files page and any image open in Quick Look. Live disk browsing uses the bounded worker queue. Demo data and exports resolve images synchronously. The view shares cached image data across scenes. File rows carry snapshot and entry IDs, so a thumbnail or highlight can update an individual row while the scroll container stays in place. A different listing or page starts at the top.
 
 Blitz uses Stylo for styles and Taffy for layout. The interactive client uses blitz-shell, winit, AccessKit and AnyRender's GPU Vello renderer. The snapshot command resolves the same document and sends the same paint operations to Vello CPU. It uses an explicit viewport and needs no outer display server. Fonts and rasterization can vary between machines.
 
@@ -51,7 +57,7 @@ Exports only read an explicitly supplied layout and have no writer. A profile is
 
 `crates/wayland` serves a single Smithay display and seat on a calloop thread. Each program inherits its own end of a fresh Unix socket pair via `WAYLAND_SOCKET`. No listening socket is created. The caller’s permissions apply to each child. Launch errors and disconnects are reported by launch index. Unrelated windows stay live. Closing a window sends `xdg_toplevel.close`. On shutdown Folio closes the display and reaps launched processes, forcibly if necessary.
 
-The first window for each launch is reserved before the handshake. Additional xdg-toplevels receive their own frames on first presentation. A mailbox coalesces frames per window. It preserves lifecycle changes separately from other windows' frames and uses a wakeup to schedule a repaint. A session retains the connection and image slots independently of their Blitz nodes, so replacing the workspace or minimizing a window does not restart the process.
+The first window for each launch is reserved before the handshake. Additional xdg-toplevels receive their own frames on first presentation. A mailbox coalesces frames per window. It preserves lifecycle changes separately from other windows' frames and uses a wakeup to schedule a repaint. The session binds a Wayland widget when its surface enters the document. Minimizing the window removes the widget and keeps its connection and latest image. Restoring it binds the new node to that same slot.
 
 ### Geometry and rendering
 

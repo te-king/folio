@@ -2,6 +2,7 @@
 mod embedded;
 mod focus;
 mod frames;
+mod rendering;
 mod switcher;
 use crate::windows::{Content, LayoutSession};
 use embedded::Session;
@@ -82,7 +83,7 @@ fn parse(page: &str, w: u32, h: u32) -> HtmlDocument {
     doc
 }
 pub fn snapshot(
-    mut state: Desktop,
+    state: Desktop,
     w: u32,
     h: u32,
     path: &Path,
@@ -90,7 +91,7 @@ pub fn snapshot(
     layout: Option<LayoutSession>,
 ) -> Result<()> {
     let pixels = if argv.is_empty() {
-        render(&mut parse(&view::page(&mut state), w, h), w, h)
+        render(&mut parse(&view::page(&state), w, h), w, h)
     } else {
         let mut client = Client::new(state, w, h);
         client.layout = layout;
@@ -193,7 +194,7 @@ struct Client {
     session: Option<Session>,
     dom: HtmlDocument,
     state: Desktop,
-    previous: view::Parts,
+    previous: view::Scene,
     grab: Option<frames::Grab>,
     frame_dirty: bool,
     layout_deferred: bool,
@@ -208,8 +209,9 @@ impl Client {
             .windows
             .shell
             .resize(crate::windows::Area::new(w as i32, h as i32));
-        let previous = view::parts(&mut state);
-        let dom = parse(&view::document(&previous, ""), w, h);
+        state.prepare_previews();
+        let previous = view::scene(&state);
+        let dom = parse(&previous.document(), w, h);
         let mut client = Self {
             session: None,
             dom,
@@ -223,7 +225,6 @@ impl Client {
             focus: focus::Focus::default(),
             layout: None,
         };
-        client.apply_layout();
         client.apply_keyboard(false);
         client
     }
@@ -325,39 +326,16 @@ impl Client {
     }
     fn update(&mut self) -> bool {
         self.check_switcher();
-        self.remember_editor();
+        let editor = self.remember_editor();
         self.focus.prune(&self.state.windows);
         if self.state.dialog.is_none()
             && let Some(Content::Builtin(app)) = self.state.windows.active()
         {
             self.state.context = app;
         }
-        let mut remounted = false;
-        let parts = view::parts(&mut self.state);
-        let mut changed = false;
-        for (index, (name, fragment)) in parts.iter().enumerate() {
-            if fragment == &self.previous[index].1 {
-                continue;
-            }
-            let id = self
-                .dom
-                .get_element_by_id(name)
-                .expect("static mount point");
-            remounted |= *name == "workspace";
-            self.dom.mutate().set_inner_html(id, fragment);
-            if *name == "workspace" {
-                self.apply_layout();
-                if let Some(session) = &mut self.session {
-                    session.rebind(&mut self.dom);
-                }
-            }
-            if *name == "dock" {
-                attach(&mut self.dom);
-            }
-            changed = true;
-        }
-        self.apply_keyboard(remounted);
-        self.previous = parts;
+        self.state.prepare_previews();
+        let changed = self.reconcile(view::scene(&self.state));
+        self.apply_keyboard(editor.is_some_and(|id| self.dom.get_node(id).is_none()));
         changed
     }
 }
@@ -448,6 +426,7 @@ impl Document for Client {
                     && self.state.dialog.is_none()
                     && self.state.windows.active() == Some(Content::Builtin(app))
                 {
+                    self.previous.record_edit(app, &value);
                     self.state.edit(app, value);
                 }
                 return;

@@ -6,10 +6,13 @@ use std::{
     collections::HashMap,
     io::Cursor,
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, SyncSender},
+    sync::{
+        Arc,
+        mpsc::{self, Receiver, SyncSender},
+    },
 };
 
-fn decode(source: &Source, path: &Path) -> Option<String> {
+fn decode(source: &Source, path: &Path) -> Option<Arc<str>> {
     let bytes = source.read(path, 16 * 1024 * 1024).ok()?;
     let mut reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -27,22 +30,25 @@ fn decode(source: &Source, path: &Path) -> Option<String> {
     };
     let mut out = Cursor::new(Vec::new());
     image.write_to(&mut out, image::ImageFormat::Png).ok()?;
-    Some(format!(
-        "data:image/png;base64,{}",
-        STANDARD.encode(out.into_inner())
-    ))
+    Some(
+        format!(
+            "data:image/png;base64,{}",
+            STANDARD.encode(out.into_inner())
+        )
+        .into(),
+    )
 }
 
 type Request = (u64, PathBuf);
 struct Worker {
     send: SyncSender<Request>,
-    recv: Receiver<(Request, Option<String>)>,
+    recv: Receiver<(Request, Option<Arc<str>>)>,
 }
 #[derive(Default)]
 pub struct Previews {
     worker: Option<Worker>,
     generation: u64,
-    cache: HashMap<PathBuf, Option<String>>,
+    cache: HashMap<PathBuf, Option<Arc<str>>>,
     pending: std::collections::HashSet<PathBuf>,
 }
 impl Previews {
@@ -68,7 +74,7 @@ impl Previews {
         });
         self.worker = Some(Worker { send, recv });
     }
-    pub fn begin(&mut self, visible: &[&Path]) {
+    pub fn prepare(&mut self, source: &Source, visible: &[&Path]) {
         self.cache.retain(|k, _| visible.contains(&k.as_path()));
         if let Some(worker) = &self.worker {
             for ((generation, path), thumb) in worker.recv.try_iter() {
@@ -81,9 +87,10 @@ impl Previews {
                 }
             }
         }
-    }
-    pub fn get(&mut self, source: &Source, path: &Path) -> Option<&String> {
-        if !self.cache.contains_key(path) && !self.pending.contains(path) {
+        for &path in visible {
+            if self.cache.contains_key(path) || self.pending.contains(path) {
+                continue;
+            }
             if let Some(worker) = &self.worker {
                 if worker.send.try_send((self.generation, path.into())).is_ok() {
                     self.pending.insert(path.into());
@@ -92,6 +99,9 @@ impl Previews {
                 self.cache.insert(path.into(), decode(source, path));
             }
         }
+    }
+
+    pub fn get(&self, path: &Path) -> Option<&Arc<str>> {
         self.cache.get(path)?.as_ref()
     }
 }
