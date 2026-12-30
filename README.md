@@ -6,6 +6,8 @@ Calendar and Files are native Rust clients for Linux. Both render Folio Interfac
 
 [Image highlights](previews/files-images.png) · [Largest files](previews/files-list.png) · [Narrow layout](previews/files-narrow.png) · [Calendar](previews/calendar.png)
 
+[Design direction](docs/Design.md) · [Architecture](docs/Architecture.md) · [Contributing and licence status](CONTRIBUTING.md)
+
 ## Run
 
 The prebuilt archive targets x86-64 Linux with glibc 2.39 or newer. Extract it, enter the directory and run `./folio-files` or `./folio-calendar`. Both use system fonts, Fontconfig and a compute-capable Vulkan driver. Mesa lavapipe can render in software. A live window uses Wayland or X11. A snapshot only needs a graphics driver. To build both clients from source, use Rust 1.93 or later, Cargo and a C linker.
@@ -16,6 +18,8 @@ cargo build --locked --workspace --release
 ./target/release/folio-files --window --root "$HOME/Pictures"
 ./target/release/folio-calendar --date 2026-05-13 --focus
 ```
+
+For a development build, use `cargo run -p folio-calendar -- --form` or `cargo run -p folio-files -- --form`. A plain `cargo test --locked` at the workspace root covers all members.
 
 Run either client with `--help` for its options and `--version` for its version. Both use [clap](https://docs.rs/clap/) with [shared launch options](crates/components/src/launch.rs). The clients apply built-in layers and each `--patch FILE` in command-line order, followed by directives from `--stdin`. For example, `folio-calendar --focus --patch apps/calendar/fis/02-compact.fis` first creates the focus panel, then edits it. Use either `--once` or `--snapshot FILE.png` for a single frame.
 
