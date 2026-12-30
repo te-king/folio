@@ -25,7 +25,6 @@ pub struct Accessibility {
     // Form controls have their own stronger identity in the layer state.
     previous: HashMap<(String, usize), NodeId>,
     current: HashMap<(String, usize), NodeId>,
-    clicks: HashMap<NodeId, Rect>,
 }
 impl Default for Accessibility {
     fn default() -> Self {
@@ -40,7 +39,6 @@ impl Default for Accessibility {
             dialog: None,
             previous: HashMap::new(),
             current: HashMap::new(),
-            clicks: HashMap::new(),
         }
     }
 }
@@ -75,12 +73,11 @@ impl Accessibility {
         update.nodes.push((ROOT, root));
         update
     }
-    pub(crate) fn click(&self, id: NodeId) -> Option<Rect> {
-        self.clicks.get(&id).copied()
-    }
-
     fn native_id(&mut self, label: &str, role: Role) -> NodeId {
-        let mut key = (format!("{role:?}/{label}"), 0);
+        self.keyed_id(format!("{:?}/{role:?}/{label}", self.dialog))
+    }
+    fn keyed_id(&mut self, name: String) -> NodeId {
+        let mut key = (name, 0);
         while self.current.contains_key(&key) {
             key.1 += 1;
         }
@@ -88,14 +85,12 @@ impl Accessibility {
         self.current.insert(key, id);
         id
     }
-    fn native(&mut self, label: &str, role: Role, r: Rect) -> &mut Node {
-        let id = self.native_id(label, role);
+    fn native(&mut self, id: NodeId, label: &str, role: Role, r: Rect) -> &mut Node {
         let mut node = Node::new(role);
         node.set_bounds(bounds(r));
         if matches!(role, Role::Button | Role::CheckBox) {
             node.set_label(label);
             node.add_action(Action::Click);
-            self.clicks.insert(id, r);
         } else {
             node.set_value(label);
         }
@@ -103,9 +98,10 @@ impl Accessibility {
         &mut self.update.nodes.last_mut().unwrap().1
     }
 
-    pub fn radio_group(&mut self, label: &str, options: &[(Rect, &str, bool)]) {
+    pub fn radio_group(&mut self, label: &str, options: &[(Rect, &str, bool)]) -> Vec<NodeId> {
+        let mut ids = Vec::with_capacity(options.len());
         let Some((first, ..)) = options.first() else {
-            return;
+            return ids;
         };
         let id = self.native_id(label, Role::RadioGroup);
         let mut group = Node::new(Role::RadioGroup);
@@ -118,27 +114,41 @@ impl Accessibility {
             node.set_bounds(bounds(r));
             node.set_toggled(selected.into());
             node.add_action(Action::Click);
-            self.clicks.insert(child, r);
+            ids.push(child);
             self.child(&mut group, child, node, false);
             area = area.union(r);
         }
         group.set_bounds(bounds(area));
         self.push(id, group, false);
+        ids
     }
 
-    pub fn toggle(&mut self, label: &str, r: Rect, checked: bool) {
-        self.native(label, Role::CheckBox, r)
+    pub fn toggle(&mut self, label: &str, r: Rect, checked: bool) -> NodeId {
+        let id = self.native_id(label, Role::CheckBox);
+        self.native(id, label, Role::CheckBox, r)
             .set_toggled(checked.into());
+        id
     }
     pub fn status(&mut self, label: &str, r: Rect) {
-        self.native(label, Role::Status, r)
+        let id = self.native_id(label, Role::Status);
+        self.native(id, label, Role::Status, r)
             .set_live(accesskit::Live::Polite);
     }
-    pub fn button(&mut self, label: &str, r: Rect) {
-        self.native(label, Role::Button, r);
+    pub fn button(&mut self, label: &str, r: Rect) -> NodeId {
+        let id = self.native_id(label, Role::Button);
+        self.native(id, label, Role::Button, r);
+        id
+    }
+    /// An item occurrence is identified by the host, independent of its
+    /// accessible name, row number and current bounds.
+    pub fn item_button(&mut self, key: String, label: &str, r: Rect) -> NodeId {
+        let id = self.keyed_id(format!("item/{key}"));
+        self.native(id, label, Role::Button, r);
+        id
     }
     pub fn label(&mut self, label: &str, r: Rect) {
-        self.native(label, Role::Label, r);
+        let id = self.native_id(label, Role::Label);
+        self.native(id, label, Role::Label, r);
     }
 }
 impl Canvas {
@@ -167,7 +177,6 @@ impl Canvas {
     fn clear_access(&mut self) {
         self.ime = None;
         self.access.current.clear();
-        self.access.clicks.clear();
         self.access.container = Node::new(Role::Window);
         self.access.dialog = None;
         self.access.update.nodes.clear();

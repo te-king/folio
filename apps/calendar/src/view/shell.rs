@@ -172,8 +172,8 @@ pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], mobile: boo
                 WHITE,
             );
         }
-        u.c.access.toggle(g.name(), b, d.visible[i]);
-        u.hit(b, Action::Filter(g));
+        let id = u.c.access.toggle(g.name(), b, d.visible[i]);
+        u.hits.bind(id, b, Action::Filter(g));
     }
     let b = footer;
     if focus {

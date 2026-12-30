@@ -38,31 +38,47 @@ impl<A> Ui<'_, A> {
         self.c.text(r, s, pt, bold, rgb(col), true)
     }
     pub fn button(&mut self, r: Rect, label: &str, a: A) {
-        self.c.access.button(label, r);
-        self.hit(r, a);
+        self.item_button(r, label, a, None);
+    }
+    fn item_button(
+        &mut self,
+        r: Rect,
+        label: &str,
+        action: A,
+        list: Option<&crate::widgets::Identity>,
+    ) {
+        let id = if let Some(crate::ItemId(generation, item)) = self.hits.item(&action) {
+            let key = match list {
+                Some(k) => format!("list/{}/{}/{generation}/{item}", k.owner, k.id),
+                None => format!("main/{generation}/{item}"),
+            };
+            self.c.access.item_button(key, label, r)
+        } else {
+            self.c.access.button(label, r)
+        };
+        self.hits.bind(id, r, action);
     }
     pub fn icon(&mut self, label: &str, r: Rect, path: &str, size: f64, col: u32, a: A) {
-        self.c.access.button(label, r);
         self.c.icon(path, r.center(), size, rgb(col));
-        self.hit(r, a)
+        self.button(r, label, a);
     }
     pub fn chip(&mut self, r: Rect, s: &str, primary: bool, a: A) {
-        self.c.access.button(s, r);
-        self.paint_chip(r, s, primary, a);
+        let id = self.c.access.button(s, r);
+        self.paint_chip(r, s, primary, id, a);
     }
     pub fn choices<const N: usize>(&mut self, label: &str, choices: [(Rect, &str, bool, A); N]) {
-        self.c.access.radio_group(
+        let ids = self.c.access.radio_group(
             label,
             &choices.each_ref().map(|&(r, s, active, _)| (r, s, active)),
         );
-        for (r, s, active, action) in choices {
-            self.paint_chip(r, s, active, action);
+        for ((r, s, active, action), id) in choices.into_iter().zip(ids) {
+            self.paint_chip(r, s, active, id, action);
         }
     }
-    fn paint_chip(&mut self, r: Rect, s: &str, primary: bool, a: A) {
+    fn paint_chip(&mut self, r: Rect, s: &str, primary: bool, id: accesskit::NodeId, a: A) {
         self.chip_background(r, primary);
         self.centered(r, s, 13, true, if primary { WHITE } else { INK });
-        self.hit(r, a);
+        self.hits.bind(id, r, a);
     }
     fn chip_background(&mut self, r: Rect, primary: bool) {
         self.c
@@ -336,8 +352,7 @@ fn dock<A>(u: &mut Ui<A>, s: Rect, active: bool, icon: &str, ask_action: A) {
             rgb(INK),
         )
     }
-    u.c.access.button("Ask Folio", ask);
-    u.hit(ask, ask_action);
+    u.button(ask, "Ask Folio", ask_action);
     let end = if small { r.x1 - 83. } else { r.x1 - 257. };
     for xx in [ask.x1, end] {
         u.c.fill(rect(xx, y - 12., 1., 24.), 0., rgba(INK, 65))
@@ -549,8 +564,7 @@ pub fn assistant<A: Copy>(
             INK,
         );
         u.c.icon(NEXT, Point::new(r.x1 - 19., r.center().y), 15., rgb(SOFT));
-        u.c.access.button(label, r);
-        u.hit(r, a)
+        u.button(r, label, a)
     }
     u.text(
         rect(x + 19., y + 216. + extra, w - 38., 29.),

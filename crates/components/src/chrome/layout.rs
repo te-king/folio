@@ -28,7 +28,7 @@ pub(super) enum Item<'a, A> {
     Control(usize),
     Text(&'a str, bool),
     Metric(&'a str),
-    Entry(&'a str, &'a str, &'static str, A),
+    Entry(&'a str, &'a str, &'static str, A, &'a Identity),
 }
 
 pub(super) fn feeds<F: Copy, A>(
@@ -87,7 +87,7 @@ impl MeasureInput {
 enum Binding {
     Static,
     Control(usize),
-    Entry(usize, usize),
+    Entry(usize, usize, Identity),
 }
 
 struct FeedShape {
@@ -249,10 +249,10 @@ impl PanelLayout {
                     (Binding::Static, MeasureInput::Text(s, h)) => Item::Text(s, *h),
                     (Binding::Static, MeasureInput::Metric(s, _)) => Item::Metric(s),
                     (Binding::Control(i), _) => Item::Control(*i),
-                    (Binding::Entry(feed, row), _) => {
+                    (Binding::Entry(feed, row, list), _) => {
                         let data = &feeds[*feed].1;
                         let (title, detail, action) = &data.rows[*row];
-                        Item::Entry(title, detail, data.icon, *action)
+                        Item::Entry(title, detail, data.icon, *action, list)
                     }
                     _ => unreachable!("binding must match the measured leaf"),
                 };
@@ -350,7 +350,11 @@ impl<F: Eq, I, A> Builder<'_, F, I, A> {
                                 .take(*limit)
                                 .enumerate()
                                 .map(|(i, row)| {
-                                    self.bindings.push(Binding::Entry(index, i));
+                                    self.bindings.push(Binding::Entry(
+                                        index,
+                                        i,
+                                        element.key.clone(),
+                                    ));
                                     let title = if self.mode == Mode::Scroll {
                                         row.0.clone()
                                     } else {

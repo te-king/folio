@@ -212,9 +212,9 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
                     false,
                 );
             }
-            Item::Entry(title, detail, icon, action) => {
+            Item::Entry(title, detail, icon, action, list) => {
                 entry(u, b, mode, title, detail, icon);
-                u.button(visible, &format!("{title}, {detail}"), action);
+                u.item_button(visible, &format!("{title}, {detail}"), action, Some(list));
             }
         }
     }

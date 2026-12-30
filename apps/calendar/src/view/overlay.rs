@@ -42,7 +42,7 @@ pub(super) fn panel<'a>(
 }
 fn event_rows(data: &Calendar, limit: usize) -> FeedData<Action> {
     let days = data.days();
-    let events = data.events.iter().enumerate().filter(|(_, e)| {
+    let events = data.events.iter().filter(|e| {
         data.visible[e.group as usize]
             && data.matches(e)
             && days.contains(&e.slot.date)
@@ -52,9 +52,9 @@ fn event_rows(data: &Calendar, limit: usize) -> FeedData<Action> {
         return FeedData::from_rows(events.count(), NEXT, std::iter::empty());
     }
     let mut events: Vec<_> = events.collect();
-    events.sort_by_key(|(_, e)| (e.slot.date, e.slot.hour));
+    events.sort_by_key(|e| (e.slot.date, e.slot.hour));
 
-    FeedData::new(events.into_iter(), limit, NEXT, |(id, e)| {
+    FeedData::new(events.into_iter(), limit, NEXT, |e| {
         (
             e.title.clone(),
             format!(
@@ -62,7 +62,7 @@ fn event_rows(data: &Calendar, limit: usize) -> FeedData<Action> {
                 e.slot.date.strftime("%a %-d"),
                 crate::model::hour(e.slot.hour)
             ),
-            Action::Inspect(id),
+            Action::Inspect(e.id),
         )
     })
 }
@@ -72,7 +72,7 @@ pub(super) fn modal(u: &mut Ui, screen: Rect, overlay: &mut Overlay, data: &Cale
     let w = (screen.width() - 26.).min(400.);
     let (name, h) = match &*overlay {
         Overlay::Editor(_) => ("New event", 316.),
-        Overlay::Inspect(i) => (data.events[*i].title.as_str(), 190.),
+        Overlay::Inspect(i) => (data.event(*i).expect("live event").title.as_str(), 190.),
         Overlay::Search(_) => ("Search events", 174.),
         Overlay::Prompt(..) => ("Ask your Ollama model", 174.),
         _ => return,
@@ -131,7 +131,6 @@ pub(super) fn modal(u: &mut Ui, screen: Rect, overlay: &mut Overlay, data: &Cale
                 }),
             );
             ok = "Save event";
-            d.pending_review = false;
             Some((&mut d.editor, &d.title, "Type a title", "Event name"))
         }
         Overlay::Prompt(t, editor) => {
@@ -145,7 +144,7 @@ pub(super) fn modal(u: &mut Ui, screen: Rect, overlay: &mut Overlay, data: &Cale
             "Search events",
         )),
         Overlay::Inspect(i) => {
-            let e = &data.events[*i];
+            let e = data.event(*i).expect("live event");
             let time = rect(x, y + 40., width, 25.);
             let value = when(e.slot);
             u.c.access.label(&value, time);

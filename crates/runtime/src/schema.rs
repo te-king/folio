@@ -48,6 +48,8 @@ pub trait Schema: Sized {
     type Body;
     type Feed: Copy + Eq;
     /// Every app exposes its current visible collection as $items.
+    /// Presence of these layers also changes host controls outside the sheet.
+    const CHROME_LAYERS: &'static [&'static str] = &[];
     const ITEMS: Self::Feed;
     const NAVIGATION: &'static str;
     const CONTENT: &'static str;

@@ -6,7 +6,7 @@ use anyhow::Result;
 use folio_components::{HitMap, InputScope, Launch, Preset, Route, agent::Assistant};
 use folio_ui::{App, Canvas, Command, Edit, Input, Key, NamedKey, TextEditor};
 use jiff::ZonedDateTime;
-use model::{Calendar, Date, Event, Group, Slot, View};
+use model::{Calendar, Date, Event, EventId, Group, Slot, View};
 use sheet::{BASE, COMPACT, FOCUS, Interface, RESTORE};
 
 #[derive(Clone, Copy)]
@@ -33,13 +33,13 @@ enum Action {
     Hour(i8),
     Window(folio_components::chrome::WindowAction),
     Page(i32),
-    Inspect(usize),
-    Delete(usize),
+    Inspect(EventId),
+    Delete(EventId),
 }
 struct Draft {
     editor: TextEditor,
-    // A form proposes a draft. It cannot approve it before the review is drawn.
-    pending_review: bool,
+    // A form proposes a draft. It cannot approve it before the review frame is submitted.
+    pending_review: Option<u64>,
     slot: Slot,
     title: String,
     group: Group,
@@ -51,9 +51,10 @@ enum Overlay {
     None,
     Search(TextEditor),
     Editor(Draft),
-    Inspect(usize),
+    Inspect(EventId),
 }
 struct CalendarApp {
+    next_review: u64,
     assistant: Assistant,
     data: Calendar,
     ui: Interface,
@@ -65,11 +66,16 @@ struct CalendarApp {
 impl CalendarApp {
     fn new(base: &str, today: Date, desktop: bool) -> Result<Self> {
         Ok(Self {
+            next_review: 0,
             assistant: Assistant::default(),
             data: Calendar::example(today),
             ui: Interface::new(base)?,
             overlay: Overlay::None,
-            hits: HitMap::default(),
+            hits: HitMap::new(|action| match action {
+                Action::Inspect(id) => Some(folio_components::ItemId(0, id.0)),
+                Action::New(slot) => Some(folio_components::ItemId(1, slot.key())),
+                _ => None,
+            }),
             desktop,
             notice: String::new(),
         })
@@ -124,10 +130,11 @@ impl CalendarApp {
                     hour: model::FIRST,
                     duration: if value.checked("long") { 2 } else { 1 },
                 };
+                self.next_review += 1;
                 // User confirmation and conflict checks remain in the native editor.
                 self.overlay = Overlay::Editor(Draft {
                     editor: TextEditor::default(),
-                    pending_review: true,
+                    pending_review: Some(self.next_review),
                     slot,
                     title: title.into(),
                     group,
@@ -136,6 +143,16 @@ impl CalendarApp {
         }
     }
     fn perform(&mut self, a: Action) -> Command {
+        if let Action::Inspect(id) | Action::Delete(id) = a
+            && self.data.event(id).is_none()
+        {
+            return Command::Ignore;
+        }
+        if let Action::Delete(id) = a
+            && !matches!(self.overlay, Overlay::Inspect(current) if current == id)
+        {
+            return Command::Ignore;
+        }
         if matches!(a, Action::Ask) && self.ui.has_offer() {
             self.notice.clear();
             self.overlay = Overlay::Review;
@@ -201,7 +218,7 @@ impl CalendarApp {
             Action::New(slot) => {
                 self.overlay = Overlay::Editor(Draft {
                     editor: TextEditor::default(),
-                    pending_review: false,
+                    pending_review: None,
                     slot,
                     title: if slot.duration == 2 {
                         "Focus time".into()
@@ -213,7 +230,7 @@ impl CalendarApp {
             }
             Action::Inspect(i) => self.overlay = Overlay::Inspect(i),
             Action::Delete(i) => {
-                self.data.events.remove(i);
+                self.data.remove(i);
                 self.overlay = Overlay::None
             }
             Action::Group(g) => {
@@ -250,14 +267,10 @@ impl CalendarApp {
                     };
                 }
                 if let Overlay::Editor(draft) = &self.overlay {
-                    if draft.pending_review {
+                    if draft.pending_review.is_some() {
                         return Command::Redraw;
                     }
-                    let event = Event {
-                        title: draft.title.trim().into(),
-                        group: draft.group,
-                        slot: draft.slot,
-                    };
+                    let event = Event::new(draft.title.trim().into(), draft.group, draft.slot);
                     if let Err(e) = self.data.add(event) {
                         self.notice = e.to_string();
                         return Command::Redraw;
@@ -356,7 +369,23 @@ impl CalendarApp {
     }
 }
 impl App for CalendarApp {
+    fn presentation_token(&self) -> Option<u64> {
+        match &self.overlay {
+            Overlay::Editor(draft) => draft.pending_review,
+            _ => None,
+        }
+    }
+    fn presented(&mut self, token: u64) {
+        if let Overlay::Editor(draft) = &mut self.overlay
+            && draft.pending_review == Some(token)
+        {
+            draft.pending_review = None;
+        }
+    }
     fn input(&mut self, event: Input) -> Command {
+        let patch = matches!(event, Input::Patch(_) | Input::Reply(_))
+            && matches!(self.overlay, Overlay::None);
+        let revision = self.ui.revision;
         let scope = match &self.overlay {
             Overlay::None => InputScope::Workspace,
             Overlay::Editor(d) => InputScope::Modal(Some(&d.editor)),
@@ -390,7 +419,11 @@ impl App for CalendarApp {
             Route::Redraw => Command::Redraw,
             Route::Scroll(_) | Route::Ignore => Command::Ignore,
         };
-        self.hits.finish(command)
+        if patch && self.ui.kept_targets_since(revision) {
+            command
+        } else {
+            self.hits.finish(command)
+        }
     }
     fn draw(&mut self, canvas: &mut Canvas, w: f64, h: f64) {
         view::draw(self, canvas, w, h)

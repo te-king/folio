@@ -29,6 +29,13 @@ pub struct Slot {
     pub duration: u8,
 }
 impl Slot {
+    /// A slot is a civil date, starting hour and duration, independent of view.
+    pub fn key(self) -> u64 {
+        let date = (u64::from(self.date.year() as u16) << 16)
+            | (self.date.month() as u64) << 8
+            | self.date.day() as u64;
+        (date << 16) | u64::from(self.hour) << 8 | u64::from(self.duration)
+    }
     fn overlaps(self, other: Self) -> bool {
         self.date == other.date
             && self.hour < other.hour + other.duration
@@ -41,11 +48,27 @@ impl Slot {
 pub fn hour(h: u8) -> String {
     format!("{} {}", (h - 1) % 12 + 1, if h < 12 { "AM" } else { "PM" })
 }
-#[derive(Clone, Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EventId(pub u64);
+#[derive(Debug)]
 pub struct Event {
+    pub id: EventId,
     pub title: String,
     pub group: Group,
     pub slot: Slot,
+}
+impl Event {
+    pub fn new(title: String, group: Group, slot: Slot) -> Self {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = EventId(NEXT.fetch_add(1, Ordering::Relaxed));
+        Self {
+            id,
+            title,
+            group,
+            slot,
+        }
+    }
 }
 pub struct Calendar {
     pub date: Date,
@@ -73,17 +96,23 @@ impl Calendar {
             (2, 13, "Team sync", Group::Work),
             (1, 11, "Print proofs", Group::Studio),
         ] {
-            app.events.push(Event {
-                slot: Slot {
+            app.events.push(Event::new(
+                title.into(),
+                group,
+                Slot {
                     date: monday(today) + offset.days(),
                     hour,
                     duration: 1,
                 },
-                group,
-                title: title.into(),
-            })
+            ));
         }
         app
+    }
+    pub fn event(&self, id: EventId) -> Option<&Event> {
+        self.events.iter().find(|e| e.id == id)
+    }
+    pub fn remove(&mut self, id: EventId) {
+        self.events.retain(|e| e.id != id);
     }
     pub fn navigate(&mut self, step: i32) {
         let span = match self.view {

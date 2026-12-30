@@ -2,7 +2,9 @@
 //! the live field. A native editing session belongs to its view, never the app.
 use crate::{Interface, Invocation, Schema};
 use anyhow::Result;
+use folio_ui::accesskit::{Action, NodeId};
 use folio_ui::{Command, Edit, Input, Key, NamedKey, Rect, TextEditor};
+use std::collections::HashMap;
 
 /// An inline editor shares the workspace with forms. A modal hides them.
 #[derive(Clone, Copy)]
@@ -32,23 +34,46 @@ pub enum Route<A, I> {
     Ignore,
 }
 
-/// Painting publishes actions in stacking order. Their indices are only
-/// valid until a change schedules another frame.
-pub struct HitMap<A>(Vec<(Rect, A)>);
+/// Opaque host identity. A snapshot generation distinguishes reused slots.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ItemId(pub u64, pub u64);
+
+/// Pointer stacking order and accessible actions describe the same frame.
+/// An AccessKit node points straight at a typed action slot, never a rectangle.
+pub struct HitMap<A> {
+    hits: Vec<(Rect, A)>,
+    nodes: HashMap<NodeId, usize>,
+    item: fn(&A) -> Option<ItemId>,
+}
 impl<A> Default for HitMap<A> {
     fn default() -> Self {
-        Self(Vec::new())
+        Self::new(|_| None)
     }
 }
 impl<A> HitMap<A> {
+    pub fn new(item: fn(&A) -> Option<ItemId>) -> Self {
+        Self {
+            hits: Vec::new(),
+            nodes: HashMap::new(),
+            item,
+        }
+    }
+    pub(crate) fn item(&self, action: &A) -> Option<ItemId> {
+        (self.item)(action)
+    }
     pub fn clear(&mut self) {
-        self.0.clear();
+        self.hits.clear();
+        self.nodes.clear();
     }
     pub(crate) fn push(&mut self, hit: (Rect, A)) {
-        self.0.push(hit);
+        self.hits.push(hit)
+    }
+    pub fn bind(&mut self, id: NodeId, r: Rect, action: A) {
+        self.nodes.insert(id, self.hits.len());
+        self.push((r, action));
     }
     pub fn iter(&self) -> std::slice::Iter<'_, (Rect, A)> {
-        self.0.iter()
+        self.hits.iter()
     }
     pub fn finish(&mut self, command: Command) -> Command {
         if command.requests_redraw() {
@@ -70,19 +95,18 @@ impl<A: Copy> HitMap<A> {
         match event {
             Input::Click(p) => match self.iter().rev().find(|(r, _)| r.contains(p)) {
                 Some((_, action)) => Route::Action(*action),
-                None if self.0.is_empty() => Route::Ignore,
+                None if self.hits.is_empty() => Route::Ignore,
                 None => {
                     ui.forms.blur();
                     Route::Redraw
                 }
             },
-            Input::Activate(area) => self
-                .iter()
-                .rev()
-                .find(|(r, _)| *r == area)
-                .map_or(Route::Ignore, |(_, action)| Route::Action(*action)),
             Input::Access(request) => {
-                if !modal && let Some(target) = ui.form_target(request.target_node) {
+                if request.action == Action::Click
+                    && let Some(&slot) = self.nodes.get(&request.target_node)
+                {
+                    Route::Action(self.hits[slot].1)
+                } else if !modal && let Some(target) = ui.form_target(request.target_node) {
                     Route::Form(ui.form_access(target, &request))
                 } else if let Some(edit) = scope.editor().and_then(|e| e.access_edit(&request)) {
                     Route::NativeEdit(edit)

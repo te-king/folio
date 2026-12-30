@@ -9,7 +9,7 @@ use folio_components::{
     HitMap, InputScope, Launch, Preset, Route, agent::Assistant, chrome::WindowAction,
 };
 use folio_ui::{App, Canvas, Command, Edit, Input, Key, NamedKey, Rect, TextEditor};
-use model::{Browser, Location};
+use model::{Browser, EntryId, Location};
 use previews::Previews;
 use sheet::{Feed, Interface, Place, View};
 use std::path::PathBuf;
@@ -27,8 +27,8 @@ enum Action {
     Pin(usize),
     Refresh,
     View(View),
-    Select(usize),
-    Open(usize),
+    Select(EntryId),
+    Open(EntryId),
     ClearSelection,
     Zoom(usize),
     Scroll(isize),
@@ -51,7 +51,7 @@ enum Overlay {
     Review,
     Prompt(String, TextEditor),
     Search(TextEditor),
-    Inspect { index: usize, text: Option<String> },
+    Inspect { id: EntryId, text: Option<String> },
 }
 struct Files {
     data: Browser,
@@ -107,7 +107,12 @@ impl Files {
             ui: Interface::new(base)?,
             data: Browser::new(source)?,
             desktop,
-            hits: HitMap::default(),
+            hits: HitMap::new(|action| match action {
+                Action::Open(id) | Action::Select(id) => {
+                    Some(folio_components::ItemId(id.snapshot, id.index as u64))
+                }
+                _ => None,
+            }),
             previews: Previews::default(),
             assistant: Assistant::default(),
             overlay: Overlay::None,
@@ -153,6 +158,11 @@ impl Files {
         self.reset_view();
     }
     fn perform(&mut self, a: Action) -> Result<Command> {
+        if let Action::Select(id) | Action::Open(id) = a
+            && self.data.entry(id).is_none()
+        {
+            return Ok(Command::Ignore);
+        }
         if matches!(a, Action::Ask) && self.ui.has_offer() {
             self.notice.clear();
             self.overlay = Overlay::Review;
@@ -203,15 +213,15 @@ impl Files {
             Action::Scroll(n) => self.viewport.first = self.viewport.first.saturating_add_signed(n),
             Action::Select(i) => {
                 self.overlay = Overlay::None;
-                self.data.selection = Some(i);
+                self.data.selection = Some(i.index);
                 self.viewport.follow = true;
             }
             Action::ClearSelection => {
                 self.overlay = Overlay::None;
                 self.data.selection = None
             }
-            Action::Open(index) => {
-                if let Some(e) = self.data.open(index)? {
+            Action::Open(id) => {
+                if let Some(e) = self.data.open(id)? {
                     let text = if e.kind == Kind::Text {
                         self.data
                             .source
@@ -221,7 +231,7 @@ impl Files {
                     } else {
                         None
                     };
-                    self.overlay = Overlay::Inspect { index, text };
+                    self.overlay = Overlay::Inspect { id, text };
                     self.viewport.follow = true;
                 } else {
                     self.reset_view()
@@ -282,7 +292,7 @@ impl Files {
             .iter()
             .position(|i| Some(*i) == self.data.selection)
             .map_or(0, |i| i.saturating_add_signed(delta).min(last));
-        Some(Action::Select(ids[index]))
+        Some(Action::Select(self.data.id(ids[index])))
     }
     fn edit(&mut self, edit: Edit) {
         match &mut self.overlay {
@@ -324,7 +334,7 @@ impl Files {
         }
         Some(match k {
             Key::Named(Space) => Action::Ask,
-            Key::Named(Enter) => Action::Open(self.data.selection?),
+            Key::Named(Enter) => Action::Open(self.data.id(self.data.selection?)),
             Key::Named(ArrowLeft) => return self.move_selection(-1),
             Key::Named(ArrowRight) => return self.move_selection(1),
             Key::Named(ArrowUp) => return self.move_selection(-(self.viewport.columns as isize)),
@@ -410,11 +420,18 @@ impl App for Files {
         view::paint(self, c, w, h)
     }
     fn input(&mut self, event: Input) -> Command {
+        let patch = matches!(event, Input::Patch(_) | Input::Reply(_))
+            && matches!(self.overlay, Overlay::None);
+        let revision = self.ui.revision;
         let command = self.dispatch(event).unwrap_or_else(|e| {
             self.notice = format!("{e:#}");
             Command::Redraw
         });
-        self.hits.finish(command)
+        if patch && self.ui.kept_targets_since(revision) {
+            command
+        } else {
+            self.hits.finish(command)
+        }
     }
 }
 

@@ -28,8 +28,6 @@ impl From<AccessEvent> for HostEvent {
 pub enum Input {
     Access(accesskit::ActionRequest),
     Click(Point),
-    /// Native accessibility activation uses the exact registered hit region.
-    Activate(crate::Rect),
     Scroll(Point, f64),
     Key(Key),
     Edit(Edit),
@@ -76,6 +74,12 @@ pub trait App {
     /// A background worker may request a fresh frame without owning a window.
     fn set_redraw(&mut self, _redraw: Box<dyn Fn() + Send>) {}
     fn draw(&mut self, canvas: &mut Canvas, width: f64, height: f64);
+    /// Only the live window acknowledges the token captured for a submitted
+    /// frame. Offscreen draws and failed surface acquisitions cannot do so.
+    fn presentation_token(&self) -> Option<u64> {
+        None
+    }
+    fn presented(&mut self, _token: u64) {}
     fn input(&mut self, event: Input) -> Command;
 }
 struct Graphics {
@@ -145,6 +149,7 @@ impl Graphics {
             }
             Err(err) => return Err(err.into()),
         };
+        let token = app.presentation_token();
         c.clear();
         app.draw(c, w as f64 / scale, h as f64 / scale);
         if self.ime_allowed != c.ime.is_some() {
@@ -176,6 +181,9 @@ impl Graphics {
         d.queue.submit([encoder.finish()]);
         self.window.pre_present_notify();
         frame.present();
+        if let Some(token) = token {
+            app.presented(token);
+        }
         Ok(true)
     }
 }
@@ -314,13 +322,7 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
             AccessEventKind::ActionRequested(request)
                 if request.target_tree == accesskit::TreeId::ROOT =>
             {
-                if request.action == accesskit::Action::Click
-                    && let Some(area) = self.canvas.access.click(request.target_node)
-                {
-                    self.input(el, Input::Activate(area));
-                } else {
-                    self.input(el, Input::Access(request));
-                }
+                self.input(el, Input::Access(request));
             }
             _ => {}
         }

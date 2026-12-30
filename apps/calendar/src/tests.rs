@@ -63,17 +63,13 @@ fn external_layers_and_transaction_rollback() {
 fn no_duplicate_or_hidden_conflicts() {
     let mut d = app().data;
     assert_eq!(d.gaps().len(), 17);
-    let busy = d.events[2].clone();
+    let busy = Event::new("Busy".into(), Group::Work, d.events[2].slot);
     assert!(!d.visible[2]);
     assert!(d.add(busy).is_err());
     d.query = "no matches".into();
     for slot in d.gaps() {
-        d.add(Event {
-            title: "Booked".into(),
-            slot,
-            group: Group::Personal,
-        })
-        .unwrap()
+        d.add(Event::new("Booked".into(), Group::Personal, slot))
+            .unwrap()
     }
     assert!(d.gaps().is_empty());
     assert_eq!(d.events.len(), 20);
@@ -248,11 +244,15 @@ fn generated_draft_requires_confirmation_and_normal_conflict_checks() -> Result<
     a.input(Input::Key(Key::Named(Escape)));
     assert_eq!(a.data.events.len(), before);
     a.perform(Action::Control(Target::Control(submit)));
+    let token = a.presentation_token().unwrap();
     a.draw(&mut Canvas::default(), 1200., 800.);
+    a.presented(token);
     a.input(Input::Key(Key::Named(Enter)));
     assert_eq!(a.data.events.len(), before + 1);
     a.perform(Action::Control(Target::Control(submit)));
+    let token = a.presentation_token().unwrap();
     a.draw(&mut Canvas::default(), 1200., 800.);
+    a.presented(token);
     a.input(Input::Key(Key::Named(Enter)));
     assert!(!a.notice.is_empty());
     assert_eq!(a.data.events.len(), before + 1);
@@ -576,7 +576,18 @@ fn planner_needs_a_visible_review_before_confirmation() {
     assert_eq!(a.data.events.len(), initial);
     assert!(matches!(a.overlay, Overlay::Editor(_)));
     let mut c = Canvas::default();
+    let token = a.presentation_token().unwrap();
     a.draw(&mut c, 1200., 800.);
+    a.input(enter());
+    assert_eq!(
+        a.data.events.len(),
+        initial,
+        "a snapshot cannot unlock Save"
+    );
+    a.presented(token + 1);
+    a.input(enter());
+    assert_eq!(a.data.events.len(), initial);
+    a.presented(token);
     a.input(enter());
     assert_eq!(a.data.events.len(), initial + 1);
     assert_eq!(a.data.events.last().unwrap().title, "Design session");
@@ -593,9 +604,10 @@ fn accessible_event_details_and_review_include_the_slot_and_calendar() {
         c.access
             .tree("Calendar", folio_ui::rect(0., 0., 1200., 800.), 1.)
     };
-    let event = a.data.events[0].clone();
-    a.perform(Action::Inspect(0));
+    let event_id = a.data.events[0].id;
+    a.perform(Action::Inspect(event_id));
     let detail = render(&mut a);
+    let event = a.data.event(event_id).unwrap();
     let when = format!(
         "{}   {}",
         event.slot.date.strftime("%a, %b %-d"),
@@ -610,8 +622,9 @@ fn accessible_event_details_and_review_include_the_slot_and_calendar() {
             "missing {value}"
         );
     }
+    let slot = event.slot;
     a.perform(Action::Cancel);
-    a.perform(Action::New(event.slot));
+    a.perform(Action::New(slot));
     let review = render(&mut a);
     assert!(
         review
@@ -638,12 +651,13 @@ fn accessible_event_details_and_review_include_the_slot_and_calendar() {
         .iter()
         .find(|(_, n)| n.label() == Some("Studio"))
         .unwrap()
-        .1
-        .bounds()
-        .unwrap();
-    a.input(Input::Activate(folio_ui::Rect::new(
-        studio.x0, studio.y0, studio.x1, studio.y1,
-    )));
+        .0;
+    a.input(Input::Access(folio_ui::accesskit::ActionRequest {
+        target_tree: folio_ui::accesskit::TreeId::ROOT,
+        target_node: studio,
+        action: folio_ui::accesskit::Action::Click,
+        data: None,
+    }));
     assert_eq!(selected(&render(&mut a)), ["Studio"]);
 }
 
@@ -777,4 +791,50 @@ fn trusted_rebinding_cannot_revive_a_masked_query_as_a_title() -> Result<()> {
     ])?;
     assert_eq!(a.ui.answer("term"), Some(Answer::Text(String::new())));
     Ok(())
+}
+
+#[test]
+fn an_event_keeps_its_target_after_another_event_is_removed() {
+    use folio_ui::accesskit::{Action as Request, ActionRequest, TreeId};
+    let mut a = app();
+    let mut c = Canvas::default();
+    let removed = a.data.events[0].id;
+    let survivor = a.data.events[1].id;
+    let mut render = |a: &mut CalendarApp| {
+        c.clear();
+        a.draw(&mut c, 1280., 800.);
+        c.access
+            .tree("Calendar", folio_ui::rect(0., 0., 1280., 800.), 1.)
+    };
+    let first = render(&mut a);
+    let event_node = |title: &str| {
+        first
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label().is_some_and(|name| name.starts_with(title)))
+            .unwrap()
+            .0
+    };
+    let old = event_node("Design review,");
+    let live = event_node("Team sync,");
+    a.perform(Action::Inspect(removed));
+    a.perform(Action::Delete(removed));
+    let next = render(&mut a);
+    assert!(next.nodes.iter().any(|(id, _)| *id == live));
+    let click = |target_node| {
+        Input::Access(ActionRequest {
+            action: Request::Click,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data: None,
+        })
+    };
+    assert!(matches!(a.input(click(old)), Command::Ignore));
+    assert!(matches!(
+        a.perform(Action::Delete(removed)),
+        Command::Ignore
+    ));
+    a.input(click(live));
+    assert!(matches!(a.overlay, Overlay::Inspect(id) if id==survivor));
+    assert!(matches!(a.input(click(live)), Command::Ignore));
 }

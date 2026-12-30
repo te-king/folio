@@ -62,3 +62,33 @@ impl<S: Schema> Runtime<S> {
         self.sheet.names().collect::<Vec<_>>().join(" → ")
     }
 }
+
+impl<S: Schema> Transition<S> {
+    /// Conservative proof for retaining the last frame's targets. Compare
+    /// resolved nodes, including order and ownership. Only properties known
+    /// to affect neither layout nor behaviour may differ.
+    pub fn paint_only(&self, previous: &Runtime<S>) -> bool {
+        let old = &previous.sheet.tree;
+        let new = &self.next.sheet.tree;
+        old.nodes().count() == new.nodes().count()
+            && old.nodes().zip(new.nodes()).all(|(a, b)| {
+                if a.kind != b.kind
+                    || a.id != b.id
+                    || a.parent != b.parent
+                    || a.owner != b.owner
+                    || !self.retained.contains(&a.owner)
+                {
+                    return false;
+                }
+                let ignored = match a.kind.as_str() {
+                    "button" => "primary",
+                    "input" => "placeholder",
+                    _ => return a.props == b.props,
+                };
+                a.props
+                    .iter()
+                    .filter(|(k, _)| k.as_str() != ignored)
+                    .eq(b.props.iter().filter(|(k, _)| k.as_str() != ignored))
+            })
+    }
+}

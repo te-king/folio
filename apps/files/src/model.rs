@@ -109,7 +109,14 @@ impl Location {
     }
 }
 
+/// Valid only for the immutable listing that minted it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntryId {
+    pub snapshot: u64,
+    pub index: usize,
+}
 pub struct Browser {
+    snapshot: u64,
     pub source: Source,
     pub location: Location,
     entries: Vec<Entry>,
@@ -151,6 +158,7 @@ impl Browser {
         };
         Ok(Self {
             source,
+            snapshot: 1,
             location,
             entries,
             matches: OnceCell::new(),
@@ -180,6 +188,7 @@ impl Browser {
         };
         self.matches.take();
         self.entries = entries;
+        self.snapshot += 1;
         self.query.clear();
         self.selection = None;
         Ok(std::mem::replace(&mut self.location, target))
@@ -206,13 +215,25 @@ impl Browser {
         }
         Ok(())
     }
-    pub fn open(&mut self, id: usize) -> Result<Option<Entry>> {
-        let entry = self.entries.get(id).context("Selection changed")?.clone();
+    pub fn id(&self, index: usize) -> EntryId {
+        EntryId {
+            snapshot: self.snapshot,
+            index,
+        }
+    }
+    pub fn entry(&self, id: EntryId) -> Option<&Entry> {
+        if id.snapshot != self.snapshot {
+            return None;
+        }
+        self.entries.get(id.index)
+    }
+    pub fn open(&mut self, id: EntryId) -> Result<Option<Entry>> {
+        let entry = self.entry(id).context("Selection changed")?.clone();
         if entry.kind == Kind::Folder {
             self.visit(Location::Dir(entry.path))?;
             return Ok(None);
         }
-        self.selection = Some(id);
+        self.selection = Some(id.index);
         self.recent.retain(|e| e.path != entry.path);
         self.recent.insert(0, entry.clone());
         self.recent.truncate(50);

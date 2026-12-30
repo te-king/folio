@@ -84,6 +84,7 @@ impl Schema for FilesSchema {
     type Sidebar = Vec<Place>;
     type Body = Option<Feed>;
     type Feed = Feed;
+    const CHROME_LAYERS: &'static [&'static str] = &["compact", "images", "refine", "largest"];
     const ITEMS: Feed = Feed::Entries;
     const NAVIGATION: &'static str = "path";
     const CONTENT: &'static str = "collection";

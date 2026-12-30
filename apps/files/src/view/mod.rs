@@ -80,7 +80,7 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
     };
     let b = rect(screen.center().x - w / 2., screen.center().y - h / 2., w, h);
     let name = match &app.overlay {
-        Overlay::Inspect { index, .. } => &app.data.entries()[*index].name,
+        Overlay::Inspect { id, .. } => &app.data.entry(*id).expect("live preview").name,
         _ => "Ask your Ollama model",
     };
     u.begin_dialog(name, b);
@@ -120,8 +120,8 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
                 Action::Submit,
             );
         }
-        Overlay::Inspect { index, text } => {
-            let e = &app.data.entries()[*index];
+        Overlay::Inspect { id, text } => {
+            let e = app.data.entry(*id).expect("live preview");
             u.text(title, &e.name, 18, true, INK);
             let area = rect(x, y + 46., w - 40., h - 117.);
             u.c.fill(area, 10., rgb(0xf5f6fb));
@@ -204,7 +204,7 @@ pub fn paint(app: &mut Files, c: &mut Canvas, w: f64, h: f64) {
                     NEXT,
                     rows.ids.iter().map(|&id| {
                         let e = &d.entries()[id];
-                        (e.name.clone(), e.size(), Action::Open(id))
+                        (e.name.clone(), e.size(), Action::Open(d.id(id)))
                     }),
                 )
             },

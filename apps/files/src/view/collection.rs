@@ -284,9 +284,9 @@ pub(super) fn collection(
             b,
             &format!("{}, {}", e.name, e.size()),
             if selected || e.kind == Kind::Folder {
-                Action::Open(id)
+                Action::Open(d.id(id))
             } else {
-                Action::Select(id)
+                Action::Select(d.id(id))
             },
         );
     }

@@ -6,6 +6,7 @@ use folio_runtime::{Runtime, Transition};
 pub struct Interface<S: Schema> {
     pub(crate) runtime: Runtime<S>,
     pub(crate) offer: Option<folio_runtime::assistant::Proposal<S>>,
+    paint_only: bool,
     pub forms: FormState,
     pub panel_layout: PanelLayout,
 }
@@ -20,6 +21,7 @@ impl<S: Schema> Interface<S> {
         Ok(Self {
             runtime: Runtime::new(base)?,
             offer: None,
+            paint_only: false,
             forms: FormState::default(),
             panel_layout: PanelLayout::default(),
         })
@@ -36,7 +38,16 @@ impl<S: Schema> Interface<S> {
         }
         Ok(())
     }
+    /// A layer can change native chrome even if its rules have no effect.
+    pub fn kept_targets_since(&self, revision: u64) -> bool {
+        self.revision == revision + 1 && self.paint_only
+    }
     pub(crate) fn publish(&mut self, transition: Transition<S>) {
+        self.paint_only = transition.paint_only(&self.runtime)
+            && self.offer.is_none()
+            && S::CHROME_LAYERS
+                .iter()
+                .all(|key| self.has(key) == transition.next.has(key));
         let Transition { next, retained } = transition;
         let panel = next.layout.panel.as_ref();
         let previous = self.runtime.layout.panel.as_ref();

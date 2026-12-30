@@ -85,6 +85,7 @@ impl Schema for CalendarSchema {
     type Feed = Feed;
     type Sidebar = Vec<View>;
     type Body = Grid;
+    const CHROME_LAYERS: &'static [&'static str] = &["compact", "focus", "plan", "agenda"];
     const ITEMS: Feed = Feed::Events;
     const NAVIGATION: &'static str = "date";
     const CONTENT: &'static str = "calendar";

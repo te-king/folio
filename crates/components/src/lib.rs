@@ -12,4 +12,4 @@ pub use launch::{Launch, Preset};
 mod forms;
 pub use forms::{FormState, Target};
 mod input;
-pub use input::{HitMap, InputScope, Route};
+pub use input::{HitMap, InputScope, ItemId, Route};

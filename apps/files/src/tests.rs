@@ -26,7 +26,7 @@ fn click(a: &mut Files, c: &mut Canvas, matches: impl Fn(Action) -> bool) {
 #[test]
 fn layers_compose_without_resetting_user_state() -> Result<()> {
     let mut a = app();
-    a.perform(Action::Select(6))?;
+    a.perform(Action::Select(a.data.id(6)))?;
     a.perform(Action::View(View::List))?;
     a.data.set_query("jpg".into());
     a.patch(sheet::IMAGES)?;
@@ -114,7 +114,7 @@ fn generated_panels_can_only_see_declared_collections() -> Result<()> {
     assert_eq!(
         a.hits
             .iter()
-            .filter(|(_, a)| matches!(a, Action::Open(0 | 1)))
+            .filter(|(_, a)| matches!(a, Action::Open(EntryId { index: 0 | 1, .. })))
             .count(),
         4
     );
@@ -132,8 +132,12 @@ fn click_and_keyboard_drive_app_and_layers() {
     click(&mut a, &mut c, |a| matches!(a, Action::Compact));
     assert_eq!(a.ui.layers(), "base → images → compact");
     click(&mut a, &mut c, |a| matches!(a, Action::Dismiss));
-    click(&mut a, &mut c, |a| matches!(a, Action::Select(2)));
-    click(&mut a, &mut c, |a| matches!(a, Action::Open(2)));
+    click(&mut a, &mut c, |a| {
+        matches!(a, Action::Select(EntryId { index: 2, .. }))
+    });
+    click(&mut a, &mut c, |a| {
+        matches!(a, Action::Open(EntryId { index: 2, .. }))
+    });
     assert!(matches!(&a.overlay,Overlay::Inspect{text:Some(s),..} if s.contains("Spring launch")));
     press(&mut a, Key::Named(NamedKey::Escape));
     click(&mut a, &mut c, |a| {
@@ -150,7 +154,13 @@ fn click_and_keyboard_drive_app_and_layers() {
     assert_eq!(a.data.visible(), [6]);
     press(&mut a, Key::Named(NamedKey::ArrowDown));
     press(&mut a, Key::Named(NamedKey::Enter));
-    assert!(matches!(a.overlay, Overlay::Inspect { index: 6, .. }));
+    assert!(matches!(
+        a.overlay,
+        Overlay::Inspect {
+            id: EntryId { index: 6, .. },
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -167,7 +177,7 @@ fn feeds_follow_navigation_and_filter() -> Result<()> {
         .collect();
     assert_eq!(sizes.len(), 6);
     assert!(sizes.windows(2).all(|w| w[0] >= w[1]));
-    a.perform(Action::Open(0))?;
+    a.perform(Action::Open(a.data.id(0)))?;
     assert_eq!(a.data.location.name(), "Assets");
     assert!(a.data.feed(Feed::Images, 0).count == 0);
     a.perform(Action::Back)?;
@@ -203,7 +213,11 @@ fn scrolling_zoom_and_resize_keep_items_reachable() -> Result<()> {
     assert_eq!(a.viewport.first, 1);
     a.input(Input::Scroll(folio_ui::Point::ZERO, 99.));
     a.draw(&mut c, 360., 480.);
-    assert!(a.hits.iter().any(|(_, a)| matches!(a, Action::Select(7))));
+    assert!(
+        a.hits
+            .iter()
+            .any(|(_, a)| matches!(a, Action::Select(EntryId { index: 7, .. })))
+    );
     press(&mut a, Key::Named(NamedKey::ArrowRight));
     a.draw(&mut c, 360., 480.);
     assert_eq!(a.data.selection, Some(0));
@@ -272,7 +286,7 @@ fn disk_reads_are_rooted_and_history_failures_are_atomic() -> Result<()> {
     assert!(source.read(Path::new("Folder/readme.txt"), 2).is_err());
     assert_eq!(source.read(Path::new("Folder/readme.txt"), 3)?, b"abc");
     assert!(app.previews.get(&source, Path::new("bad.png")).is_none());
-    app.perform(Action::Open(0))?;
+    app.perform(Action::Open(app.data.id(0)))?;
     app.perform(Action::Back)?;
     fs::rename(root.join("Folder"), root.join("Moved"))?;
     symlink("Moved", root.join("Folder"))?;
@@ -757,7 +771,7 @@ fn paged_panel_clamps_the_page_and_keeps_row_actions_after_resize() -> Result<()
             .unwrap();
         let mut rows = vec![];
         for &(area, action) in &a.hits {
-            if let Action::Open(index) = action
+            if let Action::Open(EntryId { index, .. }) = action
                 && area.x0 == metric.x0
                 && area.y0 >= metric.y1
             {
@@ -848,7 +862,7 @@ fn accessible_preview_includes_file_content_and_metadata() {
         .iter()
         .position(|e| e.name == "Brief.md")
         .unwrap();
-    a.perform(Action::Open(i)).unwrap();
+    a.perform(Action::Open(a.data.id(i))).unwrap();
     let mut c = Canvas::default();
     a.draw(&mut c, 1280., 800.);
     let tree = c
@@ -893,7 +907,7 @@ fn title_drag_preserves_files_targets_until_redraw() {
         ))),
         Command::Drag
     ));
-    a.input(Input::Activate(back));
+    a.input(Input::Click(back.center()));
     assert_eq!(a.data.location.name(), "Studio");
 }
 
@@ -1104,5 +1118,62 @@ fn local_and_generated_caption_changes_keep_the_current_results_page() -> Result
     a.patch("@drop local;")?;
     a.perform(Action::Dismiss)?;
     assert_eq!(a.ui.forms.page(), 0);
+    Ok(())
+}
+
+#[test]
+fn same_label_in_another_folder_gets_a_fresh_accessible_target() -> Result<()> {
+    let root = std::env::temp_dir().join(format!("folio-targets-{}", std::process::id()));
+    fs::create_dir(&root)?;
+    struct Temp(PathBuf);
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+    let _cleanup = Temp(root.clone());
+    fs::create_dir(root.join("child"))?;
+    fs::write(root.join("plan.txt"), b"one")?;
+    fs::write(root.join("child/plan.txt"), b"two")?;
+    let mut a = Files::new(sheet::BASE, Source::disk(&root)?, true)?;
+    let mut canvas = Canvas::default();
+    let mut id = |app: &mut Files| {
+        canvas.clear();
+        app.draw(&mut canvas, 1280., 800.);
+        let tree = canvas
+            .access
+            .tree("Files", folio_ui::rect(0., 0., 1280., 800.), 1.);
+        tree.nodes
+            .iter()
+            .find(|(_, n)| n.label().is_some_and(|s| s.starts_with("plan.txt,")))
+            .unwrap()
+            .0
+    };
+    let parent = id(&mut a);
+    a.perform(Action::Open(a.data.id(0)))?;
+    let child = id(&mut a);
+    assert_ne!(parent, child);
+    a.perform(Action::Refresh)?;
+    assert_ne!(child, id(&mut a));
+    Ok(())
+}
+
+#[test]
+fn button_emphasis_keeps_the_displayed_back_target_live() -> Result<()> {
+    let mut a = app();
+    a.patch(sheet::FORM)?;
+    a.draw(&mut Canvas::default(), 1280., 800.);
+    let back = a
+        .hits
+        .iter()
+        .find(|(_, a)| matches!(a, Action::Back))
+        .unwrap()
+        .0;
+    a.input(Input::Patch(
+        "@layer paint { #actions.go { primary: false; } }".into(),
+    ));
+    assert_eq!(a.ui.revision, 2);
+    a.input(Input::Click(back.center()));
+    assert_eq!(a.data.location.name(), "Studio");
     Ok(())
 }

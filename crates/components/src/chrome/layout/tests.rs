@@ -60,7 +60,7 @@ fn nested_lists_share_a_single_feed_snapshot_across_measurements() {
         let items = result.leaves;
         assert_eq!(items.len(), 5);
         assert!(matches!(&items[0].item,Item::Metric(s) if s.starts_with('8')));
-        assert!(matches!(items[4].item, Item::Entry(_, _, _, 2)));
+        assert!(matches!(items[4].item, Item::Entry(_, _, _, 2, _)));
         if width == 500. {
             assert_eq!(items[1].area.y0, items[2].area.y0);
         } else {
@@ -115,7 +115,7 @@ fn cached_rows_use_current_actions_and_invalidate_only_width_dependent_content()
         if rows == 0 {
             assert!(matches!(first.item, Item::Text("No matches", false)));
         } else {
-            let Item::Entry(name, value, _, id) = first.item else {
+            let Item::Entry(name, value, _, id, _) = first.item else {
                 panic!("missing entry")
             };
             assert_eq!((name, value, id), (title, detail, action));

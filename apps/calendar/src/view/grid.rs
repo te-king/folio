@@ -130,7 +130,7 @@ pub(super) fn paint(u: &mut Ui, r: Rect, data: &Calendar, blocks: &[Slot]) {
     if month {
         return;
     }
-    for (id, e) in data.events.iter().enumerate() {
+    for e in &data.events {
         if !data.visible[e.group as usize] || !data.matches(e) {
             continue;
         }
@@ -153,7 +153,7 @@ pub(super) fn paint(u: &mut Ui, r: Rect, data: &Calendar, blocks: &[Slot]) {
         u.button(
             b,
             &format!("{}, {}, {}", e.title, e.slot.date, e.slot.label()),
-            Action::Inspect(id),
+            Action::Inspect(e.id),
         );
         let size = if cw < 110. { 11 } else { 13 };
         let show_time = b.height() > 40. && cw > 112.;
