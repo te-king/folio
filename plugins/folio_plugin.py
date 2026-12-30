@@ -108,9 +108,14 @@ class Session:
         self.current = None
         self.prepared = None
 
+    @property
+    def subscribed(self):
+        # A provider may fall back to manual snapshots on a particular app.
+        return self.live and getattr(self.provider, "subscribed", True)
+
     def invalidate(self):
         """Revoke reviews immediately, emitting at most one notice per revision."""
-        if not self.live or self.current is None or self.dirty:
+        if not self.subscribed or self.current is None or self.dirty:
             return None
         self.dirty = True
         self.prepared = None
@@ -124,7 +129,7 @@ class Session:
         snapshot = dict(op="snapshot", revision=self.revision, title=reading.title,
                         context=reading.context, facts=reading.facts,
                         reversible=reading.reversible, metrics=reading.metrics)
-        if self.live:
+        if self.subscribed:
             snapshot["live"] = True
         if reading.properties or reading.collections or reading.actions:
             snapshot.update(properties=reading.fields(), collections=reading.collections,
@@ -134,8 +139,10 @@ class Session:
         return snapshot
 
     def check(self, revision):
+        # An edit followed by a revert can arrive while read() dispatches
+        # native events. Check the invalidation flag after that call.
         if (self.current is None or revision != self.revision
-                or self.provider.read(self.pid) != self.current):
+                or self.provider.read(self.pid) != self.current or self.dirty):
             raise Rejected("The window or selection changed. Refresh and review again.")
 
     def handle(self, body):
@@ -155,9 +162,10 @@ class Session:
                 read = getattr(self.provider, "inspect_live", read)
             return self.publish(read(pid))
         if op == "refresh":
-            if not self.live or not self.dirty or body.get("revision") != self.revision:
+            if not self.subscribed or not self.dirty or body.get("revision") != self.revision:
                 raise Rejected("No matching live update.")
-            updated = self.provider.read(self.pid)
+            refresh = getattr(self.provider, "refresh", self.provider.read)
+            updated = refresh(self.pid)
             if updated.identity != self.current.identity:
                 raise Rejected("The target changed. Inspect the app again.")
             return self.publish(updated)
@@ -267,42 +275,63 @@ def serve_glib(glib, session):
     channel = socket.socket(fileno=int(os.environ.pop("FOLIO_INTERACTION_FD")))
     channel.set_inheritable(False)
     channel.setblocking(False)
-    buffer = bytearray()
+    return _watch_glib(glib, session, channel.fileno(), channel.sendall, channel.close,
+                       synchronous=True)
 
-    responding = False
+
+def serve_glib_sidecar(glib, session, loop):
+    """Return the change callback for a stdio provider with its own GLib loop."""
+    def send(frame):
+        sys.stdout.buffer.write(frame)
+        sys.stdout.buffer.flush()
+
+    return _watch_glib(glib, session, sys.stdin.fileno(), send, loop.quit, synchronous=False)
+
+
+def _watch_glib(glib, session, fd, send, close, *, synchronous):
+    buffer = bytearray()
+    responding = closed = False
+
+    def stop():
+        nonlocal closed
+        closed = True
+        close()
 
     def changed(*_):
-        # Synchronous signals from the provider's own write are covered by
-        # the readback in its receipt. Do not invalidate the new revision.
-        if responding or channel.fileno() == -1:
+        # Direct GTK signals are synchronous with a provider write. A sidecar
+        # can also receive an independent native event during a request.
+        if closed or (synchronous and responding):
             return
         notice = session.invalidate()
         if notice is not None:
             try:
-                channel.sendall(notice)
+                send(notice)
             except OSError:
                 glib.source_remove(watch)
-                channel.close()
+                stop()
 
     def receive(_fd, _condition):
         nonlocal responding
         try:
-            data = channel.recv(MAX_FRAME + 1)
+            data = os.read(fd, MAX_FRAME + 1 - len(buffer))
             buffer.extend(data)
             if data and len(buffer) <= MAX_FRAME:
                 if b"\n" not in buffer:
                     return True
                 responding = True
-                channel.sendall(session.respond(bytes(buffer)))
-                buffer.clear()
-                return True
+                reply = session.respond(bytes(buffer))
+                if not closed:
+                    send(reply)
+                    buffer.clear()
+                    return True
         except (OSError, ValueError, KeyError):
             pass
         finally:
             responding = False
-        channel.close()
+        if not closed:
+            stop()
         return False
 
-    watch = glib.io_add_watch(channel.fileno(), glib.PRIORITY_DEFAULT,
-                              glib.IO_IN | glib.IO_HUP | glib.IO_ERR, receive)
+    watch = glib.io_add_watch(fd, glib.PRIORITY_DEFAULT, glib.IO_IN | glib.IO_HUP | glib.IO_ERR,
+                              receive)
     return changed

@@ -2,6 +2,11 @@ use super::*;
 use crate::state::{Dialog, interaction::Registrations};
 use std::time::{Duration, Instant};
 
+const LIVE_ATSPI: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../plugins/folio-atspi-live"
+);
+
 fn wait_for_provider(c: &mut Client) {
     let start = Instant::now();
     while matches!(c.state.dialog, Some(Dialog::Waiting(..))) {
@@ -94,6 +99,12 @@ fn interaction_accessible_gtk_app() -> Result<()> {
 }
 
 #[test]
+#[ignore = "requires GTK3, PyGObject and an AT-SPI session bus"]
+fn interaction_accessible_live_gtk_app() -> Result<()> {
+    exercise("examples/print-studio", LIVE_ATSPI, "value1", 12)
+}
+
+#[test]
 #[ignore = "requires LibreOffice Calc, GTK3 backend and python3-uno"]
 fn interaction_calc_selection() -> Result<()> {
     exercise("plugins/folio-calc", "app", "b3", 55)
@@ -116,13 +127,25 @@ fn interaction_calc_live_selection_requires_reinspection() -> Result<()> {
 
     // A native click in the grid moves the selection outside the inspected cells.
     c.click("#wayland-0-0");
+    reinspect_after_revocation(&mut c);
+    let next = &c.state.binding(owner).unwrap().snapshot;
+    assert!(next.live);
+    assert_ne!(next.context, "Launch.B2:B3");
+    Ok(())
+}
+
+fn reinspect_after_revocation(c: &mut Client) {
+    let owner = App::Guest(FIRST);
     let start = Instant::now();
     while c.state.binding(owner).is_some() {
         c.read_guest();
         if c.state.poll() {
             c.update();
         }
-        assert!(start.elapsed() < Duration::from_secs(6), "No Calc update");
+        assert!(
+            start.elapsed() < Duration::from_secs(6),
+            "No control revocation"
+        );
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(
@@ -137,10 +160,47 @@ fn interaction_calc_live_selection_requires_reinspection() -> Result<()> {
     assert!(c.state.plugins.contains_key(&owner));
     c.click(".ask");
     c.click("[data-action=inspect]");
-    wait_for_provider(&mut c);
-    let next = &c.state.binding(owner).unwrap().snapshot;
-    assert!(next.live);
-    assert_ne!(next.context, "Launch.B2:B3");
+    wait_for_provider(c);
+}
+
+#[test]
+#[ignore = "requires GTK3, PyGObject and an AT-SPI session bus"]
+fn interaction_accessible_permission_loss_requires_reinspection() -> Result<()> {
+    let script = r#"import gi
+gi.require_version("Gtk","3.0")
+from gi.repository import Gtk
+window = Gtk.Window(title="Settings")
+window.set_default_size(620, 400)
+box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.START)
+window.add(box)
+zoom = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 10, 1)
+zoom.get_accessible().set_name("Zoom")
+box.add(zoom)
+lock = Gtk.CheckButton(label="_Lock", use_underline=True)
+def revoke(*_):
+    zoom.set_sensitive(False)
+    zoom.set_sensitive(True)
+lock.connect("toggled", revoke)
+box.add(lock)
+window.show_all()
+Gtk.main()"#;
+    let mut c = inspect_client("/usr/bin/python3", &["-c", script], LIVE_ATSPI)?;
+    let owner = App::Guest(FIRST);
+    let old = c.state.binding(owner).unwrap().snapshot.revision.clone();
+    c.click("#wayland-0-0");
+    // Alt+L briefly disables and then restores the same GTK control.
+    let control = c.session.as_ref().unwrap().display.control(FIRST);
+    for (code, down) in [(56, true), (38, true), (38, false), (56, false)] {
+        control.input(folio_wayland::Input::Key { code, down });
+    }
+    reinspect_after_revocation(&mut c);
+    let snapshot = &c.state.binding(owner).unwrap().snapshot;
+    assert!(snapshot.live);
+    assert_ne!(old, snapshot.revision);
+    assert_eq!(
+        snapshot.values()["value1"],
+        folio_interaction::Value::Integer(1)
+    );
     Ok(())
 }
 
@@ -284,57 +344,88 @@ fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
     Ok(())
 }
 
+fn native_change(
+    c: &mut Client,
+    keys: &[(u32, bool)],
+    field: &str,
+    expected: folio_interaction::Value,
+) {
+    let app = App::Guest(FIRST);
+    let snapshot = &c.state.binding(app).unwrap().snapshot;
+    assert!(snapshot.live);
+    let old = snapshot.revision.clone();
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    let control = c.session.as_ref().unwrap().display.control(FIRST);
+    for &(code, down) in keys {
+        control.input(folio_wayland::Input::Key { code, down });
+    }
+    let start = Instant::now();
+    loop {
+        c.read_guest();
+        if c.state.poll() {
+            c.update();
+        }
+        assert!(c.state.error.is_none(), "{:?}", c.state.error);
+        let b = c.state.binding(app).unwrap();
+        if b.snapshot.revision != old {
+            assert_eq!(b.snapshot.values()[field], expected);
+            assert!(b.undo.is_none() && !b.stale);
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(6),
+            "No live GTK update"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(c.state.dialog.is_none());
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+}
+
 #[test]
 #[ignore = "requires GTK3 and PyGObject"]
 fn interaction_native_selection_updates_without_moving_focus() -> Result<()> {
     use folio_interaction::Value;
-    use folio_wayland::Input;
-    let mut c = client(Mode::Calendar, 1400, 1050);
-    c.state.windows.launch(["Print Studio".into()], false);
-    c.state.registrations = Registrations::parse(vec!["1=app".into()], None, 1)?;
-    c.update();
-    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/print-studio");
-    c.embed(&[&[program.into()]])?;
-    c.session.as_ref().unwrap().snapshot()?;
-    c.read_guest();
-    c.dom.resolve_at_time_origin();
-    let app = App::Guest(FIRST);
-    c.click(".ask");
-    c.click("[data-action=inspect]");
-    wait_for_provider(&mut c);
+    let mut c = inspect_client("examples/print-studio", &[], "app")?;
     c.click("#wayland-0-0");
-    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    // Alt+C activates GTK's Cover mnemonic through the native Wayland seat.
+    let cover = [(56, true), (46, true), (46, false), (56, false)];
     for expected in [vec!["pages"], vec!["cover", "pages"]] {
-        let old = c.state.binding(app).unwrap().snapshot.revision.clone();
-        // Alt+C activates GTK's Cover mnemonic through the native Wayland seat.
-        let control = c.session.as_ref().unwrap().display.control(FIRST);
-        for (code, down) in [(56, true), (46, true), (46, false), (56, false)] {
-            control.input(Input::Key { code, down });
-        }
-        let start = Instant::now();
-        loop {
-            c.read_guest();
-            if c.state.poll() {
-                c.update();
-            }
-            assert!(c.state.error.is_none(), "{:?}", c.state.error);
-            let b = c.state.binding(app).unwrap();
-            if b.snapshot.revision != old {
-                assert_eq!(
-                    b.snapshot.values()["sections"],
-                    Value::Selection(expected.into_iter().map(String::from).collect())
-                );
-                assert!(b.undo.is_none() && !b.stale);
-                break;
-            }
-            assert!(
-                start.elapsed() < Duration::from_secs(6),
-                "No live GTK update"
-            );
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert!(c.state.dialog.is_none());
-        assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+        native_change(
+            &mut c,
+            &cover,
+            "sections",
+            Value::Selection(expected.into_iter().map(String::from).collect()),
+        );
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires GTK3, PyGObject and an AT-SPI session bus"]
+fn interaction_accessible_slider_updates_without_moving_focus() -> Result<()> {
+    use folio_interaction::Value;
+    let mut c = inspect_client("examples/print-studio", &[], LIVE_ATSPI)?;
+    c.click("#wayland-0-0");
+    // Alt+O focuses Copies, then the arrow keys edit the native GTK slider.
+    native_change(
+        &mut c,
+        &[
+            (56, true),
+            (24, true),
+            (24, false),
+            (56, false),
+            (106, true),
+            (106, false),
+        ],
+        "value1",
+        Value::Integer(13),
+    );
+    native_change(
+        &mut c,
+        &[(105, true), (105, false)],
+        "value1",
+        Value::Integer(12),
+    );
     Ok(())
 }

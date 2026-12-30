@@ -7,6 +7,8 @@ import socket
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 PLUGINS = Path(__file__).resolve().parents[2] / "plugins"
 sys.path.insert(0, str(PLUGINS))
@@ -111,6 +113,99 @@ class LiveProtocol(unittest.TestCase):
         self.assertRaises(Rejected, self.session.handle,
                           dict(op="apply", revision=rev, token=prepared["token"]))
         self.assertEqual(self.app.commits, 0)
+
+    def test_native_event_during_final_read_rejects_even_an_identical_value(self):
+        rev = self.session.handle(dict(op="inspect", pid=999))["revision"]
+        token = self.session.handle(dict(op="prepare", revision=rev, values=dict(zoom=9)))["token"]
+        original = self.app.read
+
+        def read(pid):
+            self.session.invalidate()
+            return original(pid)
+
+        self.app.read = read
+        self.assertRaises(Rejected, self.session.handle, dict(op="apply", revision=rev, token=token))
+        self.assertEqual(self.app.commits, 0)
+
+
+class Accessibility(unittest.TestCase):
+    def setUp(self):
+        from folio_atspi import AccessibleControls, Role
+        self.app = Mock()
+        self.app.get_process_id.return_value = 42
+        self.app.get_role.return_value = Role.APPLICATION
+        self.window = Mock()
+        self.window.get_application.return_value = self.app
+        self.target = object()
+        self.reading = Reading((42, self.window, (self.target,)), "Settings", "Zoom")
+        self.provider = AccessibleControls()
+        self.provider.read = Mock(return_value=self.reading)
+        self.provider.changed = Mock()
+
+    def test_partial_registration_falls_back_to_manual_without_global_events(self):
+        listener = Mock()
+        listener.register_with_app.side_effect = [True, False]
+        with patch("folio_atspi.Atspi.EventListener.new", return_value=listener):
+            session = Session(self.provider, live=True)
+            result = session.handle(dict(op="inspect", pid=42))
+        self.assertNotIn("live", result)
+        self.assertIsNone(self.provider.watch)
+        self.assertIsNone(session.invalidate())
+        listener.register.assert_not_called()
+        listener.register_full.assert_not_called()
+        calls = listener.register_with_app.call_args_list
+        self.assertTrue(all(call.args[1:] == ([], self.app) for call in calls))
+        listener.deregister.assert_called_once_with(calls[0].args[0])
+
+    def test_notice_ownership_coalescing_and_transient_window(self):
+        from folio_atspi import ControlWatch
+        watch = ControlWatch(self.reading, self.provider.changed)
+
+        def signal(sender, source, name=watch.VALUE):
+            watch.event(SimpleNamespace(type=name, source=source, sender=sender))
+
+        signal(object(), self.target)
+        signal(self.app, object())
+        self.provider.changed.assert_not_called()
+        watch.echo = self.target
+        signal(self.app, self.target)
+        self.provider.changed.assert_not_called()
+        signal(self.app, self.target)
+        signal(self.app, self.target)
+        signal(self.app, object(), "window:create")
+        signal(self.app, object(), "window:destroy")
+        self.provider.changed.assert_called_once_with()
+        self.assertTrue(watch.revoked)
+        self.assertRaises(Rejected, watch.check)
+
+    def test_changed_label_or_bounds_retire_the_watch_before_publication(self):
+        from folio_atspi import ControlWatch, Role
+        spec = dict(name="value1", value=2, min=1, max=9, step=1, label="Zoom")
+        target = Mock()
+        target.get_process_id.return_value = 42
+        target.get_role.return_value = Role.SLIDER
+        target.get_parent.return_value = self.window
+        reading = Reading((42, self.window, (target,)), "Settings", "Zoom", [spec])
+        for update in [dict(label="Other"), dict(max=12)]:
+            watch = ControlWatch(reading, self.provider.changed)
+            self.provider.watch = watch
+            with patch("folio_atspi.visible_window", return_value=self.window), \
+                    patch("folio_atspi.control", return_value=dict(spec, **update)):
+                self.assertRaises(Rejected, self.provider.refresh, 42)
+            self.assertIsNone(self.provider.watch)
+            self.assertTrue(watch.revoked)
+
+    def test_new_role_is_rejected_before_value_access(self):
+        from folio_atspi import ControlWatch, Role
+        target = Mock()
+        target.get_process_id.return_value = 42
+        target.get_role.return_value = Role.PASSWORD_TEXT
+        watch = ControlWatch(Reading((42, self.window, (target,)), "Settings", "Zoom"),
+                             self.provider.changed)
+        with patch("folio_atspi.visible_window", return_value=self.window):
+            self.assertRaises(Rejected, watch.refresh, 42)
+        target.get_name.assert_not_called()
+        target.get_current_value.assert_not_called()
 
 
 class Proofs:

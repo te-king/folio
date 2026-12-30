@@ -8,7 +8,7 @@ On Debian or Ubuntu, install `python3-gi gir1.2-gtk-3.0` for [Print Studio](../e
 
 ```sh
 ./folio --plugin 1=app --inspect 1 --embed ./examples/print-studio
-./folio --plugin 1=./plugins/folio-atspi --inspect 1 --embed ./examples/print-studio
+./folio --plugin 1=./plugins/folio-atspi-live --inspect 1 --embed ./examples/print-studio
 ```
 
 | App-provided API | AT-SPI adapter |
@@ -16,7 +16,9 @@ On Debian or Ubuntu, install `python3-gi gir1.2-gtk-3.0` for [Print Studio](../e
 | ![Typed Print Studio panel](../previews/print-interaction.png) | ![The same Copies slider through AT-SPI](../previews/atspi-interaction.png) |
 | The app supplies typed settings, selectable sections, the latest proof and a proof action. | The adapter discovers a labelled slider and exposes it as `value1`. |
 
-In the direct app example, click inside Print Studio and press **Alt+C** to toggle Cover. Watch the selected sections change in the **Live** panel. Press the shortcut again to restore the original selection. You can also change the paper size or move the native slider. The AT-SPI adapter uses manual refresh.
+In the direct app example, click inside Print Studio and press **Alt+C** to toggle Cover. Watch the selected sections change in the **Live** panel. Press the shortcut again to restore the original selection. You can also change the paper size or move the native slider.
+
+With the accessibility adapter, click inside Print Studio, press **Alt+O** to focus Copies and use the right arrow. Check that the **Live** panel shows 13 and the slider retains keyboard focus. Press the left arrow to return to 12. For manual **Refresh** only, use `--plugin 1=./plugins/folio-atspi`.
 
 Increase Copies. The native slider stays at 12 until you select **Review changes** and then **Apply in app**. Try **Review undo** to put it back. This example never prints anything.
 
@@ -52,7 +54,13 @@ Calc can report a selection change even when reselecting the same cells. Folio t
 
 With your own file, choose a single rectangle of up to eight unprotected, unmerged whole-number inputs in number or currency format. Then open **App controls**. Unsupported selections are read-only or return a selection error. The launcher disables macro execution and external updates when opening a file. Use documents you trust. It never requests a save. The bridge checks the document, controller, selection, input formats and values again before one range write. Controller locking suppresses redraws and does not guarantee isolation from concurrent writers.
 
-The [AT-SPI adapter](../plugins/folio-atspi) targets the exact launched PID. Programs that fork into a separate GUI process, share an existing instance or expose several visible windows need a dedicated integration. It checks a bounded tree for enabled, visible, named integer sliders and spin buttons. Missing or ambiguous targets fail closed. Only one value can change per review. There is no reading of text fields, password values, clipboard or pixels, and no synthetic input. Applications can have side effects when a value changes. Restoring a value cannot undo those effects.
+## Linux accessibility
+
+The [AT-SPI adapter](../plugins/folio_atspi.py) targets the exact launched PID. Programs that fork into a separate GUI process, share an existing instance or expose several visible windows need a dedicated integration. It checks a bounded tree for enabled, visible, named integer sliders and spin buttons. Missing or ambiguous targets fail closed. Only one value can change per review. There is no reading of text fields, password values, clipboard or pixels, and no synthetic input. Applications can have side effects when a value changes. Restoring a value cannot undo those effects.
+
+Choose [folio-atspi-live](../plugins/folio-atspi-live) for each launch where you want live updates. Inspection registers value, state and window events for the specific accessible application. If the bridge cannot register all of them for that app, the adapter removes partial registrations and offers manual controls. It never requests a desktop-wide subscription.
+
+Only the inspected controls can trigger a value refresh. The adapter ignores event payloads and rechecks control identity and permissions. A reported loss of sensitivity or visibility, or a second window opening, invalidates the inspection even if the app immediately returns to its original state. Open **App controls** again. Toolkits can omit or delay events. Use **Refresh** to discover new controls or changes the panel missed. An app that echoes a write late can reset undo. Folio still checks the current state before writing.
 
 ## Implement a plugin
 
@@ -103,6 +111,8 @@ copies.connect("value-changed", changed)
 for checkbox in checks.values():
     checkbox.connect("toggled", changed)
 ```
+
+For a GLib sidecar, pass a live session and a main loop to `serve_glib_sidecar(GLib, session, loop)`. Connect the returned callback to the scoped listener and run the loop. The SDK checks the provider’s optional `subscribed` property before advertising live snapshots. A provider can implement `refresh(pid)` to reread just the existing grant. Keep full target checks in `read(pid)` for review and application.
 
 For a blocking adapter with native callbacks, use `serve(provider, live=True)`. The [Calc launcher](../plugins/folio-calc) implements `inspect_live(pid)` to bind a fresh watch on explicit inspection. Expose `provider.changes` as `None` before inspection and a selectable object with `fileno()` and `drain()` afterward. Native callbacks wake the serving thread, which drains changes before queued requests. Keep `read(pid)` scoped to that inspection. Release the old watch on reinspection and disconnect.
 
