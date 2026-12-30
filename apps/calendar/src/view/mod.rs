@@ -87,5 +87,12 @@ pub fn draw(app: &mut CalendarApp, c: &mut Canvas, w: f64, h: f64) {
     if app.ui.has_offer() && matches!(app.overlay, Overlay::None) && app.notice.is_empty() {
         chrome::review_banner(&mut u, screen, Action::Ask);
     }
-    chrome::status(&mut u, screen, app.assistant.pending(), &app.notice);
+    chrome::status(
+        &mut u,
+        screen,
+        app.assistant
+            .pending()
+            .then_some("Waiting for local model…"),
+        &app.notice,
+    );
 }

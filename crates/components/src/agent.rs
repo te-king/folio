@@ -1,6 +1,6 @@
 //! Optional, explicit loopback Ollama adapter. The model supplies view
 //! definitions only. No event data, files or shell commands cross this API.
-use crate::{Interface, Schema};
+use crate::{HitMap, Interface, Schema};
 use anyhow::{Context, Result, ensure};
 use folio_runtime::assistant::{Request, Resolution};
 use folio_ui::Command;
@@ -34,12 +34,21 @@ Do not nest forms. A form needs a submit button. Optional action: reset; clears 
 Only use the specified fields and actions. Use short text (48 characters maximum).
 Only #grid highlight may be overridden. Do not change or remove existing nodes."#;
 
+pub struct Reply {
+    pub id: u64,
+    pub result: Result<String>,
+}
+
 #[derive(Default)]
 pub struct Assistant {
+    sequence: u64,
     pub model: Option<String>,
     pending: Option<Request>,
 }
 impl Assistant {
+    pub fn pending_id(&self) -> Option<u64> {
+        self.pending.as_ref().map(|_| self.sequence)
+    }
     pub fn pending(&self) -> bool {
         self.pending.is_some()
     }
@@ -51,7 +60,7 @@ impl Assistant {
         ui: &Interface<S>,
         guide: &'static str,
         prompt: &str,
-    ) -> Result<Command> {
+    ) -> Result<Box<dyn FnOnce() -> Reply + Send>> {
         let model = self.model.clone().context("No local model configured")?;
         ensure!(
             !self.pending() && !prompt.trim().is_empty(),
@@ -61,17 +70,39 @@ impl Assistant {
         self.pending = Some(ui.begin_request(ui.forms.stamp())?);
         let current = ui.assistant_source().unwrap_or("none").to_owned();
         let message = prompt.to_owned();
-        Ok(Command::Task(Box::new(move || {
-            request_at(11434, &model, &message, &current, guide)
-        })))
+        self.sequence += 1;
+        let id = self.sequence;
+        Ok(Box::new(move || Reply {
+            id,
+            result: request_at(11434, &model, &message, &current, guide),
+        }))
     }
-    pub fn receive<S: Schema>(
+    /// Match the ticket before taking the pending request. A duplicate
+    /// completion cannot consume a newer request or disturb its editor.
+    pub fn deliver<S: Schema, A, M>(
         &mut self,
         ui: &mut Interface<S>,
-        reply: Result<String>,
-    ) -> Result<()> {
+        hits: &mut HitMap<A>,
+        notice: &mut String,
+        reply: Reply,
+    ) -> Command<M> {
+        if self.pending_id() != Some(reply.id) {
+            return Command::Ignore;
+        }
+        let revision = ui.revision;
+        match self.receive(ui, reply) {
+            Ok(()) => notice.clear(),
+            Err(e) => *notice = format!("{e:#}"),
+        }
+        if ui.kept_targets_since(revision) {
+            Command::Redraw
+        } else {
+            hits.finish(Command::Redraw)
+        }
+    }
+    fn receive<S: Schema>(&mut self, ui: &mut Interface<S>, reply: Reply) -> Result<()> {
         let request = self.pending.take().context("Unexpected model response")?;
-        match ui.resolve(request, ui.forms.stamp(), &reply?)? {
+        match ui.resolve(request, ui.forms.stamp(), &reply.result?)? {
             Resolution::Publish(proposal) => ui.publish(proposal.transition),
             Resolution::Review(proposal) => ui.offer = Some(proposal),
         }

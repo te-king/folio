@@ -16,11 +16,12 @@ use winit::{
     window::{CursorIcon, ResizeDirection, Window, WindowId},
 };
 
-enum HostEvent {
+enum HostEvent<M> {
+    Message(M),
     Input(Input),
     Access(AccessEvent),
 }
-impl From<AccessEvent> for HostEvent {
+impl<M> From<AccessEvent> for HostEvent<M> {
     fn from(event: AccessEvent) -> Self {
         Self::Access(event)
     }
@@ -32,10 +33,9 @@ pub enum Input {
     Key(Key),
     Edit(Edit),
     Patch(String),
-    Reply(Result<String>),
 }
 #[derive(Default)]
-pub enum Command {
+pub enum Command<M> {
     Ignore,
     #[default]
     Redraw,
@@ -43,9 +43,9 @@ pub enum Command {
     Maximize,
     Close,
     Drag,
-    Task(Box<dyn FnOnce() -> Result<String> + Send>),
+    Task(Box<dyn FnOnce() -> M + Send>),
 }
-impl Command {
+impl<M> Command<M> {
     pub fn requests_redraw(&self) -> bool {
         matches!(self, Self::Redraw | Self::Task(_))
     }
@@ -71,6 +71,10 @@ fn key_input(key: Key, repeat: bool, modifiers: ModifiersState, editing: bool) -
 }
 
 pub trait App {
+    type Message: Send + 'static;
+    /// A single sink per event loop for long-lived workers.
+    fn connect(&mut self, _send: Box<dyn Fn(Self::Message) -> bool + Send>) {}
+    fn message(&mut self, message: Self::Message) -> Command<Self::Message>;
     /// A background worker may request a fresh frame without owning a window.
     fn set_redraw(&mut self, _redraw: Box<dyn Fn() + Send>) {}
     fn draw(&mut self, canvas: &mut Canvas, width: f64, height: f64);
@@ -80,7 +84,7 @@ pub trait App {
         None
     }
     fn presented(&mut self, _token: u64) {}
-    fn input(&mut self, event: Input) -> Command;
+    fn input(&mut self, event: Input) -> Command<Self::Message>;
 }
 struct Graphics {
     adapter: Adapter,
@@ -91,9 +95,9 @@ struct Graphics {
     ime_allowed: bool,
 }
 impl Graphics {
-    fn new(
+    fn new<M: Send + 'static>(
         event_loop: &ActiveEventLoop,
-        proxy: winit::event_loop::EventLoopProxy<HostEvent>,
+        proxy: winit::event_loop::EventLoopProxy<HostEvent<M>>,
         title: &str,
         size: (u32, u32),
         decorated: bool,
@@ -213,8 +217,8 @@ fn resize_edge(pos: Point, w: f64, h: f64) -> Option<ResizeDirection> {
     })
 }
 
-struct Host<A> {
-    proxy: winit::event_loop::EventLoopProxy<HostEvent>,
+struct Host<A: App> {
+    proxy: winit::event_loop::EventLoopProxy<HostEvent<A::Message>>,
     app: A,
     graphics: Option<Graphics>,
     canvas: Canvas,
@@ -249,6 +253,9 @@ impl<A: App> Host<A> {
             other => other,
         };
         let command = self.app.input(input);
+        self.command(el, command);
+    }
+    fn command(&mut self, el: &ActiveEventLoop, command: Command<A::Message>) {
         if let Some(g) = &self.graphics {
             if command.requests_redraw() {
                 g.window.request_redraw();
@@ -257,7 +264,7 @@ impl<A: App> Host<A> {
                 Command::Task(task) => {
                     let proxy = self.proxy.clone();
                     std::thread::spawn(move || {
-                        let _ = proxy.send_event(HostEvent::Input(Input::Reply(task())));
+                        let _ = proxy.send_event(HostEvent::Message(task()));
                     });
                 }
                 Command::Redraw | Command::Ignore => {}
@@ -271,7 +278,7 @@ impl<A: App> Host<A> {
         }
     }
 }
-impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
+impl<A: App> ApplicationHandler<HostEvent<A::Message>> for Host<A> {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.graphics.is_none() {
             match Graphics::new(
@@ -307,9 +314,13 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
     fn suspended(&mut self, _: &ActiveEventLoop) {
         self.graphics = None
     }
-    fn user_event(&mut self, el: &ActiveEventLoop, source: HostEvent) {
+    fn user_event(&mut self, el: &ActiveEventLoop, source: HostEvent<A::Message>) {
         let event = match source {
             HostEvent::Access(event) => event,
+            HostEvent::Message(message) => {
+                let command = self.app.message(message);
+                return self.command(el, command);
+            }
             HostEvent::Input(input) => return self.input(el, input),
         };
         let Some(g) = &self.graphics else { return };
@@ -406,17 +417,23 @@ impl<A: App> ApplicationHandler<HostEvent> for Host<A> {
 /// A producer can deliver validated protocol frames without touching the UI thread.
 pub type Source = Box<dyn FnOnce(Box<dyn Fn(String) -> bool + Send>) + Send>;
 
-pub fn run(
-    app: impl App,
+pub fn run<A: App>(
+    mut app: A,
     title: &str,
     size: (u32, u32),
     decorated: bool,
     once: bool,
     source: Option<Source>,
 ) -> Result<()> {
-    let el = EventLoop::<HostEvent>::with_user_event()
+    let el = EventLoop::<HostEvent<A::Message>>::with_user_event()
         .build()
         .context("Start a Wayland/X11 session or use --snapshot")?;
+    if !once {
+        let proxy = el.create_proxy();
+        app.connect(Box::new(move |message| {
+            proxy.send_event(HostEvent::Message(message)).is_ok()
+        }));
+    }
     if let Some(source) = source {
         let proxy = el.create_proxy();
         std::thread::spawn(move || {

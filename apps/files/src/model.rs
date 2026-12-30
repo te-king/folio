@@ -115,7 +115,24 @@ pub struct EntryId {
     pub snapshot: u64,
     pub index: usize,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Travel {
+    Visit,
+    Back,
+    Forward,
+    Refresh,
+}
+
+/// Navigation intent is tentative until its listing succeeds.
+pub struct Navigation {
+    pub path: PathBuf,
+    travel: Travel,
+    snapshot: u64,
+    query_revision: u64,
+}
+
 pub struct Browser {
+    query_revision: u64,
     snapshot: u64,
     pub source: Source,
     pub location: Location,
@@ -132,46 +149,52 @@ pub struct Browser {
     places: Vec<Place>,
 }
 impl Browser {
-    pub fn new(source: Source) -> Result<Self> {
-        let root = source.entries(Path::new(""))?;
-        let mut places = vec![Place::Home, Place::Recents];
-        let mut pins = vec![];
-        for e in root.iter().filter(|e| e.kind == Kind::Folder) {
-            match e.name.as_str() {
-                "Documents" => places.push(Place::Documents),
-                "Downloads" => places.push(Place::Downloads),
-                _ if pins.len() < 3 => pins.push(Location::Dir(e.path.clone())),
-                _ => {}
-            }
-        }
-        let demo = matches!(source, Source::Demo);
-        let (location, entries, back) = if demo {
-            let path = PathBuf::from("Studio/Spring launch");
-            let entries = source.entries(&path)?;
-            (
-                Location::Dir(path),
-                entries,
-                vec![Location::home(), Location::Dir("Studio".into())],
-            )
-        } else {
-            (Location::home(), root, vec![])
-        };
-        Ok(Self {
+    pub fn empty(source: Source) -> Self {
+        Self {
             source,
-            snapshot: 1,
-            location,
-            entries,
+            snapshot: 0,
+            query_revision: 0,
+            location: Location::home(),
+            entries: vec![],
             matches: OnceCell::new(),
-            back,
-            pins,
-            places,
+            back: vec![],
+            pins: vec![],
+            places: vec![Place::Home, Place::Recents],
             forward: vec![],
             recent: vec![],
-            selection: demo.then_some(4),
+            selection: None,
             query: String::new(),
             view: View::Grid,
             zoom: 2,
-        })
+        }
+    }
+    pub fn new(source: Source) -> Result<Self> {
+        let mut app = Self::empty(source);
+        let root = app.source.entries(Path::new(""))?;
+        app.install(Location::home(), Travel::Refresh, root);
+        if matches!(app.source, Source::Demo) {
+            let path = PathBuf::from("Studio/Spring launch");
+            let entries = app.source.entries(&path)?;
+            app.install(Location::Dir(path), Travel::Visit, entries);
+            app.back.push(Location::Dir("Studio".into()));
+            app.selection = Some(4);
+        }
+        Ok(app)
+    }
+    pub fn loaded(&self) -> bool {
+        self.snapshot != 0
+    }
+    fn update_places(&mut self, entries: &[Entry]) {
+        self.places = vec![Place::Home, Place::Recents];
+        self.pins.clear();
+        for e in entries.iter().filter(|e| e.kind == Kind::Folder) {
+            match e.name.as_str() {
+                "Documents" => self.places.push(Place::Documents),
+                "Downloads" => self.places.push(Place::Downloads),
+                _ if self.pins.len() < 3 => self.pins.push(Location::Dir(e.path.clone())),
+                _ => {}
+            }
+        }
     }
     pub fn place(&self, place: Place) -> Option<Location> {
         self.places.contains(&place).then(|| match place {
@@ -181,39 +204,56 @@ impl Browser {
             Place::Downloads => Location::Dir("Downloads".into()),
         })
     }
-    fn load(&mut self, target: Location) -> Result<Location> {
-        let entries = match &target {
-            Location::Recents => self.recent.clone(),
-            Location::Dir(p) => self.source.entries(p)?,
-        };
+    pub fn plan(&self, path: PathBuf, travel: Travel) -> Navigation {
+        Navigation {
+            path,
+            travel,
+            snapshot: self.snapshot,
+            query_revision: self.query_revision,
+        }
+    }
+    pub fn publish(&mut self, nav: Navigation, entries: Vec<Entry>) -> bool {
+        if nav.snapshot != self.snapshot {
+            return false;
+        }
+        // A query edited while waiting belongs to the user. Do not clear it
+        // on completion. Initial loading also preserves the CLI query.
+        if nav.travel != Travel::Refresh && nav.query_revision == self.query_revision {
+            self.set_query(String::new());
+        }
+        self.install(Location::Dir(nav.path), nav.travel, entries);
+        true
+    }
+    pub fn recents(&mut self, travel: Travel) {
+        if travel != Travel::Refresh {
+            self.set_query(String::new());
+        }
+        self.install(Location::Recents, travel, self.recent.clone());
+    }
+    fn install(&mut self, target: Location, travel: Travel, entries: Vec<Entry>) {
+        if target == Location::home() {
+            self.update_places(&entries);
+        }
         self.matches.take();
         self.entries = entries;
         self.snapshot += 1;
-        self.query.clear();
         self.selection = None;
-        Ok(std::mem::replace(&mut self.location, target))
-    }
-    pub fn visit(&mut self, target: Location) -> Result<()> {
-        let previous = self.load(target)?;
-        if self.location != previous {
-            self.back.push(previous);
-            self.forward.clear();
+        let previous = std::mem::replace(&mut self.location, target);
+        match travel {
+            Travel::Back => {
+                self.back.pop();
+                self.forward.push(previous);
+            }
+            Travel::Forward => {
+                self.forward.pop();
+                self.back.push(previous);
+            }
+            Travel::Visit if previous != self.location => {
+                self.back.push(previous);
+                self.forward.clear();
+            }
+            _ => {}
         }
-        Ok(())
-    }
-    pub fn history(&mut self, back: bool) -> Result<()> {
-        let stack = if back { &self.back } else { &self.forward };
-        if let Some(target) = stack.last() {
-            let previous = self.load(target.clone())?;
-            let (from, to) = if back {
-                (&mut self.back, &mut self.forward)
-            } else {
-                (&mut self.forward, &mut self.back)
-            };
-            from.pop();
-            to.push(previous);
-        }
-        Ok(())
     }
     pub fn id(&self, index: usize) -> EntryId {
         EntryId {
@@ -227,17 +267,13 @@ impl Browser {
         }
         self.entries.get(id.index)
     }
-    pub fn open(&mut self, id: EntryId) -> Result<Option<Entry>> {
+    pub fn inspect(&mut self, id: EntryId) -> Result<Entry> {
         let entry = self.entry(id).context("Selection changed")?.clone();
-        if entry.kind == Kind::Folder {
-            self.visit(Location::Dir(entry.path))?;
-            return Ok(None);
-        }
         self.selection = Some(id.index);
         self.recent.retain(|e| e.path != entry.path);
         self.recent.insert(0, entry.clone());
         self.recent.truncate(50);
-        Ok(Some(entry))
+        Ok(entry)
     }
     pub fn entries(&self) -> &[Entry] {
         &self.entries
@@ -247,6 +283,7 @@ impl Browser {
     }
     pub fn set_query(&mut self, value: String) {
         if self.query != value {
+            self.query_revision += 1;
             self.query = value;
             self.matches.take();
         }

@@ -3,7 +3,10 @@ mod model;
 mod sheet;
 mod view;
 use anyhow::Result;
-use folio_components::{HitMap, InputScope, Launch, Preset, Route, agent::Assistant};
+use folio_components::{
+    HitMap, InputScope, Launch, Preset, Route,
+    agent::{Assistant, Reply},
+};
 use folio_ui::{App, Canvas, Command, Edit, Input, Key, NamedKey, TextEditor};
 use jiff::ZonedDateTime;
 use model::{Calendar, Date, Event, EventId, Group, Slot, View};
@@ -142,7 +145,7 @@ impl CalendarApp {
             }
         }
     }
-    fn perform(&mut self, a: Action) -> Command {
+    fn perform(&mut self, a: Action) -> Command<Message> {
         if let Action::Inspect(id) | Action::Delete(id) = a
             && self.data.event(id).is_none()
         {
@@ -258,7 +261,7 @@ impl CalendarApp {
                     return match self.assistant.request(&self.ui, agent::GUIDE, prompt) {
                         Ok(cmd) => {
                             self.overlay = Overlay::None;
-                            cmd
+                            Command::Task(cmd)
                         }
                         Err(e) => {
                             self.notice = e.to_string();
@@ -310,7 +313,7 @@ impl CalendarApp {
             self.notice.clear();
         }
     }
-    fn key(&mut self, k: Key) -> Command {
+    fn key(&mut self, k: Key) -> Command<Message> {
         use NamedKey::*;
         if matches!(
             self.overlay,
@@ -368,7 +371,13 @@ impl CalendarApp {
         self.perform(a)
     }
 }
+type Message = Reply;
 impl App for CalendarApp {
+    type Message = Message;
+    fn message(&mut self, reply: Message) -> Command<Message> {
+        self.assistant
+            .deliver(&mut self.ui, &mut self.hits, &mut self.notice, reply)
+    }
     fn presentation_token(&self) -> Option<u64> {
         match &self.overlay {
             Overlay::Editor(draft) => draft.pending_review,
@@ -382,9 +391,8 @@ impl App for CalendarApp {
             draft.pending_review = None;
         }
     }
-    fn input(&mut self, event: Input) -> Command {
-        let patch = matches!(event, Input::Patch(_) | Input::Reply(_))
-            && matches!(self.overlay, Overlay::None);
+    fn input(&mut self, event: Input) -> Command<Message> {
+        let patch = matches!(event, Input::Patch(_)) && matches!(self.overlay, Overlay::None);
         let revision = self.ui.revision;
         let scope = match &self.overlay {
             Overlay::None => InputScope::Workspace,
@@ -404,13 +412,6 @@ impl App for CalendarApp {
                 Command::Redraw
             }
             Route::Key(k) => self.key(k),
-            Route::Reply(result) => {
-                match self.assistant.receive(&mut self.ui, result) {
-                    Ok(()) => self.notice.clear(),
-                    Err(e) => self.notice = format!("{e:#}"),
-                }
-                Command::Redraw
-            }
             Route::Patch(source) => {
                 self.notice.clear();
                 self.try_patch(&source);

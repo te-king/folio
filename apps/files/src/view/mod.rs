@@ -227,6 +227,17 @@ pub fn paint(app: &mut Files, c: &mut Canvas, w: f64, h: f64) {
     if app.ui.has_offer() && matches!(app.overlay, Overlay::None) && app.notice.is_empty() {
         chrome::review_banner(&mut u, frame.screen, Action::Ask);
     }
-    chrome::status(&mut u, frame.screen, app.assistant.pending(), &app.notice);
+    let activity = if app.assistant.pending() {
+        Some("Waiting for local model…")
+    } else if app.reads.busy() && !app.ui.has_offer() {
+        match app.overlay {
+            Overlay::Inspect { .. } => Some("Reading preview…"),
+            Overlay::None | Overlay::Search(_) => Some("Reading folder…"),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    chrome::status(&mut u, frame.screen, activity, &app.notice);
     app.hits = hits;
 }

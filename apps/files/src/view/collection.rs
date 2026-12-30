@@ -191,7 +191,9 @@ pub(super) fn collection(
     thumbs.begin(&paths);
     let step = area.width() / cols as f64;
     if ids.is_empty() {
-        let msg = if !d.query().is_empty() {
+        let msg = if !d.loaded() {
+            "Waiting for folder"
+        } else if !d.query().is_empty() {
             "No matching items"
         } else if d.location == Location::Recents {
             "Open a file to see it here"

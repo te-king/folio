@@ -1,4 +1,12 @@
 use super::*;
+
+fn model_reply(app: &mut CalendarApp, result: Result<String>) {
+    let reply = Reply {
+        id: app.assistant.pending_id().unwrap(),
+        result,
+    };
+    app.message(reply);
+}
 use crate::sheet::{DISMISS, Feed};
 use folio_ui::Point;
 fn app() -> CalendarApp {
@@ -188,9 +196,13 @@ fn delayed_agent_cannot_overwrite_a_newer_layout() {
     assert!(matches!(a.perform(Action::Save), Command::Task(_)));
     a.perform(Action::Agenda);
     a.perform(Action::Dismiss);
-    a.input(Input::Reply(Ok(
-        "@layer assistant { @create panel#info in #workspace { title: \"Stale\"; } }".to_owned(),
-    )));
+    model_reply(
+        &mut a,
+        Ok(
+            "@layer assistant { @create panel#info in #workspace { title: \"Stale\"; } }"
+                .to_owned(),
+        ),
+    );
     assert!(a.ui.layout.panel.is_none());
     assert!(a.notice.contains("stale"));
 }
@@ -738,7 +750,7 @@ fn follow_up_resumes_selection_and_never_turns_a_query_into_an_event() -> Result
             .tree("Calendar", folio_ui::rect(0., 0., 390., 844.), 1.)
     };
     let field = render(&mut a).focus;
-    a.input(Input::Reply(Ok(SEARCH_TASK.replace("Search", "Find"))));
+    model_reply(&mut a, Ok(SEARCH_TASK.replace("Search", "Find")));
     assert_eq!(a.ui.revision, 2);
     assert_eq!(render(&mut a).focus, field);
     assert_eq!(a.ui.answer("term"), Some(Answer::Text("designs".into())));
@@ -747,7 +759,7 @@ fn follow_up_resumes_selection_and_never_turns_a_query_into_an_event() -> Result
     let draft = SEARCH_TASK
         .replace("submit: filter", "submit: draft")
         .replace("name: query", "name: title");
-    a.input(Input::Reply(Ok(draft)));
+    model_reply(&mut a, Ok(draft));
     assert!(a.ui.has_offer());
     assert_eq!(a.ui.revision, 2);
     assert_eq!(render(&mut a).focus, field);

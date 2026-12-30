@@ -1,16 +1,20 @@
 mod model;
 mod previews;
+mod reads;
 mod sheet;
 mod storage;
 mod view;
 
 use anyhow::Result;
 use folio_components::{
-    HitMap, InputScope, Launch, Preset, Route, agent::Assistant, chrome::WindowAction,
+    HitMap, InputScope, Launch, Preset, Route,
+    agent::{Assistant, Reply},
+    chrome::WindowAction,
 };
 use folio_ui::{App, Canvas, Command, Edit, Input, Key, NamedKey, Rect, TextEditor};
-use model::{Browser, EntryId, Location};
+use model::{Browser, EntryId, Location, Travel};
 use previews::Previews;
+use reads::{Data, Read, Reads};
 use sheet::{Feed, Interface, Place, View};
 use std::path::PathBuf;
 use storage::{Kind, Source};
@@ -59,6 +63,7 @@ struct Files {
     hits: HitMap<Action>,
     desktop: bool,
     previews: Previews,
+    reads: Reads,
     assistant: Assistant,
     overlay: Overlay,
     notice: String,
@@ -103,9 +108,12 @@ impl Viewport {
 }
 impl Files {
     fn new(base: &str, source: Source, desktop: bool) -> Result<Self> {
+        Self::with_browser(base, Browser::new(source)?, desktop)
+    }
+    fn with_browser(base: &str, data: Browser, desktop: bool) -> Result<Self> {
         Ok(Self {
             ui: Interface::new(base)?,
-            data: Browser::new(source)?,
+            data,
             desktop,
             hits: HitMap::new(|action| match action {
                 Action::Open(id) | Action::Select(id) => {
@@ -114,6 +122,7 @@ impl Files {
                 _ => None,
             }),
             previews: Previews::default(),
+            reads: Reads::default(),
             assistant: Assistant::default(),
             overlay: Overlay::None,
             notice: String::new(),
@@ -128,11 +137,45 @@ impl Files {
         eprintln!("Layers: {}", self.ui.layers());
         Ok(())
     }
+    fn read(&mut self, read: Read) -> Result<()> {
+        if let Some(data) = self.reads.submit(&self.data.source, read)? {
+            self.publish(data)?;
+        }
+        Ok(())
+    }
+    fn navigate(&mut self, location: Location, travel: Travel) -> Result<()> {
+        match location {
+            Location::Dir(path) => self.read(Read::Folder(self.data.plan(path, travel)))?,
+            Location::Recents => {
+                self.reads.cancel();
+                self.data.recents(travel);
+                self.reset_view();
+            }
+        }
+        Ok(())
+    }
+    fn publish(&mut self, data: Data) -> Result<()> {
+        match data {
+            Data::Folder(nav, result) => {
+                if self.data.publish(nav, result?) {
+                    self.reset_view();
+                }
+            }
+            Data::Text(id, content) => {
+                if let Overlay::Inspect { id: current, text } = &mut self.overlay
+                    && id == *current
+                    && self.data.entry(id).is_some()
+                {
+                    *text = content;
+                }
+            }
+        }
+        Ok(())
+    }
     fn reset_view(&mut self) {
         self.viewport = Viewport::default();
         self.previews.invalidate();
         self.ui.forms.first_page();
-        self.overlay = Overlay::None;
     }
     fn invoke(&mut self, value: Option<folio_components::Invocation<sheet::Intent>>) {
         use sheet::Intent;
@@ -157,7 +200,7 @@ impl Files {
         self.data.selection = None;
         self.reset_view();
     }
-    fn perform(&mut self, a: Action) -> Result<Command> {
+    fn perform(&mut self, a: Action) -> Result<Command<Message>> {
         if let Action::Select(id) | Action::Open(id) = a
             && self.data.entry(id).is_none()
         {
@@ -193,8 +236,14 @@ impl Files {
             }
             Action::Window(w) => return Ok(w.command()),
             Action::Back | Action::Forward => {
-                self.data.history(matches!(a, Action::Back))?;
-                self.reset_view();
+                let (history, travel) = if matches!(a, Action::Back) {
+                    (&self.data.back, Travel::Back)
+                } else {
+                    (&self.data.forward, Travel::Forward)
+                };
+                if let Some(target) = history.last() {
+                    self.navigate(target.clone(), travel)?;
+                }
             }
             Action::Up | Action::Pin(_) | Action::Place(_) | Action::Refresh => {
                 let target = match a {
@@ -204,8 +253,12 @@ impl Files {
                     _ => self.data.location.parent(),
                 };
                 if let Some(location) = target {
-                    self.data.visit(location)?;
-                    self.reset_view();
+                    let travel = if matches!(a, Action::Refresh) {
+                        Travel::Refresh
+                    } else {
+                        Travel::Visit
+                    };
+                    self.navigate(location, travel)?;
                 }
             }
             Action::View(view) => self.data.view = view,
@@ -221,20 +274,17 @@ impl Files {
                 self.data.selection = None
             }
             Action::Open(id) => {
-                if let Some(e) = self.data.open(id)? {
-                    let text = if e.kind == Kind::Text {
-                        self.data
-                            .source
-                            .read(&e.path, 256 * 1024)
-                            .ok()
-                            .and_then(|b| String::from_utf8(b).ok())
-                    } else {
-                        None
-                    };
-                    self.overlay = Overlay::Inspect { id, text };
-                    self.viewport.follow = true;
+                let entry = self.data.entry(id).expect("checked live target");
+                if entry.kind == Kind::Folder {
+                    self.navigate(Location::Dir(entry.path.clone()), Travel::Visit)?;
                 } else {
-                    self.reset_view()
+                    self.reads.cancel();
+                    let e = self.data.inspect(id)?;
+                    self.overlay = Overlay::Inspect { id, text: None };
+                    self.viewport.follow = true;
+                    if e.kind == Kind::Text {
+                        self.read(Read::Text(id, e.path))?;
+                    }
                 }
             }
             Action::Ask => self.overlay = Overlay::Assistant,
@@ -256,11 +306,16 @@ impl Files {
                 if let Overlay::Prompt(prompt, _) = &self.overlay {
                     let cmd = self.assistant.request(&self.ui, sheet::GUIDE, prompt)?;
                     self.overlay = Overlay::None;
-                    return Ok(cmd);
+                    return Ok(Command::Task(Box::new(move || Message::Model(cmd()))));
                 }
                 self.overlay = Overlay::None;
             }
-            Action::Cancel => self.overlay = Overlay::None,
+            Action::Cancel => {
+                if matches!(self.overlay, Overlay::Inspect { .. }) {
+                    self.reads.cancel();
+                }
+                self.overlay = Overlay::None;
+            }
             Action::Form | Action::Images | Action::Largest | Action::Dismiss => {
                 let target = match a {
                     Action::Form => Some(("refine", sheet::FORM)),
@@ -363,7 +418,7 @@ impl Files {
             _ => return None,
         })
     }
-    fn dispatch(&mut self, event: Input) -> Result<Command> {
+    fn dispatch(&mut self, event: Input) -> Result<Command<Message>> {
         let scope = match &self.overlay {
             Overlay::None => InputScope::Workspace,
             Overlay::Search(editor) => InputScope::Inline(editor),
@@ -398,10 +453,6 @@ impl Files {
                 self.patch(&s)?;
                 None
             }
-            Route::Reply(reply) => {
-                self.assistant.receive(&mut self.ui, reply)?;
-                None
-            }
             Route::Redraw => None,
             Route::Ignore => return Ok(Command::Ignore),
         };
@@ -412,16 +463,49 @@ impl Files {
         }
     }
 }
+enum Message {
+    Disk(reads::Completion),
+    Model(Reply),
+}
 impl App for Files {
+    type Message = Message;
+    fn connect(&mut self, send: Box<dyn Fn(Message) -> bool + Send>) {
+        if matches!(self.data.source, Source::Disk(_)) {
+            self.reads.start(self.data.source.clone(), send);
+            if !self.data.loaded()
+                && let Err(e) = self.navigate(Location::home(), Travel::Refresh)
+            {
+                self.notice = e.to_string();
+            }
+        }
+    }
+    fn message(&mut self, message: Message) -> Command<Message> {
+        let reply = match message {
+            Message::Model(reply) => reply,
+            Message::Disk(result) => {
+                let outcome = self.reads.complete(result);
+                let result = match outcome {
+                    Ok(None) => return Command::Ignore,
+                    Ok(Some(data)) => self.publish(data),
+                    Err(err) => Err(err),
+                };
+                if let Err(e) = result {
+                    self.notice = format!("{e:#}");
+                }
+                return self.hits.finish(Command::Redraw);
+            }
+        };
+        self.assistant
+            .deliver(&mut self.ui, &mut self.hits, &mut self.notice, reply)
+    }
     fn set_redraw(&mut self, redraw: Box<dyn Fn() + Send>) {
         self.previews.start(self.data.source.clone(), redraw)
     }
     fn draw(&mut self, c: &mut Canvas, w: f64, h: f64) {
         view::paint(self, c, w, h)
     }
-    fn input(&mut self, event: Input) -> Command {
-        let patch = matches!(event, Input::Patch(_) | Input::Reply(_))
-            && matches!(self.overlay, Overlay::None);
+    fn input(&mut self, event: Input) -> Command<Message> {
+        let patch = matches!(event, Input::Patch(_)) && matches!(self.overlay, Overlay::None);
         let revision = self.ui.revision;
         let command = self.dispatch(event).unwrap_or_else(|e| {
             self.notice = format!("{e:#}");
@@ -484,7 +568,11 @@ fn main() -> Result<()> {
     } else {
         Source::Demo
     };
-    let mut app = Files::new(&launch.base, source, launch.desktop)?;
+    let mut app = if launch.interactive() && matches!(source, Source::Disk(_)) {
+        Files::with_browser(&launch.base, Browser::empty(source), launch.desktop)?
+    } else {
+        Files::new(&launch.base, source, launch.desktop)?
+    };
     app.assistant.model = launch.model.clone();
     if options.list {
         app.data.view = View::List;

@@ -1,4 +1,12 @@
 use super::*;
+
+fn model_reply(app: &mut Files, result: Result<String>) {
+    let reply = Reply {
+        id: app.assistant.pending_id().unwrap(),
+        result,
+    };
+    app.message(Message::Model(reply));
+}
 use folio_components::agent;
 use std::{fs, os::unix::fs::symlink, path::Path, time::Duration};
 
@@ -968,7 +976,7 @@ fn delayed_caption_change_preserves_the_active_editor() -> Result<()> {
     a.assistant.model = Some("test".into());
     // Inject worker replies without invoking Ollama.
     let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Add search")?;
-    a.input(Input::Reply(Ok(SEARCH_TASK.into())));
+    model_reply(&mut a, Ok(SEARCH_TASK.into()));
     let _ = a
         .assistant
         .request(&a.ui, sheet::GUIDE, "Rename Search to Find")?;
@@ -986,7 +994,7 @@ fn delayed_caption_change_preserves_the_active_editor() -> Result<()> {
             .focus
     };
     let field = focus(&mut a);
-    a.input(Input::Reply(Ok(SEARCH_TASK.replace("Search", "Find"))));
+    model_reply(&mut a, Ok(SEARCH_TASK.replace("Search", "Find")));
     assert_eq!(a.ui.revision, 2);
     assert_eq!(a.ui.layout.panel.as_ref().unwrap().title, "Find");
     assert_eq!(a.ui.answer("term"), Some(Answer::Text("draft".into())));
@@ -1009,7 +1017,7 @@ fn delayed_dismissal_is_reviewed_without_stealing_input() -> Result<()> {
     let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Close search")?;
     press(&mut a, Key::Named(NamedKey::Tab));
     press(&mut a, Key::Character("draft".into()));
-    a.input(Input::Reply(Ok("@drop assistant;".into())));
+    model_reply(&mut a, Ok("@drop assistant;".into()));
     assert!(a.ui.has_offer());
     assert_eq!(a.ui.revision, 1);
     press(&mut a, Key::Character("s".into()));
@@ -1044,7 +1052,7 @@ fn delayed_dismissal_is_reviewed_without_stealing_input() -> Result<()> {
     assert_eq!(a.ui.answer("term"), Some(Answer::Text("drafts".into())));
     // A subsequent, explicit acceptance retires the old task and its IDs.
     let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Close search")?;
-    a.input(Input::Reply(Ok("@drop assistant;".into())));
+    model_reply(&mut a, Ok("@drop assistant;".into()));
     click(&mut a, &mut c, |x| matches!(x, Action::Ask));
     click(&mut a, &mut c, |x| matches!(x, Action::AcceptChange));
     assert_eq!(a.ui.revision, 2);
@@ -1069,14 +1077,14 @@ fn changed_layers_retire_a_pending_offer_and_invalid_replies_are_atomic() -> Res
     press(&mut a, Key::Named(NamedKey::Tab));
     press(&mut a, Key::Character("fern".into()));
     let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Rename")?;
-    a.input(Input::Reply(Ok(SEARCH_TASK.replace("filter", "delete"))));
+    model_reply(&mut a, Ok(SEARCH_TASK.replace("filter", "delete")));
     assert!(!a.notice.is_empty());
     assert_eq!(a.ui.revision, 1);
     assert!(!a.ui.has_offer());
     assert_eq!(a.ui.assistant_source(), Some(SEARCH_TASK));
     assert_eq!(a.ui.forms.focused_id(), Some("term"));
     let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Close it")?;
-    a.input(Input::Reply(Ok("@drop assistant;".into())));
+    model_reply(&mut a, Ok("@drop assistant;".into()));
     a.perform(Action::Ask)?;
     assert!(matches!(a.overlay, Overlay::Review));
     a.input(Input::Patch(
@@ -1087,7 +1095,7 @@ fn changed_layers_retire_a_pending_offer_and_invalid_replies_are_atomic() -> Res
     a.ui.accept_change();
     assert_eq!(a.ui.layers(), "base → assistant → local");
     let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Update title")?;
-    a.input(Input::Reply(Ok(SEARCH_TASK.replace("Search", "Find"))));
+    model_reply(&mut a, Ok(SEARCH_TASK.replace("Search", "Find")));
     assert_eq!(a.ui.revision, 3);
     assert_eq!(
         a.ui.answer("term"),
@@ -1114,7 +1122,7 @@ fn local_and_generated_caption_changes_keep_the_current_results_page() -> Result
     let _ = a
         .assistant
         .request(&a.ui, sheet::GUIDE, "Rename the title")?;
-    a.input(Input::Reply(Ok(images.replace("Images", "Photos"))));
+    model_reply(&mut a, Ok(images.replace("Images", "Photos")));
     assert_eq!(a.ui.forms.page(), 1);
     a.patch("@drop local;")?;
     a.perform(Action::Dismiss)?;
@@ -1210,5 +1218,64 @@ fn a_visible_image_survives_resize_and_changes_in_overflow_mode() -> Result<()> 
     a.patch("@layer short { #matches { limit: 1; } }")?;
     assert_ne!(rows(&mut a, 360., 480.)[0], reading);
     assert_eq!(a.ui.forms.page(), 0);
+    Ok(())
+}
+
+mod reads;
+
+#[test]
+fn accessible_actions_use_node_identity_even_for_coincident_bounds() {
+    use folio_ui::accesskit::{Action as Request, ActionRequest, TreeId};
+    let mut a = app();
+    let area = folio_ui::rect(1., 1., 60., 60.);
+    let first = folio_ui::node_id();
+    a.hits.bind(first, area, Action::Zoom(1));
+    a.hits.bind(folio_ui::node_id(), area, Action::Zoom(4));
+    let click = || {
+        Input::Access(ActionRequest {
+            target_tree: TreeId::ROOT,
+            target_node: first,
+            action: Request::Click,
+            data: None,
+        })
+    };
+    a.input(click());
+    assert_eq!(a.data.zoom, 1);
+    assert!(matches!(a.input(click()), Command::Ignore));
+}
+
+#[test]
+fn repeated_list_occurrences_are_distinct_and_retire_with_the_layer() -> Result<()> {
+    let mut a = app();
+    a.data.selection = None;
+    let layer = r#"@layer copies {
+      @create panel#p in #workspace {
+        title: "Two lists";
+        list#one {items:$entries; limit:1;}
+        list#two {items:$entries; limit:1;}
+      }
+    }"#;
+    a.patch(layer)?;
+    let mut c = Canvas::default();
+    let mut ids = |a: &mut Files| {
+        c.clear();
+        a.draw(&mut c, 1280., 800.);
+        c.access
+            .tree("Files", folio_ui::rect(0., 0., 1280., 800.), 1.)
+            .nodes
+            .into_iter()
+            .filter_map(|(id, n)| {
+                n.label()
+                    .is_some_and(|s| s.starts_with("Assets,"))
+                    .then_some(id)
+            })
+            .collect::<std::collections::HashSet<_>>()
+    };
+    let old = ids(&mut a);
+    assert_eq!(old.len(), 3);
+    a.patch(r#"@layer style { #p { title: "Updated"; } }"#)?;
+    assert_eq!(old, ids(&mut a));
+    a.ui.transaction(&["@drop style;", "@drop copies;", layer])?;
+    assert_eq!(old.intersection(&ids(&mut a)).count(), 1);
     Ok(())
 }

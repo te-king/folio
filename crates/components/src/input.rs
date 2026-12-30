@@ -29,7 +29,6 @@ pub enum Route<A, I> {
     Key(Key),
     Scroll(f64),
     Patch(String),
-    Reply(Result<String>),
     Redraw,
     Ignore,
 }
@@ -75,7 +74,7 @@ impl<A> HitMap<A> {
     pub fn iter(&self) -> std::slice::Iter<'_, (Rect, A)> {
         self.hits.iter()
     }
-    pub fn finish(&mut self, command: Command) -> Command {
+    pub fn finish<M>(&mut self, command: Command<M>) -> Command<M> {
         if command.requests_redraw() {
             self.clear();
         }
@@ -144,7 +143,6 @@ impl<A: Copy> HitMap<A> {
             Input::Scroll(pos, rows) if ui.forms.scroll_at(pos, rows) => Route::Redraw,
             Input::Scroll(_, rows) => Route::Scroll(rows),
             Input::Patch(source) => Route::Patch(source),
-            Input::Reply(reply) => Route::Reply(reply),
         }
     }
 }

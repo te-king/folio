@@ -88,7 +88,7 @@ pub enum WindowAction {
     Minimize,
 }
 impl WindowAction {
-    pub fn command(self) -> Command {
+    pub fn command<M>(self) -> Command<M> {
         match self {
             Self::Drag => Command::Drag,
             Self::Close => Command::Close,
@@ -569,13 +569,15 @@ pub fn assistant<A: Copy>(
     )
 }
 
-pub fn status<A>(u: &mut Ui<A>, screen: Rect, pending: bool, notice: &str) {
+pub fn status<A>(u: &mut Ui<A>, screen: Rect, pending: Option<&str>, notice: &str) {
     let w = screen.width();
-    if pending {
+    if let Some(activity) = pending
+        && notice.is_empty()
+    {
         let b = rect(w / 2. - 112., 10., 224., 33.);
-        u.c.access.status("Waiting for local model", b);
+        u.c.access.status(activity, b);
         u.c.fill(b, 16., rgb(INK));
-        u.centered(b, "Waiting for local model…", 13, true, WHITE)
+        u.centered(b, activity, 13, true, WHITE)
     }
     if !notice.is_empty() {
         let banner = rect(w * 0.08, 10., w * 0.84, 40.);

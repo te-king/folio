@@ -79,6 +79,9 @@ pub struct Launch {
     stream: bool,
 }
 impl Launch {
+    pub fn interactive(&self) -> bool {
+        !self.once && self.snapshot.is_none()
+    }
     pub fn parse<A: Parser>(base: &str, presets: &[Preset]) -> Result<(Self, A)> {
         let matches = command::<A>(presets).get_matches();
         let app = A::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
