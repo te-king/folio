@@ -1,5 +1,5 @@
 //! Two read-only providers. All disk access starts at an explicitly supplied
-//! directory descriptor. Paths never come from FIS or from the model.
+//! directory descriptor. Paths never come from generated HTML.
 use anyhow::{Context, Result, ensure};
 use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, ResolveFlags};
 use std::{
@@ -34,7 +34,7 @@ impl Kind {
             .as_str()
         {
             "jpg" | "jpeg" | "png" => Self::Image,
-            "md" | "txt" | "rs" | "toml" | "csv" | "json" | "fis" | "log" => Self::Text,
+            "md" | "txt" | "rs" | "toml" | "csv" | "json" | "html" | "css" | "log" => Self::Text,
             "pdf" => Self::Pdf,
             _ => Self::Other,
         }
@@ -250,5 +250,25 @@ impl Source {
         }
         ensure!(bytes.len() <= max, "File too large for preview");
         Ok(bytes)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn paths_are_confined_and_previews_bounded() -> Result<()> {
+        use std::{fs, os::unix::fs::symlink};
+        let dir = std::env::temp_dir().join(format!("folio-html-store-{}", std::process::id()));
+        fs::create_dir(&dir)?;
+        fs::write(dir.join("sample.txt"), b"hello")?;
+        symlink("sample.txt", dir.join("link"))?;
+        let s = Source::disk(&dir)?;
+        assert!(s.entries(Path::new("..")).is_err());
+        assert_eq!(s.entries(Path::new(""))?.len(), 1);
+        assert!(s.read(Path::new("link"), 10).is_err());
+        assert!(s.read(Path::new("sample.txt"), 4).is_err());
+        assert_eq!(s.read(Path::new("sample.txt"), 5)?, b"hello");
+        fs::remove_dir_all(dir)?;
+        Ok(())
     }
 }

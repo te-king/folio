@@ -1,29 +1,7 @@
 //! The oracle is independent of the prompts and the replay data. Only the
 //! prompt, previous accepted source and production guide reach the model.
-use folio_calendar_profile as cal;
-use folio_files_profile as files;
-use folio_runtime::Schema;
 use serde::Serialize;
-
-pub const VERSION: &str = "folio-v1";
-
-pub trait Profile: Schema<Feed: std::fmt::Debug> {
-    const BASE: &'static str;
-    fn highlight(body: &Self::Body) -> Option<Self::Feed>;
-}
-impl Profile for files::FilesSchema {
-    const BASE: &'static str = files::BASE;
-    fn highlight(body: &Self::Body) -> Option<Self::Feed> {
-        *body
-    }
-}
-impl Profile for cal::CalendarSchema {
-    const BASE: &'static str = cal::BASE;
-    fn highlight(body: &Self::Body) -> Option<Self::Feed> {
-        body.highlight.then_some(cal::Feed::Gaps)
-    }
-}
-
+pub const VERSION: &str = "folio-html-v1";
 #[derive(Clone, Copy, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum App {
@@ -31,6 +9,14 @@ pub enum App {
     Files,
 }
 
+impl From<App> for folio_html::App {
+    fn from(app: App) -> Self {
+        match app {
+            App::Calendar => Self::Calendar,
+            App::Files => Self::Files,
+        }
+    }
+}
 pub struct Scenario {
     pub id: &'static str,
     pub app: App,
@@ -40,13 +26,10 @@ pub struct Scenario {
 pub struct Turn {
     pub prompt: &'static str,
     pub goal: Goal,
-    /// Synthetic edit made after the request starts but before resolution.
-    pub type_into: Option<&'static str>,
 }
 pub enum Goal {
     Show(Panel),
     Dismiss,
-    ReviewDismissal,
     Unsupported,
 }
 
@@ -66,20 +49,11 @@ pub struct Form {
 }
 
 fn ask(prompt: &'static str, goal: Goal) -> Turn {
-    Turn {
-        prompt,
-        goal,
-        type_into: None,
-    }
+    Turn { prompt, goal }
 }
 fn show(prompt: &'static str, spec: Panel) -> Turn {
     ask(prompt, Goal::Show(spec))
 }
-fn editing(mut turn: Turn, field: &'static str) -> Turn {
-    turn.type_into = Some(field);
-    turn
-}
-
 pub fn scenarios() -> Vec<Scenario> {
     use App::*;
     use Goal::*;
@@ -151,17 +125,14 @@ pub fn scenarios() -> Vec<Scenario> {
                         ..Panel::default()
                     },
                 ),
-                editing(
-                    show(
-                        "Rename the Search button to Find. Keep the same form and my text.",
-                        Panel {
-                            form: Some(search("Find")),
-                            ..Panel::default()
-                        },
-                    ),
-                    "query",
+                show(
+                    "Rename the Search button to Find. Keep the same form and my text.",
+                    Panel {
+                        form: Some(search("Find")),
+                        ..Panel::default()
+                    },
                 ),
-                ask("Close this panel.", ReviewDismissal),
+                ask("Close this panel.", Dismiss),
             ],
         },
         Scenario {
@@ -201,7 +172,7 @@ pub fn scenarios() -> Vec<Scenario> {
             turns: vec![show(
                 "Show my next two scheduled events as a list without a count.",
                 Panel {
-                    list: Some(("visibleEvents", 2)),
+                    list: Some(("events", 2)),
                     ..Panel::default()
                 },
             )],
@@ -218,15 +189,12 @@ pub fn scenarios() -> Vec<Scenario> {
                         ..Panel::default()
                     },
                 ),
-                editing(
-                    show(
-                        "Remove the suggestions but keep my draft form unchanged.",
-                        Panel {
-                            form: Some(draft()),
-                            ..Panel::default()
-                        },
-                    ),
-                    "title",
+                show(
+                    "Remove the suggestions but keep my draft form unchanged.",
+                    Panel {
+                        form: Some(draft()),
+                        ..Panel::default()
+                    },
                 ),
             ],
         },

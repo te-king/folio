@@ -1,4 +1,0 @@
-@layer compact {
-  @remove #total;
-  #matches { limit: 2; }
-}

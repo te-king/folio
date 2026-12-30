@@ -1,4 +1,0 @@
-@layer compact {
-  @remove #total;
-  #slots { limit: 2; }
-}

@@ -1,0 +1,32 @@
+[package]
+name = "folio-desktop"
+default-run = "folio"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["system-fonts", "svg", "accessibility", "custom-widget"] }
+blitz-html = "=0.3.0-beta.8"
+blitz-traits = { version = "=0.3.0-beta.8", features = ["data-uri"] }
+blitz-paint = { version = "=0.3.0-beta.8", features = ["custom-widget"] }
+blitz-shell = { version = "=0.3.0-beta.8", default-features = false, features = ["winit", "accessibility", "custom-widget"] }
+anyrender = "0.16.0"
+anyrender_vello_cpu = "0.20.0"
+anyrender_vello = "0.17.0"
+image = { version = "0.25.9", default-features = false, features = ["png", "jpeg"] }
+clap.workspace = true
+anyhow.workspace = true
+jiff.workspace = true
+maud.workspace = true
+folio-html.workspace = true
+folio-ollama.workspace = true
+folio-calendar = { path = "../calendar" }
+folio-files = { path = "../files" }
+winit = "=0.31.0-beta.5"
+# Load the system font library at runtime on Linux.
+fontique = { version = "0.14", features = ["fontconfig-dlopen"] }
+kurbo = "0.13"
+peniko = "0.6"
+futures-util = "0.3"
+keyboard-types = "0.8"

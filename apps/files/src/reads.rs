@@ -2,7 +2,6 @@
 //! completion, keep only the newest waiting request. This bounds both work
 //! and the number of complete directory listings waiting on the event loop.
 use crate::{
-    Message,
     model::{EntryId, Navigation},
     storage::{Entry, Source},
 };
@@ -62,11 +61,11 @@ pub struct Reads {
     waiting: Option<Job>,
 }
 impl Reads {
-    pub fn start(&mut self, source: Source, send: Box<dyn Fn(Message) -> bool + Send>) {
+    pub fn start(&mut self, source: Source, send: Box<dyn Fn(Completion) -> bool + Send>) {
         let (tx, jobs) = mpsc::sync_channel::<Job>(1);
         std::thread::spawn(move || {
             for job in jobs {
-                if !send(Message::Disk(job.run(&source))) {
+                if !send(job.run(&source)) {
                     break;
                 }
             }

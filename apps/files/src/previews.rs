@@ -1,7 +1,7 @@
 //! Decode only visible thumbnails. The live client uses a bounded worker queue.
 //! One-shot rendering has no event loop and resolves previews synchronously.
 use crate::storage::Source;
-use folio_ui::Bitmap;
+use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
     collections::HashMap,
     io::Cursor,
@@ -9,7 +9,7 @@ use std::{
     sync::mpsc::{self, Receiver, SyncSender},
 };
 
-fn decode(source: &Source, path: &Path) -> Option<Bitmap> {
+fn decode(source: &Source, path: &Path) -> Option<String> {
     let bytes = source.read(path, 16 * 1024 * 1024).ok()?;
     let mut reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
@@ -25,19 +25,24 @@ fn decode(source: &Source, path: &Path) -> Option<Bitmap> {
     } else {
         image
     };
-    Bitmap::new(image.width(), image.height(), image.into_rgba8().into_raw())
+    let mut out = Cursor::new(Vec::new());
+    image.write_to(&mut out, image::ImageFormat::Png).ok()?;
+    Some(format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(out.into_inner())
+    ))
 }
 
 type Request = (u64, PathBuf);
 struct Worker {
     send: SyncSender<Request>,
-    recv: Receiver<(Request, Option<Bitmap>)>,
+    recv: Receiver<(Request, Option<String>)>,
 }
 #[derive(Default)]
 pub struct Previews {
     worker: Option<Worker>,
     generation: u64,
-    cache: HashMap<PathBuf, Option<Bitmap>>,
+    cache: HashMap<PathBuf, Option<String>>,
     pending: std::collections::HashSet<PathBuf>,
 }
 impl Previews {
@@ -77,7 +82,7 @@ impl Previews {
             }
         }
     }
-    pub fn get(&mut self, source: &Source, path: &Path) -> Option<&Bitmap> {
+    pub fn get(&mut self, source: &Source, path: &Path) -> Option<&String> {
         if !self.cache.contains_key(path) && !self.pending.contains(path) {
             if let Some(worker) = &self.worker {
                 if worker.send.try_send((self.generation, path.into())).is_ok() {

@@ -5,7 +5,22 @@ pub use jiff::civil::Date;
 pub const FIRST: u8 = 9;
 pub const END: u8 = 17;
 
-pub use folio_calendar_profile::View;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum View {
+    Day,
+    Week,
+    Month,
+}
+impl View {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Day => "Day",
+            Self::Week => "Week",
+            Self::Month => "Month",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Work,
@@ -146,6 +161,25 @@ impl Calendar {
     pub fn matches(&self, e: &Event) -> bool {
         self.query.is_empty() || e.title.to_lowercase().contains(&self.query.to_lowercase())
     }
+    pub fn is_free(&self, slot: Slot) -> bool {
+        !self.events.iter().any(|e| e.slot.overlaps(slot))
+    }
+    pub fn next_free_hour(&self) -> Option<Slot> {
+        let days = self.days();
+        let split = days.partition_point(|&day| day < self.date);
+        days[split..]
+            .iter()
+            .chain(&days[..split])
+            .find_map(|&date| {
+                (FIRST..END)
+                    .map(|hour| Slot {
+                        date,
+                        hour,
+                        duration: 1,
+                    })
+                    .find(|s| self.is_free(*s))
+            })
+    }
     pub fn gaps(&self) -> Vec<Slot> {
         let mut free = vec![];
         for date in self.days() {
@@ -160,7 +194,7 @@ impl Calendar {
                     duration: 2,
                 };
                 // Visibility controls drawing only. A hidden meeting still blocks time.
-                if self.events.iter().any(|e| e.slot.overlaps(slot)) {
+                if !self.is_free(slot) {
                     hour += 1
                 } else {
                     free.push(slot);
@@ -178,7 +212,7 @@ impl Calendar {
             "Outside calendar hours"
         );
         ensure!(
-            !self.events.iter().any(|e| e.slot.overlaps(s)),
+            self.is_free(s),
             "Time already booked, including hidden calendars"
         );
         self.visible[event.group as usize] = true;
@@ -189,5 +223,33 @@ impl Calendar {
         }
         self.events.push(event);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn hidden_appointments_still_block_gaps_and_bookings() {
+        let mut c = Calendar::example("2026-05-13".parse().unwrap());
+        let slot = c.events[2].slot;
+        assert!(!c.visible[Group::Studio as usize]);
+        assert_eq!(c.gaps().len(), 17);
+        assert!(c.gaps().iter().all(|s| !s.overlaps(slot)));
+        assert!(
+            c.add(Event::new("Overlap".into(), Group::Work, slot))
+                .is_err()
+        );
+        let gap = c.gaps()[0];
+        c.add(Event::new("Read".into(), Group::Work, gap)).unwrap();
+        assert!(!c.gaps().contains(&gap));
+    }
+    #[test]
+    fn end_of_range_navigation_is_bounded() {
+        let mut c = Calendar::example("9999-12-31".parse().unwrap());
+        c.view = View::Month;
+        c.navigate(1);
+        assert_eq!(c.date, c.today);
+        assert_eq!(c.days().last(), Some(&c.today));
     }
 }

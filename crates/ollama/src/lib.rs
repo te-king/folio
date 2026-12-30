@@ -1,7 +1,7 @@
 //! The desktop and the headless evaluator send identical, bounded requests.
 //! Only the approved guide, previous generated source and prompt go on the wire.
 use anyhow::{Context, Result, ensure};
-use folio_model::Instructions;
+use folio_html::Instructions;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
@@ -75,7 +75,7 @@ fn request_at(
 mod tests {
     use super::*;
     use serde_json::Value;
-    const RESPONSE: &str = "@drop assistant;";
+    const RESPONSE: &str = "<aside hidden></aside>";
     #[test]
     #[ignore = "requires local loopback socket"]
     fn loopback_protocol() -> Result<()> {
@@ -121,7 +121,7 @@ mod tests {
                     "Current panel definition: none\nRequest: My next two events"
                 );
                 let system = payload["system"].as_str().unwrap();
-                assert_eq!(system, "FIS test");
+                assert_eq!(system, "HTML test");
                 assert_eq!(payload.get("format"), expected.as_ref());
                 let body =
                     json!({"response":RESPONSE,"done":true,"eval_count":11, "total_duration":42})
@@ -134,7 +134,7 @@ mod tests {
                 "My next two events",
                 "none",
                 &Instructions {
-                    system: "FIS test".into(),
+                    system: "HTML test".into(),
                     format,
                 },
             )?;

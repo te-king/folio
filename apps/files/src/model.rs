@@ -1,6 +1,18 @@
 use crate::storage::{Entry, Kind, Source, display};
 use anyhow::{Context, Result};
-use folio_files_profile::{Feed, Place, View};
+pub use folio_html::FileFeed as Feed;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Grid,
+    List,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Recents,
+    Home,
+    Documents,
+    Downloads,
+}
 use std::{
     cell::OnceCell,
     cmp::Reverse,
@@ -8,7 +20,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MAX_ROWS: usize = folio_components::MAX_LIST_ROWS as usize;
+const MAX_ROWS: usize = folio_html::MAX_ROWS;
 
 /// A panel needs a count and a bounded prefix. Only the main collection
 /// needs random access to the entire filtered set.

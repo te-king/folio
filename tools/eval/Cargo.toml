@@ -6,13 +6,9 @@ rust-version.workspace = true
 publish = false
 
 [dependencies]
-folio-model.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-folio-fis.workspace = true
-folio-runtime.workspace = true
 folio-ollama.workspace = true
-folio-calendar-profile = { path = "../../apps/calendar/profile" }
-folio-files-profile = { path = "../../apps/files/profile" }
+folio-html.workspace = true

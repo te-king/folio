@@ -1,5 +1,0 @@
-@layer largest {
-  @create panel#sizes in #workspace { title: "Largest files"; }
-  @create metric#filesCount in #sizes { label: "Files"; singular: "File"; value: count($largest); }
-  @create list#ranked in #sizes { items: $largest; limit: 5; }
-}

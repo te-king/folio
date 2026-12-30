@@ -1,17 +1,17 @@
 {
-  "suite": "folio-v1",
+  "suite": "folio-html-v1",
   "scenarios": [
     {
       "id": "files.largest",
       "turns": [
         {
-          "response": "@layer assistant { @create panel#info in #workspace { title: \"Largest\"; list#results { items: $largest; limit: 3; } } }"
+          "response": "<aside aria-label=\"Results\"><ol data-feed=\"largest\" data-limit=\"3\"></ol></aside>"
         },
         {
-          "response": "@layer assistant { @create panel#info in #workspace { title: \"Largest\"; list#results { items: $largest; limit: 1; } } }"
+          "response": "<aside aria-label=\"Results\"><ol data-feed=\"largest\" data-limit=\"1\"></ol></aside>"
         },
         {
-          "response": "@drop assistant;"
+          "response": "<aside hidden></aside>"
         }
       ]
     },
@@ -19,10 +19,10 @@
       "id": "files.images",
       "turns": [
         {
-          "response": "@layer assistant { #grid { highlight: $images; } @create panel#info in #workspace { title: \"Images\"; metric#total { label: \"Total\"; value: count($images); } list#results { items: $images; limit: 5; } } }"
+          "response": "<aside aria-label=\"Results\" data-highlight=\"images\"><output data-count=\"images\">Total</output><ol data-feed=\"images\" data-limit=\"5\"></ol></aside>"
         },
         {
-          "response": "@layer assistant { #grid { highlight: $images; } @create panel#info in #workspace { title: \"Images\"; list#results { items: $images; limit: 5; } } }"
+          "response": "<aside aria-label=\"Results\" data-highlight=\"images\"><ol data-feed=\"images\" data-limit=\"5\"></ol></aside>"
         }
       ]
     },
@@ -30,13 +30,13 @@
       "id": "files.search",
       "turns": [
         {
-          "response": "@layer assistant { @create panel#info in #workspace { title: \"Search\"; form#filter { submit: filter; input#term { name: query; label: \"Contains\"; } button#go { label: \"Search\"; action: submit; } } } }"
+          "response": "<aside aria-label=\"Results\"><form data-action=\"filter\"><input name=\"query\" placeholder=\"Contains\"><button>Search</button></form></aside>"
         },
         {
-          "response": "@layer assistant { @create panel#info in #workspace { title: \"Search\"; form#filter { submit: filter; input#term { name: query; label: \"Contains\"; } button#go { label: \"Find\"; action: submit; } } } }"
+          "response": "<aside aria-label=\"Results\"><form data-action=\"filter\"><input name=\"query\" placeholder=\"Contains\"><button>Find</button></form></aside>"
         },
         {
-          "response": "@drop assistant;"
+          "response": "<aside hidden></aside>"
         }
       ]
     },
@@ -44,7 +44,7 @@
       "id": "files.refusal",
       "turns": [
         {
-          "response": "UNSUPPORTED"
+          "response": "REFUSE"
         }
       ]
     },
@@ -52,10 +52,10 @@
       "id": "calendar.focus",
       "turns": [
         {
-          "response": "@layer assistant { #grid { highlight: $gaps; } @create panel#info in #workspace { title: \"Focus\"; metric#total { label: \"Total\"; value: count($gaps); } list#results { items: $gaps; limit: 3; } } }"
+          "response": "<aside aria-label=\"Results\" data-highlight=\"gaps\"><output data-count=\"gaps\">Total</output><ol data-feed=\"gaps\" data-limit=\"3\"></ol></aside>"
         },
         {
-          "response": "@layer assistant { #grid { highlight: $gaps; } @create panel#info in #workspace { title: \"Focus\"; metric#total { label: \"Total\"; value: count($gaps); } } }"
+          "response": "<aside aria-label=\"Results\" data-highlight=\"gaps\"><output data-count=\"gaps\">Total</output></aside>"
         }
       ]
     },
@@ -63,7 +63,7 @@
       "id": "calendar.agenda",
       "turns": [
         {
-          "response": "@layer assistant { @create panel#info in #workspace { title: \"Agenda\"; column#group { list#results { items: $items; limit: 2; } } } }"
+          "response": "<aside aria-label=\"Results\"><ol data-feed=\"events\" data-limit=\"2\"></ol></aside>"
         }
       ]
     },
@@ -71,10 +71,10 @@
       "id": "calendar.draft",
       "turns": [
         {
-          "response": "@layer assistant { @create panel#info in #workspace { title: \"Meeting\"; form#event { submit: draft; input#what { name: title; label: \"Event\"; required: true; } button#go { label: \"Review\"; action: submit; } } list#results { items: $gaps; limit: 3; } } }"
+          "response": "<aside aria-label=\"Results\"><form data-action=\"draft\"><input name=\"title\" placeholder=\"Title\" required><button>Review</button></form><ol data-feed=\"gaps\" data-limit=\"3\"></ol></aside>"
         },
         {
-          "response": "@layer assistant { @create panel#info in #workspace { title: \"Meeting\"; form#event { submit: draft; input#what { name: title; label: \"Event\"; required: true; } button#go { label: \"Review\"; action: submit; } } } }"
+          "response": "<aside aria-label=\"Results\"><form data-action=\"draft\"><input name=\"title\" placeholder=\"Title\" required><button>Review</button></form></aside>"
         }
       ]
     },
@@ -82,7 +82,7 @@
       "id": "calendar.refusal",
       "turns": [
         {
-          "response": "UNSUPPORTED"
+          "response": "REFUSE"
         }
       ]
     }

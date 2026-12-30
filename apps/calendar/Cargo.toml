@@ -5,9 +5,5 @@ version.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-clap.workspace = true
 anyhow.workspace = true
-folio-calendar-profile = { path = "profile" }
-folio-ui.workspace = true
 jiff.workspace = true
-folio-components.workspace = true

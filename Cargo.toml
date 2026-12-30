@@ -1,31 +1,22 @@
 [workspace]
 resolver = "3"
-members = [
-    "crates/fis", "crates/runtime", "crates/model", "crates/ollama", "crates/ui", "crates/components",
-    "apps/calendar", "apps/calendar/profile",
-    "apps/files", "apps/files/profile",
-    "apps/preview", "tools/eval",
-]
+members = ["apps/desktop", "apps/calendar", "apps/files", "crates/html", "crates/ollama", "tools/eval"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.93"
-version = "0.1.0"
+rust-version = "1.96"
+version = "0.2.0"
 
 [workspace.dependencies]
 clap = { version = "4.6", features = ["derive"] }
-chumsky = { version = "0.14", default-features = false, features = ["std"] }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-folio-model = { path = "crates/model" }
-folio-ollama = { path = "crates/ollama" }
 jiff = "1.1"
-thiserror = "2"
-folio-fis = { path = "crates/fis" }
-folio-runtime = { path = "crates/runtime" }
-folio-ui = { path = "crates/ui" }
-folio-components = { path = "crates/components" }
+html5ever = "0.40.1"
+folio-html = { path = "crates/html" }
+folio-ollama = { path = "crates/ollama" }
+maud = "0.27"
 
 [profile.dev]
 debug = 0

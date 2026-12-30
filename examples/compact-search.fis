@@ -1,6 +1,0 @@
-@layer concise {
-  #lookup.term { label: "Find"; }
-  #lookup.go { label: "Apply"; }
-  @remove #total;
-  #results { limit: 2; }
-}
