@@ -4,7 +4,18 @@ Keep the language, shared controls and native apps in one Rust workspace. Change
 
 ## Who owns the window?
 
-The desktop study draws a wallpaper, mock dock and client in a single OS window. It cannot manage other processes. In `--window` mode the client supplies its own decorations. Shared chrome reserves window controls and a drag region. Each app contributes navigation and actions. The existing Wayland compositor handles move and resize requests. A future shell would own real application switching, system status and desktop policy.
+[Calendar](../apps/calendar/src/lib.rs) and [Files](../apps/files/src/lib.rs) expose library entry points for startup and deterministic sample clients. The [client interface](../crates/components/src/client.rs) receives bounds in logical pixels and a region for transient overlays. [Shared chrome](../crates/components/src/chrome.rs) reserves the title, toolbar slot, window controls and drag region. App actions occupy the toolbar and take precedence over dragging. Each client selects its compact layout from the width of its own rectangle. Input events identify real touches independently of that width.
+
+| Host | Decorations and placement |
+| --- | --- |
+| Standalone `--window` | Client controls and edge resize requests go to the native window. |
+| Standalone `--window --system-decorations` | The system supplies the frame. The app keeps its toolbar and omits duplicate window buttons and drag targets. |
+| Default single-app preview | The preview host paints the wallpaper, shadow, illustrative dock and clock in a system-decorated window. |
+| [Shared desktop](../apps/preview/src/desktop.rs) | One host lays out both client views and paints a single dock from the running app IDs. |
+
+The two-client study uses the real views, in-memory data and local FIS actions. The inactive client contributes pixels. Its accessibility nodes and input method state stay out of the active scene. A focus change retires the old targets before the next frame. The preview binds the dock's Ask control to the foreground client's own action. A modal suppresses all dock targets. Only the foreground client can receive a presentation acknowledgement for a submitted frame.
+
+The study manages the two views inside one native window. It cannot move or switch external Wayland clients. A real shell would own global app switching, the Ask entry point and system status. The existing compositor still handles moving and resizing the native window.
 
 ## Who owns interaction?
 
@@ -20,7 +31,11 @@ Local files and stdin are trusted development inputs. A model has a narrower sco
 
 ## Using the headless runtime
 
-`folio-fis` parses and resolves a bounded sheet. [`folio-runtime`](../crates/runtime/src/lib.rs) adds the desktop profile, typed controls, local draft values and the rules for resolving model replies. Each app owns a small profile crate containing its vocabulary and FIS sources. [Calendar](../apps/calendar/profile/src/lib.rs) and [Files](../apps/files/profile/src/lib.rs) use these same profiles in production and in headless tests.
+`folio-fis` parses and resolves a bounded sheet. [`folio-runtime`](../crates/runtime/src/lib.rs) checks the resolved tree with a host-defined `Profile` before publishing a revision. Implementing `Schema` selects the desktop collection profile. It adds typed controls, local draft values and the rules for resolving model replies.
+
+The [document test host](../crates/runtime/tests/document.rs) implements `Profile` directly. Its base contains one editable document bound to a local draft. A layer can turn wrapping off and add a hint. Dropping it restores wrapping and removes the hint. Attempts to change the binding or add a button reject the whole transaction. No sidebar, collection, feeds or model permissions are required. This is a headless test, and the document vocabulary is local to that test. Both profiles use the same transaction code in the existing runtime crate.
+
+Each app owns a small profile crate containing its vocabulary and FIS sources. [Calendar](../apps/calendar/profile/src/lib.rs) and [Files](../apps/files/profile/src/lib.rs) use these same profiles in production and in headless tests.
 
 A tool can check a complete model response against a real app without a window, HTTP client or running model. In a Rust crate depending on `folio-runtime`, `folio-files-profile` and `anyhow`, the following function returns the kind of change that a proposed definition would make to a fresh Files window.
 
@@ -39,6 +54,7 @@ For an ongoing session, keep the accepted snapshot and its local `Drafts`. `Runt
 For asynchronous model requests, use `begin_request` and `resolve` with the current draft stamp. Both clients use [the same adapter](../crates/components/src/agent.rs). It holds a destructive offer for explicit review while the old snapshot stays live. Publishing a transition reconciles drafts, the active Parley editor, AccessKit IDs, scroll position and retained layout. A subsequent commit also retires any pending offer. See [task lifetime rules](FIS.md#refining-a-task).
 
 ```sh
+cargo test --locked -p folio-runtime --test document
 cargo test --locked -p folio-calendar-profile -p folio-files-profile
 cargo tree --locked -p folio-files-profile --edges normal
 ```

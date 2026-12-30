@@ -2,18 +2,19 @@
 
 Calendar and Files are native Rust clients for Linux. Both render Folio Interface Sheets (FIS) with Vello and accept reversible UI layers while running.
 
-![Files, rendered from the built-in Spring launch folder](previews/files.png)
+![Calendar and Files in one interactive desktop preview](previews/desktop.png)
 
-[Image highlights](previews/files-images.png) · [Largest files](previews/files-list.png) · [Narrow layout](previews/files-narrow.png) · [Calendar](previews/calendar.png)
+[Files](previews/files.png) · [Image highlights](previews/files-images.png) · [Largest files](previews/files-list.png) · [Narrow layout](previews/files-narrow.png) · [Calendar](previews/calendar.png)
 
 [Design direction](docs/Design.md) · [Architecture](docs/Architecture.md) · [Contributing and licence status](CONTRIBUTING.md)
 
 ## Run
 
-The prebuilt archive targets x86-64 Linux with glibc 2.39 or newer. Extract it, enter the directory and run `./folio-files` or `./folio-calendar`. Both use system fonts, Fontconfig and a compute-capable Vulkan driver. Mesa lavapipe can render in software. A live window uses Wayland or X11. A snapshot only needs a graphics driver. To build both clients from source, use Rust 1.93 or later, Cargo and a C linker.
+The prebuilt archive targets x86-64 Linux with glibc 2.39 or newer. Extract it, enter the directory and run `./folio-preview`, `./folio-files` or `./folio-calendar`. All three use system fonts, Fontconfig and a compute-capable Vulkan driver. Mesa lavapipe can render in software. A live window uses Wayland or X11. A snapshot only needs a graphics driver. To build both clients from source, use Rust 1.93 or later, Cargo and a C linker.
 
 ```sh
 cargo build --locked --workspace --release
+./target/release/folio-preview
 ./target/release/folio-files
 ./target/release/folio-files --window --root "$HOME/Pictures"
 ./target/release/folio-calendar --date 2026-05-13 --focus
@@ -23,7 +24,20 @@ For a development build, use `cargo run -p folio-calendar -- --form` or `cargo r
 
 Run either client with `--help` for its options and `--version` for its version. Both use [clap](https://docs.rs/clap/) with [shared launch options](crates/components/src/launch.rs). The clients apply built-in layers and each `--patch FILE` in command-line order, followed by directives from `--stdin`. For example, `folio-calendar --focus --patch apps/calendar/fis/02-compact.fis` first creates the focus panel, then edits it. Use either `--once` or `--snapshot FILE.png` for a single frame.
 
-The default desktop study shows the dock and wallpaper inside one OS window. Use `--window` for a standalone client with its own draggable title bar, edge resizing and window controls. The shell draws gradients and illustrative status indicators. Ask Folio opens local actions. The other dock icons are decorative. Narrow layouts use a horizontal navigation row and stack the auxiliary panel below the main content.
+## Try the shared desktop
+
+Run `cargo run -p folio-preview` for a live study with sample data. Select a window or its dock icon to give it focus. The coral dot marks the active app. Open **Ask Folio** to plan an event, switch to Files and open **Ask Folio** again to highlight images. Return to Calendar to resume the draft. Dismiss a modal before switching apps.
+
+When two clients no longer fit, the dock switches between them. Minimize hides a client until you select it in the dock. Maximize toggles between the available desktop and the previous layout. Close removes a client for the rest of the session. The last close exits. The two clients share one native window, so dragging a title bar moves the study as a whole. Status icons and the clock are illustrative. This fixture runs offline with a fixed date and sample folder.
+
+```sh
+./target/release/folio-preview --active files --size 1280x800
+./target/release/folio-preview --size 390x844 --snapshot narrow.png
+./target/release/folio-calendar --window --date 2026-05-13
+./target/release/folio-files --window --system-decorations
+```
+
+Running either client directly keeps the original single-app study, where the other dock icons are decorative. Use `--window` for a standalone client with a draggable title bar, edge resizing and window controls. Add `--system-decorations` to request those from the window system instead. **Space** opens local actions outside an editor. A narrow client uses horizontal navigation and stacks the auxiliary panel below its main content.
 
 ## Interactive FIS panels
 
@@ -199,13 +213,14 @@ The app sends the prompt, a fixed FIS guide and the previous assistant definitio
 
 ## Architecture and verification
 
-Test both real FIS profiles without compiling the GUI, model transport or CLI with `cargo test --locked -p folio-calendar-profile -p folio-files-profile`. See [using the headless runtime](docs/Architecture.md#using-the-headless-runtime).
+Test both real FIS profiles without compiling the GUI, model transport or CLI with `cargo test --locked -p folio-calendar-profile -p folio-files-profile`. The [document test host](crates/runtime/tests/document.rs) exercises a smaller profile with `cargo test --locked -p folio-runtime --test document`. See [using the headless runtime](docs/Architecture.md#using-the-headless-runtime).
 
 - `crates/fis` frames complete directives and uses [Chumsky](https://docs.rs/chumsky/) for both [tokenisation](crates/fis/src/parse/lexer.rs) and [grammar](crates/fis/src/parse.rs). It also handles bounded component expansion, ordered layer resolution and immutable candidate snapshots. See [syntax diagnostics](docs/FIS.md#syntax-diagnostics) for error locations and recovery.
 - `crates/ui` owns the winit host, Vello/wgpu rendering, Parley text editing and shaping, Taffy Flexbox layout, the AccessKit adapter and PNG readback.
 - [`crates/runtime`](crates/runtime/src/lib.rs) compiles typed layouts and validates transactions without a windowing, rendering, CLI or HTTP dependency.
-- [`crates/components`](crates/components/src/interface.rs) publishes validated transactions and reconciles the live view. It shares the window frame, toolbar slot, dock, responsive workspace, panel renderer, model adapter and launch options.
-- [Calendar](apps/calendar/profile/src/lib.rs) and [Files](apps/files/profile/src/lib.rs) implement `Schema`. A new client supplies its navigation binding, toolbar actions, sidebar, primary content, feed types and action signatures. The client converts each requested feed to `FeedData` with a typed row action. The shared renderer resolves each feed once per panel and counts before applying list limits. [Form state](crates/components/src/forms.rs) tracks drafts by layer and control ID. Both clients accept `--base FILE` and repeated `--patch FILE` arguments.
+- [`crates/components`](crates/components/src/interface.rs) publishes validated transactions and reconciles the live view. It shares the window frame, toolbar slot, responsive workspace, panel renderer, model adapter and launch options.
+- [The desktop study](apps/preview/src/desktop.rs) composes the two client libraries with the [preview renderer](crates/components/src/preview.rs). Run `cargo test --locked -p folio-preview` to exercise focus, window actions and the shared dock.
+- [Calendar](apps/calendar/profile/src/lib.rs) and [Files](apps/files/profile/src/lib.rs) implement `Schema`. A new desktop collection supplies its navigation binding, toolbar actions, sidebar, primary content, feed types and action signatures. The client converts each requested feed to `FeedData` with a typed row action. The shared renderer resolves each feed once per panel and counts before applying list limits. [Form state](crates/components/src/forms.rs) tracks drafts by layer and control ID. Both clients accept `--base FILE` and repeated `--patch FILE` arguments.
 - The renderer reuses keyed panel nodes and cached text measurements. Files shares filtered results between the collection, keyboard navigation and panel feeds. See the [large folder experiment](docs/Layout.md#large-folder-experiment). It still rebuilds the Vello scene and accessibility tree on redraw. This milestone is a client prototype. See the [rendering and layout review](docs/Layout.md) for the next steps. Smithay integration, compositor blur, clipboard support, mobile packaging and hardware performance testing remain future work.
 
 ```sh
@@ -215,8 +230,9 @@ cargo test --locked --workspace
 cargo test --locked -p folio-components loopback_protocol -- --ignored
 cargo build --release --locked --workspace
 ./scripts/check-render.sh
+./target/release/folio-preview --once
 ./target/release/folio-calendar --once --window --focus
 ./target/release/folio-files --once --window --images
 ```
 
-The loopback test requires permission to bind a temporary local socket. The render script checks desktop and narrow forms, replays the shared search and sizing layers and compares the initial and restored PNGs byte for byte on the same machine. It writes to `target/render-check` and defaults to one Mesa software rasterizer worker for repeatable comparisons. Set `LP_NUM_THREADS` to override that choice. Each `--once` command presents one frame and exits. GPU rasterisation can occasionally differ by one pixel, so the tests also compare the resolved layouts independently of the GPU. Use `--snapshot output.png --size 390x844 --focus` to inspect a narrow layout. Font selection and GPU output can vary between hosts.
+The loopback test requires permission to bind a temporary local socket. The render script checks the shared desktop at both focus settings, standalone windows, desktop and narrow forms, replays the shared search and sizing layers and compares the initial and restored PNGs byte for byte on the same machine. It writes to `target/render-check` and defaults to one Mesa software rasterizer worker for repeatable comparisons. Set `LP_NUM_THREADS` to override that choice. Each `--once` command presents one frame and exits. GPU rasterisation can occasionally differ by one pixel, so the tests also compare the resolved layouts independently of the GPU. Use `--snapshot output.png --size 390x844 --focus` to inspect a narrow layout. Font selection and GPU output can vary between hosts.

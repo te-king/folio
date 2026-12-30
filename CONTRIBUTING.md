@@ -10,7 +10,7 @@ cargo clippy --workspace --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-Use `-p folio-calendar` or `-p folio-files` for a focused run. Include a regression test for changes in draft lifetime, input routing and validation. For visual changes check both a narrow and desktop layout. Describe the visible change and any assumptions about fonts or drivers.
+Use `-p folio-calendar`, `-p folio-files` or `-p folio-preview` for a focused run. Include a regression test for changes in draft lifetime, input routing and validation. For visual changes check both a narrow and desktop layout. Describe the visible change and any assumptions about fonts or drivers.
 
 ## Environment-dependent checks
 

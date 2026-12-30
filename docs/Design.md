@@ -8,7 +8,7 @@ Use screen-aligned floating windows, a soft translucent frame and an opaque work
 
 ## Floating dock
 
-[Calendar and floating dock](../previews/calendar.png) is the desktop baseline. Center one pale frosted capsule near the bottom edge with wallpaper visible on all sides. Use dark icons and two subtle dividers to separate these groups.
+[Calendar and floating dock](../previews/calendar.png) is the single-client baseline. The [two-client study](../previews/desktop.png) shows both apps and one active marker. Center one pale frosted capsule near the bottom edge with wallpaper visible on all sides. Use dark icons and two subtle dividers to separate these groups.
 
 | Position | Contents |
 | --- | --- |
