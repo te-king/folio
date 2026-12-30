@@ -122,13 +122,17 @@ def connect(pipe, process):
     raise RuntimeError("Calc did not open the private UNO pipe")
 
 
-def load(desktop, path):
+def load(desktop, path, headless):
     import uno
     url = path.resolve(strict=True).as_uri() if path else "private:factory/scalc"
     options = (
         prop(uno, "MacroExecutionMode", uno.getConstantByName("com.sun.star.document.MacroExecMode.NEVER_EXECUTE")),
         prop(uno, "UpdateDocMode", uno.getConstantByName("com.sun.star.document.UpdateDocMode.NO_UPDATE")),
     ) if path else ()
+    # A Wayland frame can be exported as soon as it appears. Build the
+    # document and selection before mapping the first native window.
+    if not headless:
+        options += (prop(uno, "Hidden", True),)
     doc = desktop.loadComponentFromURL(url, "_blank", 0, options)
     if not doc or not doc.supportsService("com.sun.star.sheet.SpreadsheetDocument"):
         raise RuntimeError("Open a Calc spreadsheet")
@@ -143,7 +147,13 @@ def load(desktop, path):
         sheet.Columns.getByIndex(1).Width = 3400
         sheet.getCellRangeByName("A1:B1").CellBackColor = 0xDBDEF7
         doc.CurrentController.select(sheet.getCellRangeByName("B2:B3"))
+        doc.CurrentController.FirstVisibleColumn = 0
+        doc.CurrentController.FirstVisibleRow = 0
         doc.setModified(False)
+    if not headless:
+        frame = doc.CurrentController.Frame
+        frame.ContainerWindow.setVisible(True)
+        frame.activate()
     return doc
 
 
@@ -178,7 +188,7 @@ def office(headless, path):
             os.close(fd)
         try:
             desktop = connect(pipe, proc)
-            doc = load(desktop, path)
+            doc = load(desktop, path, headless)
             provider = Calc(desktop, doc, demo=path is None)
             provider.process = proc
             yield provider
