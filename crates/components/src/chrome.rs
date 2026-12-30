@@ -428,7 +428,6 @@ impl<A> FeedData<A> {
 pub struct PanelControls<'a, A> {
     pub compact: Option<(bool, A)>,
     pub dismiss: A,
-    pub page: &'a mut usize,
     pub turn: fn(i32) -> A,
     pub forms: &'a mut crate::FormState,
     pub layout: &'a mut PanelLayout,
@@ -576,4 +575,62 @@ pub fn status<A>(u: &mut Ui<A>, screen: Rect, pending: bool, notice: &str) {
         u.c.fill(banner, 10., rgb(0x8e354b));
         u.centered(inset(banner, 5.), notice, 14, true, WHITE)
     }
+}
+
+/// A late destructive reply must not take keyboard or IME focus.
+pub fn review_banner<A>(u: &mut Ui<A>, screen: Rect, open: A) {
+    let area = rect(screen.center().x - 121., 8., 242., 36.);
+    u.c.access.status("Panel change ready for review", area);
+    u.chip(area, "Review proposed panel change", true, open);
+}
+
+/// Describe the validated operation using host text. The model cannot
+/// supply the confirmation labels or approve a destructive change.
+pub fn review<A: Copy, S: crate::Schema>(
+    u: &mut Ui<A>,
+    screen: Rect,
+    ui: &crate::Interface<S>,
+    keep: A,
+    accept: A,
+) {
+    let Some(offer) = &ui.offer else { return };
+    let next = offer.transition.next.layout.panel.as_ref();
+    let (title, detail, confirm) = match next {
+        Some(panel) => {
+            let detail = match panel.forms.as_slice() {
+                [] => "The new panel has no forms.".into(),
+                [form] => format!("New form action · {}", form.name),
+                forms => format!("The new panel has {} forms.", forms.len()),
+            };
+            ("Replace this panel?", detail, "Discard draft and replace")
+        }
+        None => (
+            "Close this panel?",
+            "Folio proposed closing this panel.".into(),
+            "Discard draft and close",
+        ),
+    };
+    let w = (screen.width() - 32.).min(370.);
+    let area = rect(
+        screen.center().x - w / 2.,
+        screen.center().y - 109.,
+        w,
+        218.,
+    );
+    u.begin_dialog(title, area);
+    u.hit(screen, keep);
+    u.c.fill(screen, 0., rgba(INK, 64));
+    u.c.shadow(area + Vec2::new(0., 6.), 18., 16., rgba(INK, 48));
+    u.c.fill(area, 16., rgb(WHITE));
+    let row = |top, height| rect(area.x0 + 18., area.y0 + top, w - 36., height);
+    u.text(row(12., 30.), title, 18, true, INK);
+    let summary = row(43., 24.);
+    u.c.access.label(&detail, summary);
+    u.text(summary, &detail, 13, false, SOFT);
+    let warning = row(66., 24.);
+    let message = "Your current draft would be lost.";
+    u.c.access.label(message, warning);
+    u.text(warning, message, 13, false, INK);
+    u.chip(row(104., 44.), "Keep editing", true, keep);
+    u.chip(row(156., 44.), confirm, false, accept);
 }

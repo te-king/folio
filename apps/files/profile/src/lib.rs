@@ -18,7 +18,7 @@ pub const RESTORE: &str = include_str!("../../fis/03-restore.fis");
 pub const LARGEST: &str = include_str!("../../fis/largest.fis");
 
 pub const GUIDE: &str = r#"Reply with a single complete FIS directive without Markdown.
-Return the entire replacement layer each time. Use this grammar.
+Return the entire layer each time. Use this grammar.
 @layer assistant {
   #grid { highlight: $images; }
   @create panel#info in #workspace { title: "Images"; }
@@ -136,7 +136,8 @@ impl Schema for FilesSchema {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use folio_runtime::Runtime;
+    use folio_runtime::{Runtime, assistant::Change};
+    const SEARCH: &str = include_str!("../../../../examples/assistant-search.fis");
 
     #[test]
     fn desktop_profile_requires_its_extension_targets() -> Result<()> {
@@ -153,6 +154,60 @@ mod tests {
             assert!(candidate.next.layout.panel.is_some());
         }
         assert_eq!(base.revision, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn complete_definitions_can_refine_or_start_over() -> Result<()> {
+        let base = Runtime::<FilesSchema>::new(BASE)?;
+        let created = base.propose(SEARCH)?;
+        assert_eq!(created.change, Change::Started);
+        let runtime = created.transition.next;
+        let update = runtime.propose(&SEARCH.replace("Search", "Find"))?;
+        assert_eq!(update.change, Change::Refined);
+        assert!(update.transition.retained.contains("assistant"));
+        let new = runtime.start_task(SEARCH)?;
+        assert_eq!(new.change, Change::Replaced);
+        assert!(!new.transition.retained.contains("assistant"));
+        for changed in [
+            SEARCH.replace("#lookup", "#other"),
+            SEARCH.replace("#term", "#other"),
+            SEARCH.replace("name: query;", "name: query; required: true;"),
+            SEARCH.replace(
+                "button#go",
+                "choice#mode { name: view; label: \"View\"; options: [grid, list]; } button#go",
+            ),
+        ] {
+            assert_eq!(runtime.propose(&changed)?.change, Change::Replaced);
+        }
+        let dropped = runtime.propose("@drop assistant;")?;
+        assert_eq!(dropped.change, Change::Dismissed);
+        assert!(dropped.transition.next.assistant_source().is_none());
+        // A local layer with the same name has no model history.
+        let local = runtime.with_patches(&["@drop assistant;", SEARCH])?.next;
+        assert!(local.assistant_source().is_none());
+        assert_eq!(local.propose(SEARCH)?.change, Change::Replaced);
+        Ok(())
+    }
+
+    #[test]
+    fn an_edit_and_reset_during_a_request_still_require_review() -> Result<()> {
+        use folio_runtime::{Answer, Drafts, assistant::Resolution};
+        let base = Runtime::<FilesSchema>::new(BASE)?;
+        let transition = base.propose(SEARCH)?.transition;
+        let runtime = transition.next;
+        let panel = runtime.layout.panel.as_ref().unwrap();
+        let mut drafts = Drafts::default();
+        drafts.reconcile(Some(panel), &transition.retained);
+        let request = runtime.begin_request(drafts.stamp(false))?;
+        drafts.set(&panel.controls[0], Answer::Text("private".into()));
+        drafts.reset(panel, 0);
+        let result = runtime.resolve(request, drafts.stamp(false), "@drop assistant;")?;
+        assert!(matches!(result, Resolution::Review(_)));
+        assert_eq!(runtime.assistant_source(), Some(SEARCH));
+        let next = runtime.begin_request(drafts.stamp(false))?;
+        let result = runtime.resolve(next, drafts.stamp(false), "@drop assistant;")?;
+        assert!(matches!(result, Resolution::Publish(_)));
         Ok(())
     }
 }

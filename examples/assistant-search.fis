@@ -1,0 +1,10 @@
+@layer assistant {
+  @create panel#info in #workspace {
+    title: "Search";
+    form#lookup {
+      submit: filter;
+      input#term { name: query; label: "Contains"; }
+      button#go { label: "Search"; action: submit; }
+    }
+  }
+}

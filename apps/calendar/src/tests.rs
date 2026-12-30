@@ -697,3 +697,84 @@ fn title_drag_preserves_calendar_targets_until_redraw() {
     a.input(Input::Click(previous));
     assert_eq!(a.data.date.to_string(), "2026-05-06");
 }
+
+const SEARCH_TASK: &str = include_str!("../../../examples/assistant-search.fis");
+
+#[test]
+fn follow_up_resumes_selection_and_never_turns_a_query_into_an_event() -> Result<()> {
+    use folio_components::{Answer, agent::apply};
+    let mut a = app();
+    let events = a.data.events.len();
+    a.assistant.model = Some("test".into());
+    apply(&mut a.ui, SEARCH_TASK)?;
+    a.input(Input::Key(Key::Named(NamedKey::Tab)));
+    a.input(Input::Edit(Edit::Insert("Design".into())));
+    a.input(Input::Edit(Edit::SelectAll));
+    a.perform(Action::Ask);
+    a.perform(Action::Prompt);
+    a.input(Input::Edit(Edit::Insert("Rename Search to Find".into())));
+    assert!(matches!(a.perform(Action::Save), Command::Task(_)));
+    a.input(Input::Edit(Edit::Insert("designs".into())));
+    a.input(Input::Edit(Edit::Move(NamedKey::ArrowLeft, true)));
+    let mut c = Canvas::default();
+    let mut render = |a: &mut CalendarApp| {
+        c.clear();
+        a.draw(&mut c, 390., 844.);
+        c.access
+            .tree("Calendar", folio_ui::rect(0., 0., 390., 844.), 1.)
+    };
+    let field = render(&mut a).focus;
+    a.input(Input::Reply(Ok(SEARCH_TASK.replace("Search", "Find"))));
+    assert_eq!(a.ui.revision, 2);
+    assert_eq!(render(&mut a).focus, field);
+    assert_eq!(a.ui.answer("term"), Some(Answer::Text("designs".into())));
+    let _ = a.assistant.request(&a.ui, agent::GUIDE, "Plan an event")?;
+    a.input(Input::Edit(Edit::Insert("ed".into())));
+    let draft = SEARCH_TASK
+        .replace("submit: filter", "submit: draft")
+        .replace("name: query", "name: title");
+    a.input(Input::Reply(Ok(draft)));
+    assert!(a.ui.has_offer());
+    assert_eq!(a.ui.revision, 2);
+    assert_eq!(render(&mut a).focus, field);
+    assert_eq!(a.ui.answer("term"), Some(Answer::Text("designed".into())));
+    a.perform(Action::Ask);
+    let dialog = render(&mut a);
+    assert!(
+        dialog
+            .nodes
+            .iter()
+            .any(|(_, n)| n.value() == Some("New form action · draft"))
+    );
+    assert!(dialog.nodes.iter().all(|(id, _)| *id != field));
+    let accept = a
+        .hits
+        .iter()
+        .find(|(_, x)| matches!(x, Action::AcceptChange))
+        .unwrap()
+        .0;
+    a.input(Input::Click(accept.center()));
+    assert_eq!(a.ui.revision, 3);
+    assert_eq!(a.ui.forms.focused_id(), None);
+    assert!(render(&mut a).nodes.iter().all(|(id, _)| *id != field));
+    assert_eq!(a.ui.answer("term"), Some(Answer::Text(String::new())));
+    assert_eq!(a.data.events.len(), events);
+    assert!(matches!(a.overlay, Overlay::None));
+    Ok(())
+}
+
+#[test]
+fn trusted_rebinding_cannot_revive_a_masked_query_as_a_title() -> Result<()> {
+    use folio_components::{Answer, agent::apply};
+    let mut a = app();
+    apply(&mut a.ui, SEARCH_TASK)?;
+    a.input(Input::Key(Key::Named(NamedKey::Tab)));
+    a.input(Input::Edit(Edit::Insert("private".into())));
+    a.patch("@layer hide { @remove #lookup; }")?;
+    a.ui.transaction(&[
+        "@drop hide;",
+        "@layer newForm { #lookup { submit: draft; } #term { name: title; } }",
+    ])?;
+    assert_eq!(a.ui.answer("term"), Some(Answer::Text(String::new())));
+    Ok(())
+}

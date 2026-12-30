@@ -1,13 +1,14 @@
 //! Optional, explicit loopback Ollama adapter. The model supplies view
 //! definitions only. No event data, files or shell commands cross this API.
 use crate::{Interface, Schema};
-use anyhow::{Context, Result, bail, ensure};
-use folio_fis::{Patch, Rule, parse};
+use anyhow::{Context, Result, ensure};
+use folio_runtime::assistant::{Request, Resolution};
 use folio_ui::Command;
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, time::Duration};
+use std::time::Duration;
 
 const CONTROLS: &str = r#"Use one panel#info in #workspace. Give each descendant a unique ID.
+When refining a task, preserve form and control IDs, field names, choices and actions.
 You can nest row and column (optional gap 0..24), text, metric, list, button, and form.
 Rows wrap automatically. Direct children of a row may set basis (preferred width 80..640) and grow (share of extra width 1..12, default 1).
 $items denotes the current visible collection. Here is an interactive search example:
@@ -36,8 +37,7 @@ Only #grid highlight may be overridden. Do not change or remove existing nodes."
 #[derive(Default)]
 pub struct Assistant {
     pub model: Option<String>,
-    pending: Option<u64>,
-    source: String,
+    pending: Option<Request>,
 }
 impl Assistant {
     pub fn pending(&self) -> bool {
@@ -57,20 +57,10 @@ impl Assistant {
             !self.pending() && !prompt.trim().is_empty(),
             "Enter a request"
         );
-        ensure!(
-            ui.layout
-                .panel
-                .as_ref()
-                .is_none_or(|p| p.owner == "assistant"),
-            "Dismiss the current panel before asking for a new one"
-        );
-        let current = if ui.has("assistant") {
-            self.source.clone()
-        } else {
-            "none".into()
-        };
+        ensure!(ui.offer.is_none(), "Review the pending change first");
+        self.pending = Some(ui.begin_request(ui.forms.stamp())?);
+        let current = ui.assistant_source().unwrap_or("none").to_owned();
         let message = prompt.to_owned();
-        self.pending = Some(ui.revision);
         Ok(Command::Task(Box::new(move || {
             request_at(11434, &model, &message, &current, guide)
         })))
@@ -80,16 +70,31 @@ impl Assistant {
         ui: &mut Interface<S>,
         reply: Result<String>,
     ) -> Result<()> {
-        ensure!(
-            self.pending.take() == Some(ui.revision),
-            "Layers changed. Discarded the stale response."
-        );
-        let source = reply?;
-        apply(ui, &source)?;
-        self.source = source;
+        let request = self.pending.take().context("Unexpected model response")?;
+        match ui.resolve(request, ui.forms.stamp(), &reply?)? {
+            Resolution::Publish(proposal) => ui.publish(proposal.transition),
+            Resolution::Review(proposal) => ui.offer = Some(proposal),
+        }
         Ok(())
     }
 }
+
+impl<S: Schema> Interface<S> {
+    pub fn has_offer(&self) -> bool {
+        self.offer.is_some()
+    }
+
+    pub fn keep_draft(&mut self) {
+        self.offer = None;
+    }
+
+    pub fn accept_change(&mut self) {
+        if let Some(proposal) = self.offer.take() {
+            self.publish(proposal.transition);
+        }
+    }
+}
+
 fn request_at(port: u16, model: &str, request: &str, current: &str, guide: &str) -> Result<String> {
     ensure!(
         !model.is_empty() && !model.contains("cloud"),
@@ -118,68 +123,10 @@ fn request_at(port: u16, model: &str, request: &str, current: &str, guide: &str)
         .into())
 }
 
-// Expand without host definitions before checking ancestry. Only the
-// application's schema can authorize the resulting feeds and actions.
-fn validate(source: &str) -> Result<Patch> {
-    ensure!(
-        source != "UNSUPPORTED",
-        "That request needs a component outside this demo"
-    );
-    let patch = parse(source)?.expanded()?;
-    match &patch {
-        Patch::Drop(name) if name == "assistant" => {}
-        Patch::Layer(name, ops) if name == "assistant" => {
-            let mut subtree = BTreeSet::new();
-            for op in ops {
-                match op {
-                    Rule::Set(id, props)
-                        if id == "grid" && props.len() == 1 && props.contains_key("highlight") => {}
-                    Rule::Create {
-                        kind,
-                        id,
-                        parent: Some(p),
-                        ..
-                    } if kind == "panel" && p == "workspace" && id == "info" => {
-                        ensure!(subtree.insert(id), "duplicate panel");
-                    }
-                    Rule::Create {
-                        kind,
-                        id,
-                        parent: Some(p),
-                        ..
-                    } if subtree.contains(p)
-                        && matches!(
-                            kind.as_str(),
-                            "row"
-                                | "column"
-                                | "form"
-                                | "input"
-                                | "toggle"
-                                | "choice"
-                                | "text"
-                                | "metric"
-                                | "list"
-                                | "button"
-                        ) =>
-                    {
-                        ensure!(subtree.insert(id), "duplicate panel child");
-                    }
-                    _ => bail!("Model output outside the panel scope"),
-                }
-            }
-            ensure!(!subtree.is_empty(), "Expected a panel");
-        }
-        _ => bail!("Expected an assistant layer"),
-    }
-    Ok(patch)
-}
+/// An explicit host operation, with no asynchronous request in flight.
 pub fn apply<S: Schema>(ui: &mut Interface<S>, source: &str) -> Result<()> {
-    let patch = validate(source)?;
-    if ui.has("assistant") && matches!(patch, Patch::Layer(..)) {
-        ui.transaction(&["@drop assistant;", source])
-    } else {
-        ui.apply(source)
-    }
+    ui.publish(ui.propose(source)?.transition);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -230,7 +177,7 @@ mod tests {
         let patch = request_at(port, "test", "My next two events", "none", "FIS test")?;
         worker.join().unwrap();
         assert_eq!(patch, RESPONSE);
-        validate(&patch)?;
+        folio_runtime::assistant::validate_scope(&patch)?;
         Ok(())
     }
 }

@@ -56,7 +56,6 @@ pub fn draw(app: &mut CalendarApp, c: &mut Canvas, w: f64, h: f64) {
             || &blocks,
             stacked,
             overlay::PanelState {
-                page: &mut app.page,
                 compact: runtime.has("compact"),
                 forms,
                 layout: panel_layout,
@@ -71,11 +70,22 @@ pub fn draw(app: &mut CalendarApp, c: &mut Canvas, w: f64, h: f64) {
         if layout.body.highlight { &blocks } else { &[] },
     );
     u.c.end_clip();
-    if matches!(app.overlay, Overlay::Assistant) {
+    if matches!(app.overlay, Overlay::Review) {
+        chrome::review(
+            &mut u,
+            screen,
+            &app.ui,
+            Action::Cancel,
+            Action::AcceptChange,
+        );
+    } else if matches!(app.overlay, Overlay::Assistant) {
         overlay::assistant(&mut u, screen, &app.ui, app.assistant.ready())
     } else if !matches!(app.overlay, Overlay::None) {
         overlay::modal(&mut u, screen, &mut app.overlay, data)
     }
 
+    if app.ui.has_offer() && matches!(app.overlay, Overlay::None) && app.notice.is_empty() {
+        chrome::review_banner(&mut u, screen, Action::Ask);
+    }
     chrome::status(&mut u, screen, app.assistant.pending(), &app.notice);
 }

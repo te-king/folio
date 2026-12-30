@@ -14,7 +14,14 @@ pub struct Panel<F, I> {
     pub children: Vec<Element<F>>,
     pub controls: Vec<Control<I>>,
     pub requests: Vec<(F, usize)>,
-    pub forms: Vec<I>,
+    pub forms: Vec<Form<I>>,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct Form<I> {
+    pub key: Identity,
+    pub name: String,
+    pub submit: I,
 }
 #[derive(Debug, PartialEq)]
 pub struct Element<F> {
@@ -50,6 +57,14 @@ pub enum Widget<F> {
 pub struct Identity {
     pub owner: String,
     pub id: String,
+}
+impl From<&Node> for Identity {
+    fn from(node: &Node) -> Self {
+        Self {
+            owner: node.owner.clone(),
+            id: node.id.clone(),
+        }
+    }
 }
 #[derive(Debug, PartialEq)]
 pub struct Control<I> {
@@ -271,8 +286,11 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                         }
                     }
                     ensure!(submits, SchemaError::MissingSubmit(n.id.clone()));
-                    self.forms
-                        .push(S::intent(name(n, "submit")?, Some(&fields))?);
+                    self.forms.push(Form {
+                        key: Identity::from(n),
+                        name: name(n, "submit")?.to_owned(),
+                        submit: S::intent(name(n, "submit")?, Some(&fields))?,
+                    });
                     Widget::Group {
                         row: false,
                         gap: gap(n)?,
@@ -376,10 +394,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                     };
                     let index = self.controls.len();
                     self.controls.push(Control {
-                        key: Identity {
-                            owner: n.owner.clone(),
-                            id: n.id.clone(),
-                        },
+                        key: Identity::from(n),
                         label: label(n, "label")?,
                         form,
                         kind,
@@ -388,10 +403,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                 }
             };
             nodes.push(Element {
-                key: Identity {
-                    owner: n.owner.clone(),
-                    id: n.id.clone(),
-                },
+                key: Identity::from(n),
                 widget,
                 basis,
                 grow,

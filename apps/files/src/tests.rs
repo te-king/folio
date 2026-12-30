@@ -741,7 +741,7 @@ fn paged_panel_clamps_the_page_and_keeps_row_actions_after_resize() -> Result<()
         .unwrap()
         .0;
     a.input(Input::Click(next.center()));
-    assert_eq!(a.panel_page, 1);
+    assert_eq!(a.ui.forms.page(), 1);
     let images = a.data.feed(Feed::Images, 10).ids.to_vec();
     for (w, h) in [(360., 480.), (390., 720.), (1280., 900.)] {
         c.clear();
@@ -775,7 +775,7 @@ fn paged_panel_clamps_the_page_and_keeps_row_actions_after_resize() -> Result<()
         assert!(!rows.is_empty());
         if w == 1280. {
             assert_eq!(rows, images);
-            assert_eq!(a.panel_page, 0);
+            assert_eq!(a.ui.forms.page(), 0);
             assert!(
                 a.hits
                     .iter()
@@ -942,4 +942,167 @@ fn accessibility_focus_can_leave_inline_search_but_cannot_cross_a_modal() {
     assert!(matches!(a.input(set(prompt.focus, "old")), Command::Ignore));
     assert_eq!(a.ui.answer("pattern"), Some(Answer::Text("fern".into())));
     assert_eq!(a.data.query(), "jpg");
+}
+
+const SEARCH_TASK: &str = include_str!("../../../examples/assistant-search.fis");
+
+#[test]
+fn delayed_caption_change_preserves_the_active_editor() -> Result<()> {
+    use folio_components::Answer;
+    let mut a = app();
+    a.assistant.model = Some("test".into());
+    // Inject worker replies without invoking Ollama.
+    let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Add search")?;
+    a.input(Input::Reply(Ok(SEARCH_TASK.into())));
+    let _ = a
+        .assistant
+        .request(&a.ui, sheet::GUIDE, "Rename Search to Find")?;
+    press(&mut a, Key::Named(NamedKey::Tab));
+    press(&mut a, Key::Character("draft".into()));
+    a.input(Input::Edit(Edit::Move(NamedKey::ArrowLeft, true)));
+    a.input(Input::Edit(Edit::Preedit("に".into(), Some((3, 3)))));
+    let mut canvas = Canvas::default();
+    let mut focus = |a: &mut Files| {
+        canvas.clear();
+        a.draw(&mut canvas, 1200., 800.);
+        canvas
+            .access
+            .tree("Files", folio_ui::rect(0., 0., 1200., 800.), 1.)
+            .focus
+    };
+    let field = focus(&mut a);
+    a.input(Input::Reply(Ok(SEARCH_TASK.replace("Search", "Find"))));
+    assert_eq!(a.ui.revision, 2);
+    assert_eq!(a.ui.layout.panel.as_ref().unwrap().title, "Find");
+    assert_eq!(a.ui.answer("term"), Some(Answer::Text("draft".into())));
+    assert_eq!(a.ui.forms.focused_id(), Some("term"));
+    assert_eq!(focus(&mut a), field);
+    // Escape cancels preedit. Typing replaces the previously selected 't'.
+    press(&mut a, Key::Named(NamedKey::Escape));
+    press(&mut a, Key::Character("ts".into()));
+    assert_eq!(a.ui.answer("term"), Some(Answer::Text("drafts".into())));
+    Ok(())
+}
+
+#[test]
+fn delayed_dismissal_is_reviewed_without_stealing_input() -> Result<()> {
+    use folio_components::Answer;
+    let mut a = app();
+    a.assistant.model = Some("test".into());
+    agent::apply(&mut a.ui, SEARCH_TASK)?;
+    let mut c = Canvas::default();
+    let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Close search")?;
+    press(&mut a, Key::Named(NamedKey::Tab));
+    press(&mut a, Key::Character("draft".into()));
+    a.input(Input::Reply(Ok("@drop assistant;".into())));
+    assert!(a.ui.has_offer());
+    assert_eq!(a.ui.revision, 1);
+    press(&mut a, Key::Character("s".into()));
+    assert_eq!(a.ui.answer("term"), Some(Answer::Text("drafts".into())));
+    // No dialog or focus transfer until the banner is explicitly opened.
+    a.draw(&mut c, 390., 844.);
+    let tree = c
+        .access
+        .tree("Files", folio_ui::rect(0., 0., 390., 844.), 1.);
+    let field = tree
+        .nodes
+        .iter()
+        .find(|(_, n)| n.label() == Some("Contains"))
+        .unwrap()
+        .0;
+    assert_eq!(tree.focus, field);
+    let banner = a
+        .hits
+        .iter()
+        .rfind(|(_, a)| matches!(a, Action::Ask))
+        .unwrap()
+        .0;
+    a.input(Input::Click(banner.center()));
+    assert!(matches!(a.overlay, Overlay::Review));
+    assert!(matches!(
+        a.input(Input::Edit(Edit::Insert("hidden".into()))),
+        Command::Ignore
+    ));
+    press(&mut a, Key::Named(NamedKey::Enter));
+    assert!(!a.ui.has_offer());
+    assert_eq!(a.ui.forms.focused_id(), Some("term"));
+    assert_eq!(a.ui.answer("term"), Some(Answer::Text("drafts".into())));
+    // A subsequent, explicit acceptance retires the old task and its IDs.
+    let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Close search")?;
+    a.input(Input::Reply(Ok("@drop assistant;".into())));
+    click(&mut a, &mut c, |x| matches!(x, Action::Ask));
+    click(&mut a, &mut c, |x| matches!(x, Action::AcceptChange));
+    assert_eq!(a.ui.revision, 2);
+    assert_eq!(a.ui.forms.focused_id(), None);
+    assert!(a.ui.assistant_source().is_none());
+    agent::apply(&mut a.ui, SEARCH_TASK)?;
+    assert_eq!(a.ui.answer("term"), Some(Answer::Text(String::new())));
+    c.clear();
+    a.draw(&mut c, 390., 844.);
+    let tree = c
+        .access
+        .tree("Files", folio_ui::rect(0., 0., 390., 844.), 1.);
+    assert!(tree.nodes.iter().all(|(id, _)| *id != field));
+    Ok(())
+}
+
+#[test]
+fn changed_layers_retire_a_pending_offer_and_invalid_replies_are_atomic() -> Result<()> {
+    let mut a = app();
+    a.assistant.model = Some("test".into());
+    agent::apply(&mut a.ui, SEARCH_TASK)?;
+    press(&mut a, Key::Named(NamedKey::Tab));
+    press(&mut a, Key::Character("fern".into()));
+    let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Rename")?;
+    a.input(Input::Reply(Ok(SEARCH_TASK.replace("filter", "delete"))));
+    assert!(!a.notice.is_empty());
+    assert_eq!(a.ui.revision, 1);
+    assert!(!a.ui.has_offer());
+    assert_eq!(a.ui.assistant_source(), Some(SEARCH_TASK));
+    assert_eq!(a.ui.forms.focused_id(), Some("term"));
+    let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Close it")?;
+    a.input(Input::Reply(Ok("@drop assistant;".into())));
+    a.perform(Action::Ask)?;
+    assert!(matches!(a.overlay, Overlay::Review));
+    a.input(Input::Patch(
+        r#"@layer local { #go { label: "Look up"; } }"#.into(),
+    ));
+    assert!(matches!(a.overlay, Overlay::None));
+    assert!(!a.ui.has_offer());
+    a.ui.accept_change();
+    assert_eq!(a.ui.layers(), "base → assistant → local");
+    let _ = a.assistant.request(&a.ui, sheet::GUIDE, "Update title")?;
+    a.input(Input::Reply(Ok(SEARCH_TASK.replace("Search", "Find"))));
+    assert_eq!(a.ui.revision, 3);
+    assert_eq!(
+        a.ui.answer("term"),
+        Some(folio_components::Answer::Text("fern".into()))
+    );
+    assert_eq!(
+        a.ui.layout.panel.as_ref().unwrap().controls[1].label,
+        "Look up"
+    );
+    Ok(())
+}
+
+#[test]
+fn local_and_generated_caption_changes_keep_the_current_results_page() -> Result<()> {
+    let mut a = app();
+    a.assistant.model = Some("test".into());
+    let images = sheet::IMAGES
+        .replace("@layer images", "@layer assistant")
+        .replace("photos", "info");
+    agent::apply(&mut a.ui, &images)?;
+    a.perform(Action::Page(1))?;
+    a.patch(r#"@layer local { #total { label: "Images found"; } }"#)?;
+    assert_eq!(a.ui.forms.page(), 1);
+    let _ = a
+        .assistant
+        .request(&a.ui, sheet::GUIDE, "Rename the title")?;
+    a.input(Input::Reply(Ok(images.replace("Images", "Photos"))));
+    assert_eq!(a.ui.forms.page(), 1);
+    a.patch("@drop local;")?;
+    a.perform(Action::Dismiss)?;
+    assert_eq!(a.ui.forms.page(), 0);
+    Ok(())
 }

@@ -1,7 +1,6 @@
 use super::*;
 use crate::Overlay;
 pub(super) struct PanelState<'a> {
-    pub page: &'a mut usize,
     pub forms: &'a mut folio_components::FormState,
     pub layout: &'a mut PanelLayout,
     pub compact: bool,
@@ -24,7 +23,6 @@ pub(super) fn panel<'a>(
         PanelControls {
             compact: (panel.owner == "focus").then_some((state.compact, Action::Compact)),
             dismiss: Action::Dismiss,
-            page: state.page,
             forms: state.forms,
             layout: state.layout,
             target: Action::Control,
@@ -196,7 +194,9 @@ pub(super) fn assistant(u: &mut Ui, screen: Rect, ui: &crate::sheet::Interface, 
         },
         Action::Form,
     )];
-    if model {
+    if ui.has_offer() {
+        options.push(("Review panel change", Action::Ask));
+    } else if model {
         options.push(("Ask your Ollama model…", Action::Prompt));
     }
     if ui.has("focus") {

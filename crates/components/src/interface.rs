@@ -5,6 +5,7 @@ use folio_runtime::{Runtime, Transition};
 
 pub struct Interface<S: Schema> {
     pub(crate) runtime: Runtime<S>,
+    pub(crate) offer: Option<folio_runtime::assistant::Proposal<S>>,
     pub forms: FormState,
     pub panel_layout: PanelLayout,
 }
@@ -18,6 +19,7 @@ impl<S: Schema> Interface<S> {
     pub fn new(base: &str) -> Result<Self> {
         Ok(Self {
             runtime: Runtime::new(base)?,
+            offer: None,
             forms: FormState::default(),
             panel_layout: PanelLayout::default(),
         })
@@ -37,9 +39,15 @@ impl<S: Schema> Interface<S> {
     pub(crate) fn publish(&mut self, transition: Transition<S>) {
         let Transition { next, retained } = transition;
         let panel = next.layout.panel.as_ref();
-        self.panel_layout
-            .committed(self.runtime.layout.panel.as_ref(), panel, &retained);
+        let previous = self.runtime.layout.panel.as_ref();
+        if previous.and_then(|p| p.list()).map(|(_, feed)| feed)
+            != panel.and_then(|p| p.list()).map(|(_, feed)| feed)
+        {
+            self.forms.first_page();
+        }
+        self.panel_layout.committed(previous, panel, &retained);
         self.forms.reconcile(panel, &retained);
+        self.offer = None;
         self.runtime = next;
     }
     /// Swap a panel and its optional built-in modifier in one transaction.

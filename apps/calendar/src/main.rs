@@ -19,6 +19,7 @@ enum Action {
     Day(Date),
     Filter(Group),
     Ask,
+    AcceptChange,
     Prompt,
     Agenda,
     Dismiss,
@@ -45,6 +46,7 @@ struct Draft {
 }
 enum Overlay {
     Assistant,
+    Review,
     Prompt(String, TextEditor),
     None,
     Search(TextEditor),
@@ -59,7 +61,6 @@ struct CalendarApp {
     hits: HitMap<Action>,
     desktop: bool,
     notice: String,
-    page: usize,
 }
 impl CalendarApp {
     fn new(base: &str, today: Date, desktop: bool) -> Result<Self> {
@@ -71,12 +72,13 @@ impl CalendarApp {
             hits: HitMap::default(),
             desktop,
             notice: String::new(),
-            page: 0,
         })
     }
     fn patch(&mut self, source: &str) -> Result<()> {
         self.ui.apply(source)?;
-        self.page = 0;
+        if matches!(self.overlay, Overlay::Review) {
+            self.overlay = Overlay::None;
+        }
         eprintln!("Layers: {}", self.ui.layers());
         Ok(())
     }
@@ -91,7 +93,6 @@ impl CalendarApp {
             self.notice = format!("{err:#}")
         }
         self.overlay = Overlay::None;
-        self.page = 0;
     }
     fn invoke(&mut self, reply: Result<Option<folio_components::Invocation<sheet::Intent>>>) {
         use sheet::Intent;
@@ -135,7 +136,21 @@ impl CalendarApp {
         }
     }
     fn perform(&mut self, a: Action) -> Command {
-        if !matches!(a, Action::Control(_) | Action::Window(_)) {
+        if matches!(a, Action::Ask) && self.ui.has_offer() {
+            self.notice.clear();
+            self.overlay = Overlay::Review;
+            return Command::Redraw;
+        }
+        if matches!(a, Action::Cancel) && matches!(self.overlay, Overlay::Review) {
+            self.ui.keep_draft();
+            self.overlay = Overlay::None;
+            return Command::Redraw;
+        }
+        // Ask Folio temporarily owns input. Resume the same editor on return.
+        let assistant_input = matches!(a, Action::Ask | Action::Prompt)
+            || matches!(a, Action::Save | Action::Cancel)
+                && matches!(self.overlay, Overlay::Prompt(..) | Overlay::Assistant);
+        if !assistant_input && !matches!(a, Action::Control(_) | Action::Window(_)) {
             self.ui.forms.blur()
         }
         if !matches!(a, Action::Window(_)) {
@@ -160,6 +175,12 @@ impl CalendarApp {
             Action::Filter(g) => self.data.visible[g as usize] ^= true,
             Action::Prompt => self.overlay = Overlay::Prompt(String::new(), TextEditor::default()),
             Action::Ask => self.overlay = Overlay::Assistant,
+            Action::AcceptChange => {
+                if matches!(self.overlay, Overlay::Review) {
+                    self.ui.accept_change();
+                    self.overlay = Overlay::None;
+                }
+            }
             Action::Focus => {
                 self.overlay = Overlay::None;
                 self.panel(Some(("focus", FOCUS)))
@@ -246,11 +267,23 @@ impl CalendarApp {
             }
             Action::Window(w) => return w.command(),
             Action::Page(n) => {
-                self.page = self.page.saturating_add_signed(n as isize);
+                self.ui.forms.turn_page(n);
                 return Command::Redraw;
             }
         }
-        self.page = 0;
+        if matches!(
+            a,
+            Action::Go(_)
+                | Action::Today
+                | Action::View(_)
+                | Action::Day(_)
+                | Action::Filter(_)
+                | Action::Delete(_)
+                | Action::Save
+                | Action::Search
+        ) {
+            self.ui.forms.first_page();
+        }
         Command::Redraw
     }
     fn edit(&mut self, edit: Edit) {
@@ -282,7 +315,10 @@ impl CalendarApp {
                 _ => Command::Ignore,
             };
         }
-        if matches!(self.overlay, Overlay::Inspect(_) | Overlay::Assistant) {
+        if matches!(
+            self.overlay,
+            Overlay::Inspect(_) | Overlay::Assistant | Overlay::Review
+        ) {
             return match k {
                 Key::Named(Escape | Enter | Space) => self.perform(Action::Cancel),
                 _ => Command::Ignore,
@@ -325,7 +361,7 @@ impl App for CalendarApp {
             Overlay::None => InputScope::Workspace,
             Overlay::Editor(d) => InputScope::Modal(Some(&d.editor)),
             Overlay::Prompt(_, editor) | Overlay::Search(editor) => InputScope::Modal(Some(editor)),
-            Overlay::Assistant | Overlay::Inspect(_) => InputScope::Modal(None),
+            Overlay::Assistant | Overlay::Review | Overlay::Inspect(_) => InputScope::Modal(None),
         };
         let command = match self.hits.route(&mut self.ui, scope, event) {
             Route::Action(a) => self.perform(a),
@@ -341,10 +377,7 @@ impl App for CalendarApp {
             Route::Key(k) => self.key(k),
             Route::Reply(result) => {
                 match self.assistant.receive(&mut self.ui, result) {
-                    Ok(()) => {
-                        self.page = 0;
-                        self.notice.clear();
-                    }
+                    Ok(()) => self.notice.clear(),
                     Err(e) => self.notice = format!("{e:#}"),
                 }
                 Command::Redraw

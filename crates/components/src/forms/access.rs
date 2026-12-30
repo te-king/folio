@@ -18,9 +18,11 @@ impl Nodes {
         &mut self,
         panel: Option<&Panel<F, I>>,
         retained: &BTreeSet<String>,
+        rebound: &BTreeSet<Identity>,
     ) {
         self.controls.retain(|key, _| {
             retained.contains(&key.owner)
+                && !rebound.contains(key)
                 && panel.is_some_and(|p| p.controls.iter().any(|c| c.key == *key))
         });
         self.options.retain(|(key,name),_| {

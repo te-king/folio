@@ -132,7 +132,7 @@ impl Schema for CalendarSchema {
 }
 
 pub const GUIDE: &str = r#"Return only a single complete FIS interface definition, no markdown.
-Build a replacement panel for the user's requested view. Return the full layer each time.
+Build or refine a panel for the requested view. Return the full layer each time.
 For free time the only supported feed is $gaps (open two-hour blocks).
 @layer assistant {
   #grid { highlight: $gaps; }
@@ -158,7 +158,8 @@ You cannot modify events or access their details. For unsupported requests retur
 #[cfg(test)]
 mod tests {
     use super::*;
-    use folio_runtime::Runtime;
+    use folio_runtime::{Runtime, assistant::Change};
+    const SEARCH: &str = include_str!("../../../../examples/assistant-search.fis");
 
     #[test]
     fn desktop_profile_requires_its_extension_targets() -> Result<()> {
@@ -175,6 +176,27 @@ mod tests {
             assert!(candidate.next.layout.panel.is_some());
         }
         assert_eq!(base.revision, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn hidden_controls_still_require_compatible_bindings() -> Result<()> {
+        let base = Runtime::<CalendarSchema>::new(BASE)?;
+        let runtime = base.propose(SEARCH)?.transition.next;
+        let masked = runtime
+            .with_patches(&["@layer mask { @remove #lookup; }"])?
+            .next;
+        let presentation = SEARCH.replace("Search", "Find");
+        assert_eq!(masked.propose(&presentation)?.change, Change::Refined);
+        let rebind = SEARCH
+            .replace("submit: filter", "submit: draft")
+            .replace("name: query", "name: title");
+        assert_eq!(runtime.propose(&rebind)?.change, Change::Replaced);
+        // A dependency on the previous form blocks starting a new task.
+        assert!(masked.propose(&rebind).is_err());
+        assert!(masked.propose(&SEARCH.replace("filter", "save")).is_err());
+        assert!(runtime.propose(&SEARCH.replace("query", "path")).is_err());
+        assert_eq!(masked.assistant_source(), Some(SEARCH));
         Ok(())
     }
 }

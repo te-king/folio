@@ -26,6 +26,10 @@ const MUTED: u32 = 0x8486bf;
 fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
     match &app.overlay {
         Overlay::None | Overlay::Search(_) => return,
+        Overlay::Review => {
+            chrome::review(u, screen, &app.ui, Action::Cancel, Action::AcceptChange);
+            return;
+        }
         Overlay::Assistant => {
             let mut opts = vec![(
                 if app.ui.has("refine") {
@@ -35,7 +39,9 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
                 },
                 Action::Form,
             )];
-            if app.assistant.ready() {
+            if app.ui.has_offer() {
+                opts.push(("Review panel change", Action::Ask));
+            } else if app.assistant.ready() {
                 opts.push(("Ask your Ollama model…", Action::Prompt))
             }
             if app.ui.has("images") {
@@ -189,7 +195,6 @@ pub fn paint(app: &mut Files, c: &mut Canvas, w: f64, h: f64) {
                 forms,
                 layout: panel_layout,
                 target: Action::Control,
-                page: &mut app.panel_page,
                 turn: Action::Page,
             },
             |feed, limit| {
@@ -219,6 +224,9 @@ pub fn paint(app: &mut Files, c: &mut Canvas, w: f64, h: f64) {
     );
     u.c.end_clip();
     overlay(&mut u, frame.screen, app);
+    if app.ui.has_offer() && matches!(app.overlay, Overlay::None) && app.notice.is_empty() {
+        chrome::review_banner(&mut u, frame.screen, Action::Ask);
+    }
     chrome::status(&mut u, frame.screen, app.assistant.pending(), &app.notice);
     app.hits = hits;
 }

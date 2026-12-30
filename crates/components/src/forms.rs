@@ -129,11 +129,12 @@ pub enum Target {
 #[derive(Default)]
 pub struct FormState {
     access: access::Nodes,
-    edits: BTreeMap<Identity, Answer>,
+    drafts: folio_runtime::Drafts,
     focus: Option<Identity>,
     option: Option<String>,
     pub(crate) editor: TextEditor,
     pub(crate) reveal: bool,
+    pub(crate) page: usize,
     pub(crate) offset: f64,
     pub(crate) step: f64,
     pub(crate) viewport: Option<Rect>,
@@ -144,20 +145,11 @@ impl FormState {
         panel: Option<&Panel<F, I>>,
         retained: &BTreeSet<String>,
     ) {
-        self.access.reconcile(panel, retained);
-        self.edits.retain(|key, _| retained.contains(&key.owner));
-        if let Some(panel) = panel {
-            for control in &panel.controls {
-                if let Some(value) = self.edits.get(&control.key)
-                    && !control.accepts(value)
-                {
-                    self.edits.remove(&control.key);
-                }
-            }
-        }
+        let rebound = self.drafts.reconcile(panel, retained);
+        self.access.reconcile(panel, retained, &rebound);
         if let Some(key) = &self.focus {
             let focused = panel.and_then(|p| p.controls.iter().find(|c| &c.key == key));
-            if !retained.contains(&key.owner) || focused.is_none() {
+            if !retained.contains(&key.owner) || rebound.contains(key) || focused.is_none() {
                 self.blur();
             } else if let Some(name) = &self.option
                 && !focused
@@ -170,10 +162,20 @@ impl FormState {
         // Keep a reader's place through edits to a surviving panel. A real
         // reflow will clamp the offset and reveal the focused field.
         if panel.is_none_or(|p| !retained.contains(&p.owner)) {
+            self.first_page();
             self.viewport = None;
             self.offset = 0.;
             self.reveal = true;
         }
+    }
+    pub fn page(&self) -> usize {
+        self.page
+    }
+    pub fn first_page(&mut self) {
+        self.page = 0;
+    }
+    pub fn turn_page(&mut self, delta: i32) {
+        self.page = self.page.saturating_add_signed(delta as isize);
     }
     /// Consume wheel motion over the panel without scrolling the host view.
     pub fn scroll_at(&mut self, point: Point, rows: f64) -> bool {
@@ -204,17 +206,10 @@ impl FormState {
         self.reveal = true;
     }
     pub(crate) fn value<I>(&self, c: &Control<I>) -> Option<Answer> {
-        if let Some(v) = self.edits.get(&c.key) {
-            return Some(v.clone());
-        }
-        let Kind::Field { field, .. } = &c.kind else {
-            return None;
-        };
-        Some(match field {
-            Field::Input { .. } => Answer::Text(String::new()),
-            Field::Choice(opts) => Answer::Choice(opts[0].clone()),
-            Field::Toggle(checked) => Answer::Toggle(*checked),
-        })
+        self.drafts.value(c)
+    }
+    pub(crate) fn stamp(&self) -> folio_runtime::DraftStamp {
+        self.drafts.stamp(self.focus.is_some())
     }
     fn submit<F, I: Copy>(
         &mut self,
@@ -236,7 +231,7 @@ impl FormState {
         }
         self.blur();
         Ok(Some(Invocation {
-            action: panel.forms[form],
+            action: panel.forms[form].submit,
             values,
         }))
     }
@@ -267,9 +262,7 @@ impl<S: Schema> Interface<S> {
             Kind::Button { action, .. } => match *action {
                 Action::Submit => return state.submit(panel, c.form.context("missing form")?),
                 Action::Reset => {
-                    for item in panel.controls.iter().filter(|item| item.form == c.form) {
-                        state.edits.remove(&item.key);
-                    }
+                    state.drafts.reset(panel, c.form.context("missing form")?);
                     state.blur();
                 }
                 Action::Invoke(action) => {
@@ -286,7 +279,7 @@ impl<S: Schema> Interface<S> {
                     Field::Input { .. } => {}
                     Field::Toggle(_) => {
                         let old = matches!(state.value(c), Some(Answer::Toggle(true)));
-                        state.edits.insert(c.key.clone(), Answer::Toggle(!old));
+                        state.drafts.set(c, Answer::Toggle(!old));
                     }
                     Field::Choice(opts) => {
                         let Some(Answer::Choice(old)) = state.value(c) else {
@@ -298,9 +291,7 @@ impl<S: Schema> Interface<S> {
                             (opts.iter().position(|s| s == &old).unwrap_or(0) + 1) % opts.len()
                         };
                         ensure!(next < opts.len(), "unknown option");
-                        state
-                            .edits
-                            .insert(c.key.clone(), Answer::Choice(opts[next].clone()));
+                        state.drafts.set(c, Answer::Choice(opts[next].clone()));
                     }
                 }
             }
@@ -331,7 +322,7 @@ impl<S: Schema> Interface<S> {
             return;
         }
         if state.editor.apply(&mut text, 120, edit) {
-            state.edits.insert(c.key.clone(), Answer::Text(text));
+            state.drafts.set(c, Answer::Text(text));
         }
         state.reveal = true;
     }

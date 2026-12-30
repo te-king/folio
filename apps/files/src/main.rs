@@ -33,6 +33,7 @@ enum Action {
     Zoom(usize),
     Scroll(isize),
     Ask,
+    AcceptChange,
     Prompt,
     Search,
     ClearSearch,
@@ -47,6 +48,7 @@ enum Action {
 enum Overlay {
     None,
     Assistant,
+    Review,
     Prompt(String, TextEditor),
     Search(TextEditor),
     Inspect { index: usize, text: Option<String> },
@@ -60,7 +62,6 @@ struct Files {
     assistant: Assistant,
     overlay: Overlay,
     notice: String,
-    panel_page: usize,
     viewport: Viewport,
 }
 struct Viewport {
@@ -111,20 +112,21 @@ impl Files {
             assistant: Assistant::default(),
             overlay: Overlay::None,
             notice: String::new(),
-            panel_page: 0,
             viewport: Viewport::default(),
         })
     }
     fn patch(&mut self, source: &str) -> Result<()> {
         self.ui.apply(source)?;
-        self.panel_page = 0;
+        if matches!(self.overlay, Overlay::Review) {
+            self.overlay = Overlay::None;
+        }
         eprintln!("Layers: {}", self.ui.layers());
         Ok(())
     }
     fn reset_view(&mut self) {
         self.viewport = Viewport::default();
         self.previews.invalidate();
-        self.panel_page = 0;
+        self.ui.forms.first_page();
         self.overlay = Overlay::None;
     }
     fn invoke(&mut self, value: Option<folio_components::Invocation<sheet::Intent>>) {
@@ -151,10 +153,26 @@ impl Files {
         self.reset_view();
     }
     fn perform(&mut self, a: Action) -> Result<Command> {
-        if !matches!(
-            a,
-            Action::Control(_) | Action::Scroll(_) | Action::Window(_)
-        ) {
+        if matches!(a, Action::Ask) && self.ui.has_offer() {
+            self.notice.clear();
+            self.overlay = Overlay::Review;
+            return Ok(Command::Redraw);
+        }
+        if matches!(a, Action::Cancel) && matches!(self.overlay, Overlay::Review) {
+            self.ui.keep_draft();
+            self.overlay = Overlay::None;
+            return Ok(Command::Redraw);
+        }
+        // Ask Folio temporarily owns input. Resume the same editor on return.
+        let assistant_input = matches!(a, Action::Ask | Action::Prompt)
+            || matches!(a, Action::Submit | Action::Cancel)
+                && matches!(self.overlay, Overlay::Prompt(..) | Overlay::Assistant);
+        if !assistant_input
+            && !matches!(
+                a,
+                Action::Control(_) | Action::Window(_) | Action::Scroll(_)
+            )
+        {
             self.ui.forms.blur()
         }
         match a {
@@ -210,13 +228,19 @@ impl Files {
                 }
             }
             Action::Ask => self.overlay = Overlay::Assistant,
+            Action::AcceptChange => {
+                if matches!(self.overlay, Overlay::Review) {
+                    self.ui.accept_change();
+                    self.overlay = Overlay::None;
+                }
+            }
             Action::Prompt => self.overlay = Overlay::Prompt(String::new(), TextEditor::default()),
             Action::Search => self.overlay = Overlay::Search(TextEditor::default()),
             Action::ClearSearch => {
                 self.data.set_query(String::new());
                 self.overlay = Overlay::None;
                 self.viewport.first = 0;
-                self.panel_page = 0
+                self.ui.forms.first_page()
             }
             Action::Submit => {
                 if let Overlay::Prompt(prompt, _) = &self.overlay {
@@ -235,7 +259,6 @@ impl Files {
                     _ => None,
                 };
                 self.ui.panel(target, Some(("images", "compact")))?;
-                self.panel_page = 0;
                 self.overlay = Overlay::None;
             }
             Action::Compact => {
@@ -248,9 +271,7 @@ impl Files {
                 }
                 self.overlay = Overlay::None;
             }
-            Action::Page(delta) => {
-                self.panel_page = self.panel_page.saturating_add_signed(delta as isize)
-            }
+            Action::Page(delta) => self.ui.forms.turn_page(delta),
         }
         Ok(Command::Redraw)
     }
@@ -274,7 +295,7 @@ impl Files {
                     self.data.set_query(query);
                     self.data.selection = None;
                     self.viewport.first = 0;
-                    self.panel_page = 0;
+                    self.ui.forms.first_page();
                 }
             }
             _ => {}
@@ -282,7 +303,10 @@ impl Files {
     }
     fn key(&mut self, k: Key) -> Option<Action> {
         use NamedKey::*;
-        if matches!(self.overlay, Overlay::Inspect { .. } | Overlay::Assistant) {
+        if matches!(
+            self.overlay,
+            Overlay::Inspect { .. } | Overlay::Assistant | Overlay::Review
+        ) {
             return match k {
                 Key::Named(Escape | Enter | Space) => Some(Action::Cancel),
                 _ => None,
@@ -334,7 +358,9 @@ impl Files {
             Overlay::None => InputScope::Workspace,
             Overlay::Search(editor) => InputScope::Inline(editor),
             Overlay::Prompt(_, editor) => InputScope::Modal(Some(editor)),
-            Overlay::Assistant | Overlay::Inspect { .. } => InputScope::Modal(None),
+            Overlay::Assistant | Overlay::Review | Overlay::Inspect { .. } => {
+                InputScope::Modal(None)
+            }
         };
         let route = self.hits.route(&mut self.ui, scope, event);
         if !matches!(route, Route::Ignore | Route::Action(Action::Window(_))) {
@@ -364,7 +390,6 @@ impl Files {
             }
             Route::Reply(reply) => {
                 self.assistant.receive(&mut self.ui, reply)?;
-                self.panel_page = 0;
                 None
             }
             Route::Redraw => None,

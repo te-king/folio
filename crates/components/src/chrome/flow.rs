@@ -168,7 +168,7 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
     state.layout.prepare(u.c, viewport, mode, panel, &feeds);
     forms.reveal |= state.layout.stats().computed;
     let mut measured = state.layout.project(viewport, &feeds);
-    if mode == Mode::Scroll || !paginate(u, viewport, &mut measured, state.page, state.turn) {
+    if mode == Mode::Scroll || !paginate(u, viewport, &mut measured, &mut forms.page, state.turn) {
         viewport = scroll(u, r, viewport, panel, forms, state.target, &measured);
     } else {
         forms.viewport = None;
