@@ -28,7 +28,7 @@ jobs:
           fi
       - run: cargo test --locked
       - name: Test local model protocol on loopback
-        run: cargo test --locked -p folio-components loopback_protocol -- --ignored
+        run: cargo test --locked -p folio-ollama loopback_protocol -- --ignored
 
   renders:
     runs-on: ubuntu-24.04

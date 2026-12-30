@@ -1057,10 +1057,9 @@ dependencies = [
  "anyhow",
  "clap",
  "folio-fis",
+ "folio-ollama",
  "folio-runtime",
  "folio-ui",
- "serde_json",
- "ureq",
 ]
 
 [[package]]
@@ -1094,6 +1093,16 @@ dependencies = [
  "chumsky",
  "proptest",
  "thiserror 2.0.27",
+]
+
+[[package]]
+name = "folio-ollama"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]

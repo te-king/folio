@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/fis", "crates/runtime", "crates/ui", "crates/components",
+    "crates/fis", "crates/runtime", "crates/ollama", "crates/ui", "crates/components",
     "apps/calendar", "apps/calendar/profile",
     "apps/files", "apps/files/profile",
     "apps/preview",
@@ -16,6 +16,9 @@ version = "0.1.0"
 clap = { version = "4.6", features = ["derive"] }
 chumsky = { version = "0.14", default-features = false, features = ["std"] }
 anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+folio-ollama = { path = "crates/ollama" }
 jiff = "1.1"
 thiserror = "2"
 folio-fis = { path = "crates/fis" }

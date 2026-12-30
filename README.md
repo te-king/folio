@@ -227,7 +227,7 @@ Test both real FIS profiles without compiling the GUI, model transport or CLI wi
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
-cargo test --locked -p folio-components loopback_protocol -- --ignored
+cargo test --locked -p folio-ollama loopback_protocol -- --ignored
 cargo build --release --locked --workspace
 ./scripts/check-render.sh
 ./target/release/folio-preview --once
