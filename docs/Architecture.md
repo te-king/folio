@@ -17,3 +17,28 @@ The desktop study draws a wallpaper, mock dock and client in a single OS window.
 The [FIS language](FIS.md) resolves ordered layers under fixed expansion limits. Every proposed layout must pass the host schema before publication. The current desktop profile uses a glass window with a header, sidebar and paper workspace, a primary view and at most one auxiliary panel. Both apps expose the visible collection as `$items`.
 
 Local files and stdin are trusted development inputs. A model has a narrower scope. Only an explicit request uses the optional loopback adapter. It sends a guide, the request and the previous generated definition. Application data and draft values stay local. The model may describe controls and request allowed bindings. Only the host can resolve a feed or execute an action. Calendar requires native review before saving a generated event. Both clients and their local actions work offline.
+
+## Using the headless runtime
+
+`folio-fis` parses and resolves a bounded sheet. [`folio-runtime`](../crates/runtime/src/lib.rs) adds the desktop profile, typed controls, local draft values and the rules for resolving model replies. Each app owns a small profile crate containing its vocabulary and FIS sources. [Calendar](../apps/calendar/profile/src/lib.rs) and [Files](../apps/files/profile/src/lib.rs) use these same profiles in production and in headless tests.
+
+A tool can check a complete model response against a real app without a window, HTTP client or running model. In a Rust crate depending on `folio-runtime`, `folio-files-profile` and `anyhow`, the following function returns the kind of change that a proposed definition would make to a fresh Files window.
+
+```rust
+use folio_files_profile::{BASE, FilesSchema};
+use folio_runtime::{Runtime, assistant::Change};
+
+fn check(source: &str) -> anyhow::Result<Change> {
+    let current = Runtime::<FilesSchema>::new(BASE)?;
+    Ok(current.propose(source)?.change)
+}
+```
+
+For an ongoing session, keep the accepted snapshot and its local `Drafts`. `Runtime::with_patches` validates trusted transactions. `Runtime::propose` also enforces model scope. `Runtime::start_task` explicitly requests a fresh lifetime even for an identical definition. The caller decides when to publish a successful transition.
+
+For asynchronous model requests, use `begin_request` and `resolve` with the current draft stamp. Both clients use [the same adapter](../crates/components/src/agent.rs). It holds a destructive offer for explicit review while the old snapshot stays live. Publishing a transition reconciles drafts, the active Parley editor, AccessKit IDs, scroll position and retained layout. A subsequent commit also retires any pending offer. See [task lifetime rules](FIS.md#refining-a-task).
+
+```sh
+cargo test --locked -p folio-calendar-profile -p folio-files-profile
+cargo tree --locked -p folio-files-profile --edges normal
+```

@@ -138,7 +138,7 @@ Use Tab to cycle through controls. Arrow keys change a choice. Space or Enter ac
 
 The host derives accessible names, roles, required flags and actions from the validated controls. Use distinct labels, including in reusable components. A choice exposes a radio group, a toggle exposes a switch and an input exposes editable text. Offscreen controls remain discoverable. Dropping a layer retires its accessibility IDs and cancels any composition in its fields.
 
-The host tracks draft values by the creating layer and scoped ID. Compatible fields keep their edits through property changes and temporary masks. A change that invalidates a selected option resets that choice. Dropping a layer clears its drafts, even if a replacement has the same name. Filters, saved session events and folder state belong to the host.
+The host tracks draft values by the creating layer, scoped ID, form, submit action and field binding. Compatible fields keep their edits through property changes and temporary masks. A change that invalidates a selected option resets that choice. Dropping a layer clears its drafts, even if a replacement has the same name. Filters, saved session events and folder state belong to the host.
 
 ## Syntax diagnostics
 
@@ -174,7 +174,7 @@ A caller can inspect the error returned by a sheet or interface transaction with
 |---|---|
 | `folio_fis::ExpansionError` | Component names, expected parameters, duplicate local IDs and exhausted budgets |
 | `folio_fis::LayerError` | Duplicate layers, missing targets and parents, protected roots and limits |
-| `folio_components::SchemaError` | Missing or invalid properties, field names, unsupported panel children and missing submit buttons |
+| `folio_runtime::SchemaError` (also re-exported by `folio_components`) | Missing or invalid properties, field names, unsupported panel children and missing submit buttons |
 
 Host-specific checks may also return application errors. Treat any error as a failed transaction. Preserve the last successful revision and send any corrected definition as a new transaction.
 
@@ -182,6 +182,25 @@ Host-specific checks may also return application errors. Treat any error as a fa
 
 Each complete `@layer` or `@drop` from stdin is a separate transaction. A later property overrides an earlier one. A removal masks a subtree until that layer is dropped. Drop dependent layers first. A failed parse, lookup, structural check or action signature check leaves the published interface and edits intact.
 
-The optional Ollama adapter accepts a complete `@layer assistant` containing `panel#info` under `#workspace`, or `@drop assistant;`. It expands components in isolation and checks every descendant. Only a supported `#grid` highlight can change outside that panel. The host validates all fields, feeds and actions. A replacement clears the previous assistant form. Stale responses are discarded. The model receives the request, guide and preceding assistant definition. The host resolves data locally and keeps form values out of the request.
+The desktop profile reserves `row#workspace` as the panel parent and `#grid` as the primary calendar or collection. Both targets are checked when loading a custom base. The optional Ollama adapter accepts a complete `@layer assistant` containing `panel#info` under `#workspace`, or `@drop assistant;`. It expands components in isolation and checks every descendant. Only a supported `#grid` highlight can change outside that panel. The host validates all fields, feeds and actions.
+
+### Refining a task
+
+[Assistant search](../examples/assistant-search.fis) is a complete model response supported by both apps. Suppose the user asks for a shorter button label, then selects part of the query while waiting. The model sends the whole layer again with `label: "Find";` on `#go`. The host revises the existing layer in its original position. Later local edits keep their precedence. The selection, composition, focus, accessibility IDs and local values survive.
+
+| Proposed change | Host behaviour |
+| --- | --- |
+| Update labels, placeholders, emphasis, spacing, counts or limits | Keep the same task when its controls and bindings are compatible. Reflow the panel and clamp the current page as needed. |
+| Change control IDs, tab order, form membership, submit action, field name, type, required flag, options, toggle default or button action | Start a new task with fresh values. A local layer depending on the previous task can block its removal. |
+| Dismiss the task | Drop its layer and retire its drafts, focus, composition and accessibility IDs. |
+| Invalid output or a response for an older interface revision | Keep the current layout and editor intact. |
+
+For example, a Calendar query named `query` submitted to `filter` cannot become an event `title` submitted to `draft`, even with the same `input#term`. A local mask cannot hide this change from validation.
+
+The host records the interface revision and an edit counter at request time. A replacement or dismissal that would interrupt an active field, discard edits or follow an edit during the request is held for review. You can keep typing. Open **Review proposed panel change** or **Ask Folio** to decide. **Keep editing**, Escape and Enter keep the draft. Only the explicit discard button applies the offer. A new successful layer transaction retires an outstanding offer.
+
+The adapter sends the prompt, guide and last accepted model definition. It never sends the draft, edit counter, resolved data or local overrides. A local layer named `assistant` cannot supply model history. Ordinary local directives still reject duplicate layer names. An explicit drop and recreation always start a new lifetime.
+
+### Limits
 
 A directive is limited to 16 KiB. The stack supports 32 layers including the base, 256 active nodes, 12 levels of nesting and a bounded expansion of 2,048 steps and 1 MiB of names and values. FIS cannot execute scripts, access paths or call arbitrary Rust functions. Local sheets and stdin are developer inputs with broader layout permissions than model output.
