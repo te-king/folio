@@ -41,12 +41,9 @@ pub const IMAGES: &str = include_str!("../../../examples/images.html");
 pub const LARGEST: &str = include_str!("../../../examples/largest.html");
 pub const SEARCH: &str = include_str!("../../../examples/search.html");
 
-/// Numeric drafts belong to a particular inspection or local panel.
-enum PanelUpdate {
-    Local,
-    Inspection,
-    Edit,
-}
+mod replacement;
+pub use replacement::DraftChanges;
+use replacement::Replacement;
 
 pub struct Layer {
     pub binding: Option<Binding>,
@@ -207,61 +204,42 @@ impl Desktop {
     pub fn layer(&self, app: App) -> Option<&Layer> {
         self.layers.get(&app)
     }
-    pub fn install(&mut self, app: App, source: String) -> Result<()> {
-        self.ensure_instance(app)?;
-        let parsed = folio_html::parse(app.capabilities(), &source)?;
-        self.publish(app, source, parsed, PanelUpdate::Local);
-        Ok(())
-    }
-    fn publish(&mut self, app: App, source: String, parsed: Option<Panel>, update: PanelUpdate) {
-        let previous = self.layers.remove(&app);
-        if let Some(panel) = parsed {
-            let mut presentation = previous
-                .as_ref()
-                .map_or(self.default_presentation, |l| l.presentation);
-            if app == App::Local {
-                presentation = Presentation::Window;
-            }
-            if matches!(app, App::Guest(_)) && presentation == Presentation::Inline {
-                presentation = Presentation::Popup;
-            }
-            let anchor = previous.as_ref().map_or(self.anchor, |l| l.anchor);
-            let previous = previous.filter(|old| match update {
-                PanelUpdate::Local => old.binding.is_none(),
-                PanelUpdate::Inspection => false,
-                PanelUpdate::Edit => true,
-            });
-            let values = folio_html::Values::new(&panel, previous.as_ref().map(|l| &l.values));
-            let draft = previous
-                .filter(|old| old.panel.field() == panel.field())
-                .and_then(|old| old.draft);
-            self.layers.insert(
-                app,
-                Layer {
-                    binding: None,
-                    panel,
-                    source,
-                    draft,
-                    values,
-                    excluded: vec![],
-                    presentation,
-                    anchor,
-                },
-            );
-            if presentation == Presentation::Window {
-                self.windows.activate(Content::Tool(app));
-            }
-            if presentation == Presentation::Popup {
-                self.popup_focus = Some(app);
-            }
-        } else {
-            self.discard(app);
+    /// An unedited form follows its app. Reverting text to that default
+    /// removes the draft, including after typing into a populated filter.
+    fn form_default<'a>(&'a self, app: App, block: &'a folio_html::Block) -> Option<&'a str> {
+        use folio_html::Block;
+        match block {
+            Block::Draft { .. } => Some(""),
+            Block::Rename { initial, .. } => Some(initial),
+            Block::Filter { .. } if app == App::Calendar => Some(&self.calendar.query),
+            Block::Filter { .. } => Some(self.browsers.get(&app)?.files.query()),
+            _ => None,
         }
-        self.cancel();
     }
+
+    pub fn form_value<'a>(
+        &'a self,
+        app: App,
+        layer: &'a Layer,
+        block: &'a folio_html::Block,
+    ) -> &'a str {
+        layer
+            .draft
+            .as_deref()
+            .or_else(|| self.form_default(app, block))
+            .expect("validated form")
+    }
+
     pub fn edit(&mut self, app: App, value: String) {
-        if let Some(layer) = self.layers.get_mut(&app) {
-            layer.draft = Some(value)
+        let Some(layer) = self.layer(app) else { return };
+        if let Some(default) = layer
+            .panel
+            .blocks
+            .iter()
+            .find_map(|b| self.form_default(app, b))
+        {
+            let draft = (default != value).then_some(value);
+            self.layers.get_mut(&app).unwrap().draft = draft;
         }
     }
     fn cancel(&mut self) {
@@ -513,7 +491,10 @@ impl Desktop {
                     }
                     A::Accept => self.accept_model(app)?,
                     A::Preset(src) => self.install(app, src.into())?,
-                    A::Dismiss => self.publish(app, String::new(), None, PanelUpdate::Local),
+                    A::Dismiss => {
+                        self.discard(app);
+                        self.cancel();
+                    }
                     A::Search => self.dialog = Some(Dialog::Search),
                     A::Filter | A::Clear => {
                         let q = if matches!(action, A::Clear) {
@@ -647,6 +628,116 @@ mod tests {
         assert!(d.layer(App::Calendar).is_none());
         assert_eq!(d.layer(App::Files).unwrap().source, IMAGES);
     }
+    #[test]
+    fn draft_review_uses_the_applied_number_rules_and_is_cancelable() -> Result<()> {
+        let mut d = demo();
+        let app = App::Calendar;
+        d.install(app, TICKETS.into())?;
+        d.panel_command(app, "increase:guests", "")?;
+        d.panel_command(app, "increase:price", "")?;
+        let next = TICKETS
+            .replace("step=\"10\"", "step=\"20\"")
+            .replace("value=\"55\"", "value=\"10\"");
+        for action in ["cancel", "accept"] {
+            d.command(app, "ask", "")?;
+            d.begin_generation("Change steps and defaults")?
+                .complete(Ok(next.clone()));
+            assert!(d.poll());
+            for _ in 0..2 {
+                let Some(Dialog::Review(review)) = &d.dialog else {
+                    bail!("Expected review")
+                };
+                assert_eq!(review.replacement.drafts.kept, ["price"]);
+                assert_eq!(review.replacement.drafts.reset, ["guests"]);
+                d.command(app, "toggle-source", "")?;
+            }
+            assert_eq!(d.layer(app).unwrap().values.get("guests"), Some(390));
+            d.command(app, action, "")?;
+        }
+        let layer = d.layer(app).unwrap();
+        assert_eq!(layer.values.get("guests"), Some(380));
+        assert_eq!(layer.values.get("price"), Some(60));
+        Ok(())
+    }
+
+    #[test]
+    fn draft_review_covers_text_dismissal_and_rename_exclusions() -> Result<()> {
+        let mut d = demo();
+        let app = App::Files;
+        d.install(app, RENAME.into())?;
+        let id = d
+            .layer(app)
+            .unwrap()
+            .plan_names(&d.browser(app).files)?
+            .rows()[0]
+            .id;
+        d.panel_command(
+            app,
+            &format!("toggle-name:{}:{}", id.snapshot, id.index),
+            "",
+        )?;
+        d.edit(app, "Personal".into());
+        d.command(app, "ask", "")?;
+        d.begin_generation("Edit the labels")?
+            .complete(Ok(RENAME.into()));
+        assert!(d.poll());
+        let Some(Dialog::Review(review)) = &d.dialog else {
+            bail!("Expected review")
+        };
+        assert_eq!(review.replacement.drafts.kept, ["prefix"]);
+        assert!(review.replacement.drafts.clears_exclusions);
+        d.command(app, "accept", "")?;
+        assert!(d.layer(app).unwrap().excluded.is_empty());
+        assert_eq!(d.layer(app).unwrap().draft.as_deref(), Some("Personal"));
+        d.command(app, "ask", "")?;
+        d.begin_generation("Dismiss")?
+            .complete(Ok("<aside hidden></aside>".into()));
+        assert!(d.poll());
+        let Some(Dialog::Review(review)) = &d.dialog else {
+            bail!("Expected review")
+        };
+        assert_eq!(review.replacement.drafts.discarded, ["prefix"]);
+        d.command(app, "accept", "")?;
+        assert!(d.layer(app).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn draft_review_skips_reverted_text_and_retired_photo_ids() -> Result<()> {
+        let mut d = demo();
+        let app = App::Files;
+        d.install(app, SEARCH.into())?;
+        d.command(app, "filter", "Coast")?;
+        d.edit(app, "Local draft".into());
+        assert_eq!(
+            d.plan_edit(app, String::new(), None).drafts.discarded,
+            ["query"]
+        );
+        d.edit(app, "Coast".into());
+        assert!(d.plan_edit(app, String::new(), None).drafts.is_empty());
+        d.command(app, "clear", "")?;
+        d.install(app, RENAME.into())?;
+        let id = d
+            .layer(app)
+            .unwrap()
+            .plan_names(&d.browser(app).files)?
+            .rows()[0]
+            .id;
+        d.panel_command(
+            app,
+            &format!("toggle-name:{}:{}", id.snapshot, id.index),
+            "",
+        )?;
+        assert!(
+            d.plan_edit(app, String::new(), None)
+                .drafts
+                .clears_exclusions
+        );
+        d.command(app, "parent", "")?;
+        assert!(d.plan_edit(app, String::new(), None).drafts.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn stale_entry_commands_are_rejected_after_navigation() {
         let mut d = demo();

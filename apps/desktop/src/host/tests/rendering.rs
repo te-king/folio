@@ -377,6 +377,13 @@ fn model_review_is_inert_and_does_not_replace_an_editor_or_its_draft() -> Result
     c.dom.resolve_at_time_origin();
 
     assert!(c.rect(".panel-preview").height > 0.);
+    assert!(c.rect(".draft-impact").height > 0.);
+    let summary = c
+        .dom
+        .get_node(c.node(".draft-impact"))
+        .unwrap()
+        .text_content();
+    assert_eq!(summary, "Keep edits to query");
     for selector in [
         "button",
         "input",

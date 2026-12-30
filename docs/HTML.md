@@ -29,6 +29,12 @@ For the first example, **Layout preview** shows the `gaps` highlight, the count 
 
 The preview shows the order of controls, declared defaults and formulas. It does not load live rows, fill in existing drafts or evaluate expressions. Use **View HTML** to check the exact fragment and **View layout** to return. **Page Up** and **Page Down** scroll long proposals. **Tab** moves between the dialog controls and **Enter** activates the focused button. Choose **Apply** to accept or **Esc** to cancel.
 
+### What happens to unsaved edits
+
+The review lists affected field names in both views. A form keeps its draft when the same field returns. A compatible numeric value survives even if the fragment declares a different default. When a new range or step excludes an edited value, Folio shows **Reset to default**. Removing the field or dismissing the panel discards its draft. Replacing a photo naming plan clears its exclusions, even when the prefix survives.
+
+For example, open the [ticket forecast](../examples/tickets.html) and increase attendance to 390. Ask for a step of 20 with the original default of 380. The review flags `guests` for reset because 390 is between steps. Cancelling keeps 390. Applying starts the new control at 380.
+
 ## Allowed HTML
 
 The maximum size is 4,096 UTF-8 bytes. An aside needs a nonempty accessible name and one to sixteen children. A plain paragraph, count, list and form may each appear once. Labeled numbers, calculations and conditional paragraphs may repeat. Order is preserved. Text is plain and escaped when displayed. The host rejects unknown attributes, duplicate attributes, invalid nesting, additional roots, custom elements, styles, scripts and external resources. Only `input` is void.

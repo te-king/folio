@@ -5,9 +5,30 @@ use crate::icons::glyph;
 use folio_html::{Block, Panel};
 use maud::{Markup, html};
 
+pub(super) fn drafts(changes: &crate::state::DraftChanges) -> Markup {
+    html! {
+        @if !changes.is_empty() {
+            div.draft-impact role="group" aria-label="Draft changes" {
+                @if !changes.discarded.is_empty() {
+                    div.loss { strong{"Discard edits to"} " " (changes.discarded.join(", ")) }
+                }
+                @if !changes.reset.is_empty() {
+                    div.loss { strong{"Reset to default"} " · " (changes.reset.join(", ")) }
+                }
+                @if changes.clears_exclusions {
+                    div.loss { strong{"Clear photo exclusions"} }
+                }
+                @if !changes.kept.is_empty() {
+                    div.keep { strong{"Keep edits to"} " " (changes.kept.join(", ")) }
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn layout(panel: &Panel) -> Markup {
     html! {
-        div.panel-preview.scroll-region role="group" aria-label="Read-only layout preview" {
+        div.panel-preview role="group" aria-label="Read-only layout preview" {
             strong.preview-title{(panel.title)}
             @if let Some(feed) = panel.highlight {
                 (row("spark", feed.name(), "Highlight"))

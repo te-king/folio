@@ -457,9 +457,26 @@ fn interaction_native_selection_invalidates_generation_and_allows_retry() -> Res
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(!c.state.generating() && c.state.dialog.is_none());
-    let sections = Value::Selection(vec!["pages".into()]);
-    assert_eq!(c.state.binding(owner).unwrap().draft["sections"], sections);
+    let proposed = |c: &Client| {
+        c.state
+            .binding(owner)
+            .unwrap()
+            .proposed(c.state.layer(owner).unwrap())
+    };
+    let unchanged = proposed(&c);
+    assert_eq!(
+        unchanged["sections"],
+        Value::Selection(vec!["pages".into()])
+    );
     c.dom.resolve_at_time_origin();
+    c.click("[data-action='pick:sections:0']");
+    c.click("[data-action='increase:copies']");
+    let edits = proposed(&c);
+    assert_eq!(
+        edits["sections"],
+        Value::Selection(vec!["cover".into(), "pages".into()])
+    );
+    assert_eq!(edits["copies"], Value::Integer(13));
     c.click(".ask");
     let fresh = c.state.begin_generation("Only show the sections")?;
     assert_eq!(old.request, fresh.request);
@@ -488,11 +505,21 @@ fn interaction_native_selection_invalidates_generation_and_allows_retry() -> Res
                 .unwrap()
                 .is_none()
         );
+        let summary = c.dom.query_selector(".draft-impact").unwrap().unwrap();
+        let text = c.dom.get_node(summary).unwrap().text_content();
+        assert!(text.contains("Discard edits to copies"));
+        assert!(text.contains("Keep edits to sections"));
+        for private in ["13", "Cover", "cover", "pages", "Field notes", "A5"] {
+            assert!(!text.contains(private), "{private}");
+        }
+        let impact = c.rect(".draft-impact");
+        assert!(impact.height > 0. && impact.y + impact.height <= preview.y);
         c.click("[data-action=toggle-source]");
         assert!(c.rect(".modal pre").height > 0.);
+        assert!(c.rect(".draft-impact").height > 0.);
         assert!(c.rect(".modal > small").height > 0.);
         c.click("[data-action=toggle-source]");
-        assert_eq!(c.state.binding(owner).unwrap().draft["sections"], sections);
+        assert_eq!(proposed(&c), edits);
         let notice = c.rect(".modal > small");
         let apply = c.rect("[data-action=accept]");
         assert!(notice.height > 0. && notice.x >= 0. && notice.x + notice.width <= width as f64);
@@ -501,6 +528,9 @@ fn interaction_native_selection_invalidates_generation_and_allows_retry() -> Res
     }
     c.click("[data-action=accept]");
     assert_eq!(c.state.layer(owner).unwrap().source, source);
-    assert_eq!(c.state.binding(owner).unwrap().draft["sections"], sections);
+    let mut expected = unchanged.clone();
+    expected.insert("sections".into(), edits["sections"].clone());
+    assert_eq!(proposed(&c), expected);
+    assert_eq!(c.state.binding(owner).unwrap().snapshot.values(), unchanged);
     Ok(())
 }

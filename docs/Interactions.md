@@ -212,6 +212,8 @@ Each grant may be referenced once. Declare every required input before the corre
 
 **Review suggestion** shows app fields, lists and actions by binding key. For example, the Print Studio preview shows `sections` without listing selected pages and `proof` without a working button. **View HTML** displays the proposed source. Switching views preserves drafts and rechecks the inspection.
 
+Try changing **Copies** and the selected sections in the popup, then ask for a panel containing only the sections. Folio shows **Discard edits to copies** and **Keep edits to sections**. The summary uses public keys and omits values and row IDs. Cancelling keeps both drafts. Applying keeps the section selection in Folio and leaves the app unchanged. Adding Copies back later starts from the inspected value.
+
 The notice above the preview explains whether applying the edit keeps access to the inspected controls. A panel with only local fields releases access, as does a dismissal. Cancelling the review leaves the current panel and access unchanged. Open **App controls** to inspect again after releasing access. See the [attendance example](HTML.md#mixing-app-and-local-numbers) for a panel with both kinds of input.
 
 To inspect the model's starting view offline, run `cargo run --locked -p folio-eval -- capabilities print-studio` or substitute `calc`. The [native evaluation suite](Evaluation.md#native-apps) checks edited panels, refused actions and loss of access with synthetic snapshots.

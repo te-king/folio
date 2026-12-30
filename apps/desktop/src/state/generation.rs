@@ -38,14 +38,13 @@ enum ReviewPage {
 pub struct Review {
     target: Target,
     page: ReviewPage,
-    pub source: String,
-    pub panel: Option<Panel>,
+    pub replacement: Replacement,
 }
 
 impl Review {
     pub fn preview(&self) -> Option<&Panel> {
         match self.page {
-            ReviewPage::Layout => self.panel.as_ref(),
+            ReviewPage::Layout => self.replacement.panel.as_ref(),
             ReviewPage::Source => None,
         }
     }
@@ -153,8 +152,7 @@ impl Desktop {
         self.dialog = Some(Dialog::Review(Review {
             target: pending.target,
             page: ReviewPage::Layout,
-            source,
-            panel,
+            replacement: self.plan_edit(owner, source, panel),
         }));
         Ok(true)
     }
@@ -181,7 +179,7 @@ impl Desktop {
 
     pub(super) fn accept_model(&mut self, app: App) -> Result<()> {
         let review = self.take_review(app)?;
-        self.accept_proposal(app, review.source, review.panel);
+        self.publish(app, review.replacement, None);
         Ok(())
     }
 }

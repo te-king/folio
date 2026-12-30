@@ -296,14 +296,13 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
                 PanelBlock::List(rows(s, app, *feed, layer.values.get(name).unwrap() as usize).1)
             }
             Block::Rename {
-                initial,
                 placeholder,
                 submit,
                 ..
             } => {
                 blocks.push(PanelBlock::Prefix {
                     app,
-                    value: layer.draft.as_ref().unwrap_or(initial).clone(),
+                    value: s.form_value(app, layer, block).to_owned(),
                     placeholder: placeholder.clone(),
                 });
                 let files = &s.browser(app).files;
@@ -326,16 +325,10 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
                 submit,
             } => {
                 let draft = matches!(block, Block::Draft { .. });
-                let default = match (draft, app) {
-                    (true, _) => "",
-                    (_, App::Guest(_) | App::Local) => unreachable!("local profile has no forms"),
-                    (_, App::Calendar) => &s.calendar.query,
-                    (_, App::Files | App::FilesWindow(_)) => s.browser(app).files.query(),
-                };
                 PanelBlock::Form {
                     app,
                     draft,
-                    value: layer.draft.as_deref().unwrap_or(default).to_owned(),
+                    value: s.form_value(app, layer, block).to_owned(),
                     placeholder: placeholder.clone(),
                     submit: submit.clone(),
                 }
@@ -345,7 +338,7 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
     }
     if let Some(binding) = &layer.binding {
         blocks.push(PanelBlock::Interaction {
-            changed: binding.proposed(layer) != binding.snapshot.values(),
+            changed: binding.has_changes(layer),
             undo: binding.undo.is_some(),
             available: s.plugins.contains_key(&app),
         });
@@ -469,29 +462,31 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     }
                 }
                 Dialog::Review(review)=>{
-                    p{(if review.panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}
+                    @let change=&review.replacement;
+                    p{(if change.panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}
                     @if review.has_inspection() {
-                        @if review.panel.as_ref().is_some_and(folio_html::Panel::uses_grants) {
+                        @if change.keeps_access() {
                             small{"Folio will keep access to the inspected controls. App changes still need approval."}
                         } @else {
                             small{"Folio will give up access to the inspected controls. Choose App controls to inspect again."}
                         }
                     }
-                    @if review.panel.is_some() {
-                        @let layout=review.preview();
+                    @let layout=review.preview();
+                    @if change.panel.is_some() {
                         div.review-mode {
                             strong{(if layout.is_some() {"Layout preview"} else {"HTML source"})}
                             button id="review-toggle" data-action="toggle-source" {
                                 (if layout.is_some() {"View HTML"} else {"View layout"})
                             }
                         }
+                    }
+                    div.scroll-region {
+                        (preview::drafts(&change.drafts))
                         @if let Some(panel) = layout {
                             (preview::layout(panel))
                         } @else {
-                            pre.review-source.scroll-region{(review.source)}
+                            pre.review-source{(change.source)}
                         }
-                    } @else {
-                        pre{(review.source)}
                     }
                     button.primary data-action="accept"{"Apply"}
                 }

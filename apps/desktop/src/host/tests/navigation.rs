@@ -753,7 +753,12 @@ fn model_review_keeps_keyboard_navigation_outside_a_long_proposal() -> Result<()
     assert_eq!(c.dom.get_focussed_node_id(), Some(toggle(&c)));
     for selector in [".modal pre", ".panel-preview"] {
         c.enter();
-        let region = c.dom.query_selector(selector).unwrap().unwrap();
+        assert!(c.rect(selector).height > 0.);
+        let region = c
+            .dom
+            .query_selector(".modal .scroll-region")
+            .unwrap()
+            .unwrap();
         c.key_event(Code::PageDown, Modifiers::empty(), true);
         assert!(c.dom.get_node(region).unwrap().scroll_offset().y > 0.);
         c.key_event(Code::PageUp, Modifiers::empty(), true);

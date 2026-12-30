@@ -173,7 +173,15 @@ ol {list-style:none}
 .review-mode {justify-content:space-between;margin:4px 0 6px;font-size:14px}
 .review-mode button {min-height:40px;padding:0 10px;font-size:14px;color:#494f95;font-weight:bold}
 .modal .scroll-region {
-  max-height:38vh;overflow:auto;overflow-wrap:anywhere;margin:0;
+  max-height:38vh;overflow:auto;overflow-wrap:anywhere
+}
+.draft-impact {font-size:14px;margin:0 0 12px}
+.draft-impact div {padding:7px 11px;border-radius:8px;margin-bottom:4px}
+.draft-impact strong {margin-right:5px}
+.draft-impact .keep {background:#e7f5f1;color:#266057}
+.draft-impact .loss {background:#fff1e4;color:#884019}
+.panel-preview,.review-source {
+  margin:0;
   background:#f5f6fc;border:1px solid #e4e7f4;border-radius:12px;padding:14px;font-size:14px
 }
 .preview-title {display:block;font-size:16px;margin-bottom:8px}

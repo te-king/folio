@@ -59,7 +59,11 @@ fn prepared() -> Reply {
 fn updating_an_inactive_panel_preserves_layout_focus_and_other_dialogs() -> Result<()> {
     let (mut d, owner, socket) = inspected()?;
     let source = "<aside aria-label='Totals'><input data-bind='a1'><output data-calc='a1 * 2'>Total</output></aside>";
-    d.accept_proposal(owner, source.into(), d.panel_scope(owner).parse(source)?);
+    d.command(owner, "ask", "")?;
+    d.begin_generation("Add a total")?
+        .complete(Ok(source.into()));
+    next(&mut d)?;
+    d.command(owner, "accept", "")?;
     d.panel_command(owner, "detach", "")?;
     d.panel_command(owner, "increase:a1", "")?;
     d.windows.activate(App::Calendar.owner());
@@ -433,8 +437,11 @@ fn removing_the_last_app_input_keeps_only_the_local_calculator() -> Result<()> {
     assert!(crate::view::page(&d).contains("Folio will keep access to the inspected controls."));
     d.command(owner, "accept", "")?;
     d.panel_command(owner, "increase:shows", "")?;
+    let layer = d.layer(owner).unwrap();
+    assert!(!layer.binding.as_ref().unwrap().has_changes(layer));
     d.panel_command(owner, "increase:b2", "")?;
     let layer = d.layer(owner).unwrap();
+    assert!(layer.binding.as_ref().unwrap().has_changes(layer));
     assert!(layer.panel.has_binding("b2"));
     assert!(!layer.panel.has_binding("shows"));
     assert_eq!(layer.values.get("shows"), Some(3));
@@ -458,6 +465,11 @@ fn removing_the_last_app_input_keeps_only_the_local_calculator() -> Result<()> {
     next(&mut d)?;
     assert!(crate::view::page(&d).contains("Folio will give up access to the inspected controls."));
     assert!(d.binding(owner).is_some());
+    let Some(Dialog::Review(review)) = &d.dialog else {
+        bail!("Expected review")
+    };
+    assert_eq!(review.replacement.drafts.kept, ["shows"]);
+    assert_eq!(review.replacement.drafts.discarded, ["b2"]);
     d.command(owner, "accept", "")?;
     assert!(d.binding(owner).is_none());
     assert_eq!(d.layer(owner).unwrap().values.get("shows"), Some(3));
@@ -517,5 +529,98 @@ fn model_review_source_switch_rechecks_the_inspection() -> Result<()> {
     let layer = d.layer(owner).unwrap();
     assert_ne!(layer.source, COMPACT);
     assert_eq!(layer.values.get("a1"), Some(34));
+    Ok(())
+}
+
+#[test]
+fn draft_review_tracks_only_edits_and_never_resurrects_omitted_inputs() -> Result<()> {
+    let (mut d, owner, socket) = setup()?;
+    let snapshot: Snapshot =
+        serde_json::from_str(include_str!("../../../../../../examples/interaction.json"))?;
+    let initial = snapshot.values();
+    d.inspect(owner)?;
+    exchange(&mut d, &socket, Reply::Snapshot(snapshot))?;
+    let check = |d: &Desktop, changed| {
+        let layer = d.layer(owner).unwrap();
+        let binding = layer.binding.as_ref().unwrap();
+        assert_eq!(binding.has_changes(layer), changed);
+        assert_eq!(binding.proposed(layer) != initial, changed);
+    };
+    check(&d, false);
+    for (edit, revert) in [
+        ("toggle:duplex", "toggle:duplex"),
+        ("pick:sections:0", "pick:sections:0"),
+        ("pick:paper:1", "pick:paper:0"),
+        ("increase:copies", "decrease:copies"),
+    ] {
+        d.panel_command(owner, edit, "")?;
+        check(&d, true);
+        d.panel_command(owner, revert, "")?;
+        check(&d, false);
+    }
+    d.panel_command(owner, "edit-property:job", "")?;
+    d.command(owner, "save-property", "Sensitive text")?;
+    d.panel_command(owner, "pick:paper:1", "")?;
+    d.panel_command(owner, "pick:sections:0", "")?;
+    check(&d, true);
+
+    let full = d.layer(owner).unwrap().source.clone();
+    let partial = r#"<aside aria-label="Settings"><input data-bind="paper"></aside>"#;
+    for action in ["cancel", "accept"] {
+        d.command(owner, "ask", "")?;
+        let job = d.begin_generation("Keep paper")?;
+        assert!(!job.request.prompt.contains("Sensitive text"));
+        job.complete(Ok(partial.into()));
+        next(&mut d)?;
+        let Some(Dialog::Review(review)) = &d.dialog else {
+            bail!("Expected review")
+        };
+        let changes = &review.replacement.drafts;
+        assert_eq!(changes.kept, ["paper"]);
+        assert_eq!(changes.discarded, ["job", "sections"]);
+        assert!(changes.reset.is_empty());
+        d.command(owner, action, "")?;
+    }
+    d.command(owner, "ask", "")?;
+    d.begin_generation("Restore the layout")?.complete(Ok(full));
+    next(&mut d)?;
+    d.command(owner, "accept", "")?;
+    check(&d, true);
+    let binding = d.binding(owner).unwrap();
+    let mut expected = initial.clone();
+    expected.insert("paper".into(), folio_interaction::Value::Text("A4".into()));
+    assert_eq!(binding.proposed(d.layer(owner).unwrap()), expected);
+    assert_eq!(binding.snapshot.values(), initial);
+    d.panel_command(owner, "pick:paper:0", "")?;
+    check(&d, false);
+    Ok(())
+}
+
+#[test]
+fn read_only_fields_cannot_become_drafts() -> Result<()> {
+    let (mut d, owner, socket) = setup()?;
+    let mut snapshot: Snapshot =
+        serde_json::from_str(include_str!("../../../../../../examples/interaction.json"))?;
+    snapshot.actions.clear();
+    for p in &mut snapshot.properties {
+        p.readonly = true;
+    }
+    snapshot.collections[0].selection = None;
+    d.inspect(owner)?;
+    exchange(&mut d, &socket, Reply::Snapshot(snapshot))?;
+    for command in [
+        "toggle:duplex",
+        "increase:copies",
+        "edit-property:job",
+        "pick:paper:0",
+        "pick:sections:0",
+    ] {
+        assert!(d.panel_command(owner, command, "").is_err(), "{command}");
+    }
+    assert!(
+        !d.binding(owner)
+            .unwrap()
+            .has_changes(d.layer(owner).unwrap())
+    );
     Ok(())
 }

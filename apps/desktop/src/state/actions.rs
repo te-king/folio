@@ -208,7 +208,7 @@ impl Dialog {
                 Self::Names(..) => matches!(command, ApplyNames),
                 Self::Review(review) => {
                     matches!(command, Accept)
-                        || (review.panel.is_some() && matches!(command, ToggleSource))
+                        || (review.replacement.panel.is_some() && matches!(command, ToggleSource))
                 }
             }
     }

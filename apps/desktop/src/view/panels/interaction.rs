@@ -13,19 +13,10 @@ impl Widget {
     pub fn resolve(binding: &Binding, key: &str) -> Option<Self> {
         let s = &binding.snapshot;
         if let Some(p) = s.properties.iter().find(|p| p.name == key) {
-            let current = binding
-                .draft
-                .get(key)
-                .cloned()
-                .unwrap_or_else(|| p.kind.value());
-            return Some(Self::Property(p.clone(), current));
+            return Some(Self::Property(p.clone(), binding.property(p)));
         }
         if let Some(c) = s.collections.iter().find(|c| c.name == key) {
-            let ids = match binding.draft.get(key) {
-                Some(Value::Selection(ids)) => ids.clone(),
-                _ => vec![],
-            };
-            return Some(Self::Collection(c.clone(), ids));
+            return Some(Self::Collection(c.clone(), binding.selection(c).to_vec()));
         }
         let a = s.action(key).ok()?;
         Some(Self::Invoke(a.name.clone(), a.label.clone()))

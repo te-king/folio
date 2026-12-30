@@ -1,27 +1,59 @@
 //! Translate provider data into host-owned widgets. Numeric inputs still use
 //! the panel expression engine. Other drafts stay local to this binding.
 use super::*;
-use folio_interaction::{Kind, Value};
+use folio_interaction::{Collection, Kind, Property, Value};
 
 pub struct Binding {
     /// Host request that issued this snapshot, independent of provider revision text.
     pub(in crate::state) issued_by: u64,
     pub snapshot: Snapshot,
     pub undo: Option<Values>,
-    pub draft: Values,
+    // Only changed non-numeric inputs. The snapshot owns defaults, and
+    // Layer::values owns all writable integers used by expressions.
+    edits: Values,
     pub stale: bool,
 }
 impl Binding {
     pub(super) fn new(issued_by: u64, snapshot: Snapshot, undo: Option<Values>) -> Self {
-        let draft = snapshot.values();
         Self {
             issued_by,
             snapshot,
             undo,
-            draft,
+            edits: Values::new(),
             stale: false,
         }
     }
+    pub(in crate::state) fn edited_fields(&self) -> impl Iterator<Item = &str> {
+        self.edits.keys().map(String::as_str)
+    }
+
+    pub(in crate::state) fn retain_edits(&mut self, keys: &[String]) {
+        self.edits.retain(|key, _| keys.contains(key));
+    }
+
+    pub fn property(&self, p: &Property) -> Value {
+        self.edits
+            .get(&p.name)
+            .cloned()
+            .unwrap_or_else(|| p.kind.value())
+    }
+
+    pub fn selection<'a>(&'a self, c: &'a Collection) -> &'a [String] {
+        match self.edits.get(&c.name) {
+            Some(Value::Selection(ids)) => ids,
+            _ => c.selection.as_ref().map_or(&[], |s| s.selected.as_slice()),
+        }
+    }
+
+    /// Rendering only needs to know if a settings review is available.
+    /// Materialize complete, private arguments only for an actual request.
+    pub fn has_changes(&self, layer: &Layer) -> bool {
+        !self.edits.is_empty()
+            || layer
+                .number_edits()
+                .any(|(key, _)| layer.panel.has_binding(key))
+    }
+
     pub fn proposed(&self, layer: &Layer) -> Values {
         let mut values = self.snapshot.values();
         for (name, value) in &mut values {
@@ -30,7 +62,7 @@ impl Binding {
             }
             if let Some(v) = layer.values.get(name) {
                 *value = Value::Integer(v);
-            } else if let Some(v) = self.draft.get(name) {
+            } else if let Some(v) = self.edits.get(name) {
                 value.clone_from(v);
             }
         }
@@ -62,31 +94,41 @@ impl Binding {
         Ok((Change { values, mode }, request))
     }
     fn edit(&mut self, name: &str, edit: Edit) -> Result<()> {
-        let old = self.draft.get(name).context("Read-only or unknown field")?;
-        let next = if let Some(p) = self.snapshot.properties.iter().find(|p| p.name == name) {
-            let v = match (&p.kind, edit, old) {
-                (Kind::Boolean { .. }, Edit::Toggle, Value::Boolean(b)) => Value::Boolean(!b),
-                (Kind::Choice { options, .. }, Edit::Pick(index), _) => {
-                    Value::Text(options.get(index).context("Unknown option")?.id.clone())
-                }
-                (Kind::Text { .. }, Edit::Text(value), _) => Value::Text(value),
-                _ => bail!("Wrong property operation"),
+        let (initial, next) =
+            if let Some(p) = self.snapshot.properties.iter().find(|p| p.name == name) {
+                ensure!(!p.readonly, "Read-only field");
+                let initial = p.kind.value();
+                let old = self.edits.get(name).unwrap_or(&initial);
+                let v = match (&p.kind, edit, old) {
+                    (Kind::Boolean { .. }, Edit::Toggle, Value::Boolean(b)) => Value::Boolean(!b),
+                    (Kind::Choice { options, .. }, Edit::Pick(index), _) => {
+                        Value::Text(options.get(index).context("Unknown option")?.id.clone())
+                    }
+                    (Kind::Text { .. }, Edit::Text(value), _) => Value::Text(value),
+                    _ => bail!("Wrong property operation"),
+                };
+                ensure!(p.kind.accepts(&v), "Invalid property value");
+                (initial, v)
+            } else {
+                let c = self
+                    .snapshot
+                    .collections
+                    .iter()
+                    .find(|c| c.name == name)
+                    .context("Unknown collection")?;
+                let Edit::Pick(index) = edit else {
+                    bail!("Choose a collection item")
+                };
+                let selection = c.selection.as_ref().context("Read-only collection")?;
+                let initial = Value::Selection(selection.selected.clone());
+                let v = c.pick(self.edits.get(name).unwrap_or(&initial), index)?;
+                (initial, v)
             };
-            ensure!(p.kind.accepts(&v), "Invalid property value");
-            v
+        if next == initial {
+            self.edits.remove(name);
         } else {
-            let c = self
-                .snapshot
-                .collections
-                .iter()
-                .find(|c| c.name == name)
-                .context("Unknown collection")?;
-            let Edit::Pick(index) = edit else {
-                bail!("Choose a collection item")
-            };
-            c.pick(old, index)?
-        };
-        self.draft.insert(name.to_string(), next);
+            self.edits.insert(name.to_owned(), next);
+        }
         Ok(())
     }
 }
@@ -131,13 +173,13 @@ impl Desktop {
         let Kind::Text { max_length, .. } = p.kind else {
             bail!("Expected text")
         };
-        let Some(Value::Text(value)) = b.draft.get(&name) else {
+        let Value::Text(value) = b.property(p) else {
             bail!("Missing text")
         };
         self.dialog = Some(Dialog::Property {
             name,
             label: p.label.clone(),
-            value: value.clone(),
+            value,
             max_length,
         });
         self.context = app;
@@ -153,13 +195,8 @@ impl Desktop {
     }
     pub(super) fn show_binding(&mut self, app: App, binding: Binding) -> Result<()> {
         let inspection = folio_html::Inspection::new(&binding.snapshot)?;
-        self.publish(
-            app,
-            inspection.source,
-            Some(inspection.panel),
-            PanelUpdate::Inspection,
-        );
-        self.layers.get_mut(&app).unwrap().binding = Some(binding);
+        let change = Replacement::new(inspection.source, Some(inspection.panel), None);
+        self.publish(app, change, Some(binding));
         self.context = app;
         self.windows.activate(self.panel_target(app));
         Ok(())
@@ -175,35 +212,21 @@ impl Desktop {
             "Target changed. Check the app and refresh"
         );
         for block in &mut layer.panel.blocks {
-            if let folio_html::Block::BoundNumber(n) = block
-                && let Some(Value::Integer(value)) = binding.draft.get(&n.name)
-            {
-                n.initial = *value;
+            if let folio_html::Block::BoundNumber(n) = block {
+                let property = binding
+                    .snapshot
+                    .properties
+                    .iter()
+                    .find(|p| p.name == n.name)
+                    .context("Missing number")?;
+                let Kind::Integer { value, .. } = property.kind else {
+                    bail!("Expected a number")
+                };
+                n.initial = value;
             }
         }
         layer.values = folio_html::Values::new(&layer.panel, None);
         layer.binding = Some(binding);
         Ok(())
-    }
-    pub(in crate::state) fn accept_proposal(
-        &mut self,
-        app: App,
-        src: String,
-        panel: Option<Panel>,
-    ) {
-        let binding = self.layers.get_mut(&app).and_then(|l| l.binding.take());
-        self.publish(app, src, panel, PanelUpdate::Edit);
-        if let Some(layer) = self.layers.get_mut(&app)
-            && let Some(mut binding) = binding
-            && layer.panel.uses_grants()
-        {
-            // A removed draft must never reappear as a hidden proposed edit.
-            for (name, value) in binding.snapshot.values() {
-                if !layer.panel.has_binding(&name) {
-                    binding.draft.insert(name, value);
-                }
-            }
-            layer.binding = Some(binding);
-        }
     }
 }
