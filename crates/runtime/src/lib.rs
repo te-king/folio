@@ -1,4 +1,4 @@
-//! Headless validation and immutable snapshots of the desktop FIS profile.
+//! Headless validation and immutable snapshots of a host-defined FIS profile.
 //! A host publishes a candidate only after its own policies have passed.
 pub mod assistant;
 mod schema;
@@ -11,31 +11,45 @@ use folio_fis::Sheet;
 pub use forms::{Answer, DraftStamp, Drafts, Invocation, Values};
 use std::collections::BTreeSet;
 
-pub struct Runtime<S: Schema> {
+/// A profile assigns meaning to a resolved sheet. No window or collection
+/// is required. Desktop clients get this implementation through [Schema].
+pub trait Profile {
+    type Output;
+    fn compile(tree: &folio_fis::Tree) -> Result<Self::Output>;
+}
+
+impl<S: Schema> Profile for S {
+    type Output = Layout<S>;
+    fn compile(tree: &folio_fis::Tree) -> Result<Self::Output> {
+        schema::compile(tree)
+    }
+}
+
+pub struct Runtime<P: Profile> {
     sheet: Sheet,
     assistant_source: Option<std::sync::Arc<str>>,
-    pub layout: Layout<S>,
+    pub layout: P::Output,
     pub revision: u64,
 }
 
 /// Only uninterrupted layer lifetimes can retain presentation state.
-pub struct Transition<S: Schema> {
-    pub next: Runtime<S>,
+pub struct Transition<P: Profile> {
+    pub next: Runtime<P>,
     pub retained: BTreeSet<String>,
 }
 
-impl<S: Schema> Runtime<S> {
+impl<P: Profile> Runtime<P> {
     pub fn new(base: &str) -> Result<Self> {
         let sheet = Sheet::new(base)?;
         Ok(Self {
-            layout: schema::compile(&sheet.tree)?,
+            layout: P::compile(&sheet.tree)?,
             sheet,
             revision: 0,
             assistant_source: None,
         })
     }
 
-    pub fn with_patches(&self, patches: &[&str]) -> Result<Transition<S>> {
+    pub fn with_patches(&self, patches: &[&str]) -> Result<Transition<P>> {
         // Track uninterrupted layer lifetimes even when a transaction
         // drops and reintroduces the same layer name.
         let mut retained: BTreeSet<_> = self.sheet.names().map(str::to_owned).collect();
@@ -49,7 +63,7 @@ impl<S: Schema> Runtime<S> {
                 .assistant_source
                 .clone()
                 .filter(|_| retained.contains("assistant")),
-            layout: schema::compile(&sheet.tree)?,
+            layout: P::compile(&sheet.tree)?,
             sheet,
             revision: self.revision + u64::from(!patches.is_empty()),
         };

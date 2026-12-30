@@ -1,5 +1,4 @@
-//! A host supplies only its vocabulary. The window hierarchy, panel schema,
-//! property validation and transaction boundary are common to all clients.
+//! Desktop collection profile for applications with a primary view and optional panel.
 use crate::{Fields, Panel};
 use anyhow::{Context, Result, bail, ensure};
 use folio_fis::{Node, Tree, Value};
@@ -40,6 +39,8 @@ impl SchemaError {
     }
 }
 
+/// The desktop profile supplies the window hierarchy and panel schema.
+/// Each app specifies its own vocabulary and allowed actions.
 pub trait Schema: Sized {
     type Tool;
     type Intent: Copy + Eq;
@@ -47,9 +48,9 @@ pub trait Schema: Sized {
     type Sidebar;
     type Body;
     type Feed: Copy + Eq;
-    /// Every app exposes its current visible collection as $items.
     /// Presence of these layers also changes host controls outside the sheet.
     const CHROME_LAYERS: &'static [&'static str] = &[];
+    /// A desktop collection exposes its current visible items as $items.
     const ITEMS: Self::Feed;
     const NAVIGATION: &'static str;
     const CONTENT: &'static str;
