@@ -1,6 +1,6 @@
 //! Exercises independently packaged clients over the private WAYLAND_SOCKET.
 use anyhow::Result;
-use folio_wayland::{Compositor, Input, Launch, WindowId};
+use folio_wayland::{Compositor, Frame, Input, Launch, WindowId};
 use std::ffi::OsString;
 const FIRST: WindowId = WindowId {
     client: 0,
@@ -67,16 +67,39 @@ fn terminal_reconfigures_and_accepts_keyboard_input() -> Result<()> {
     Ok(())
 }
 
+// Weston 13 paints the photo into the toplevel. Weston 14 uses a child
+// surface. Compare the centre of the image so focus changes to the frame
+// or differences between window titles cannot satisfy either test.
+fn photo_pixels(frame: &Frame) -> Vec<u8> {
+    let layer = match frame.layers.as_slice() {
+        [flat] => flat,
+        [parent, photo] => {
+            assert!(photo.origin.1 > 0 && photo.height < parent.height);
+            photo
+        }
+        layers => panic!("Unexpected photo layer count {}", layers.len()),
+    };
+    let (w, h) = (layer.width as usize, layer.height as usize);
+    assert!(w >= 128 && h >= 128);
+    let x = (w / 2 - 64) * 4;
+    layer
+        .pixels
+        .chunks_exact(w * 4)
+        .skip(h / 2 - 64)
+        .take(128)
+        .flat_map(|row| &row[x..x + 128 * 4])
+        .copied()
+        .collect()
+}
+
 #[test]
 #[ignore = "requires weston-image on PATH"]
-fn photo_subsurface_receives_scroll() -> Result<()> {
+fn photo_receives_scroll() -> Result<()> {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/files/assets/Hills.jpg");
     let client = start(&["weston-image".into(), path.into_os_string()], (760, 560))?;
     let first = client.wait_for_frame(FIRST, WAIT)?;
-    assert_eq!(first.layers.len(), 2);
-    let photo = &first.layers[1];
-    assert!(photo.origin.1 > 0 && photo.height < first.layers[0].height);
+    let photo = photo_pixels(&first);
     let control = client.control(FIRST);
     // Weston Image zooms at the pointer with Ctrl+wheel.
     control.input(Input::Focus(true));
@@ -93,7 +116,7 @@ fn photo_subsurface_receives_scroll() -> Result<()> {
     let start = Instant::now();
     loop {
         let next = client.wait_for_frame(FIRST, WAIT.saturating_sub(start.elapsed()))?;
-        if next.layers[1].pixels != photo.pixels {
+        if photo_pixels(&next) != photo {
             break;
         }
     }
@@ -209,7 +232,7 @@ fn two_toplevels_from_one_process_close_independently() -> Result<()> {
     };
     let a = display.wait_for_frame(FIRST, WAIT)?;
     let b = display.wait_for_frame(sibling, WAIT)?;
-    assert!(a.layers[1].pixels != b.layers[1].pixels);
+    assert!(photo_pixels(&a) != photo_pixels(&b));
     display.control(FIRST).close();
     let control = display.control(sibling);
     control.resize((880, 660));
