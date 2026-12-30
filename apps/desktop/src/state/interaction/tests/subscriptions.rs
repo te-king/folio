@@ -187,6 +187,35 @@ fn idle_disconnect_revokes_review_and_model_result() -> Result<()> {
 }
 
 #[test]
+fn failed_reinspection_withdraws_the_old_grant_without_losing_the_channel() -> Result<()> {
+    for pending in [false, true] {
+        let (mut d, owner, socket) = inspected()?;
+        d.panel_command(owner, "detach", "")?;
+        d.inspect(owner)?;
+        if pending {
+            notify(&mut d, &socket, "first")?;
+        }
+        let error = exchange(
+            &mut d,
+            &socket,
+            Reply::Error {
+                message: "Choose a smaller selection".into(),
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "Choose a smaller selection");
+        assert!(d.layer(owner).is_none());
+        assert!(d.windows.lookup(Content::Tool(owner)).is_none());
+        assert!(d.plugins[&owner].busy.is_none());
+        assert!(d.panel_command(owner, "increase:a1", "").is_err());
+        d.inspect(owner)?;
+        exchange(&mut d, &socket, live("second", 20)?)?;
+        assert_eq!(d.binding(owner).unwrap().snapshot.revision, "second");
+    }
+    Ok(())
+}
+
+#[test]
 fn cancelled_reinspection_cannot_leave_a_superseded_subscription() -> Result<()> {
     let (mut d, owner, socket) = inspected()?;
     d.inspect(owner)?;

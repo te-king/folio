@@ -2,13 +2,15 @@
 from pathlib import Path
 import json
 import runpy
+import select
+import socket
 import sys
 import tempfile
 import unittest
 
 PLUGINS = Path(__file__).resolve().parents[2] / "plugins"
 sys.path.insert(0, str(PLUGINS))
-from folio_plugin import Reading, Rejected, Session
+from folio_plugin import Reading, Rejected, Session, encode, serve_stream
 
 
 class Settings:
@@ -185,6 +187,135 @@ class TypedProtocol(unittest.TestCase):
 
 
 class Calc(unittest.TestCase):
+    def test_live_edits_revoke_queued_apply_and_refresh_only_watched_inputs(self):
+        office = runpy.run_path(str(PLUGINS / "folio-calc"))["office"]
+        with office(True, None) as calc:
+            session = Session(calc, live=True)
+            cells = calc.doc.Sheets.getByIndex(0).getCellRangeByName
+            self.assertIsNone(calc.changes)
+            rev = session.handle(dict(op="inspect", pid=1))["revision"]
+            token = session.handle(dict(op="prepare", revision=rev,
+                                        values=dict(b2=500, b3=75)))["token"]
+            cells("D1").Value = 10
+            self.assertFalse(select.select([calc.changes], [], [], 0)[0])
+
+            # Split a queued confirmation. A reverted edit between fragments
+            # must invalidate the token before the rest of the frame is read.
+            host, provider = socket.socketpair()
+
+            class SplitRequest:
+                first = True
+
+                def fileno(self):
+                    return provider.fileno()
+
+                def read1(self, size):
+                    if not self.first:
+                        return provider.recv(size)
+                    self.first = False
+                    prefix = provider.recv(1)
+                    cells("B2").Value = 400
+                    cells("B2").Value = 380
+                    return prefix
+
+            with host, provider, provider.makefile("wb") as writer:
+                host.sendall(encode(2, dict(op="apply", revision=rev, token=token)))
+                host.shutdown(socket.SHUT_WR)
+                serve_stream(session, SplitRequest(), writer)
+                provider.shutdown(socket.SHUT_WR)
+                with host.makefile("rb") as stream:
+                    notice, reply = map(json.loads, stream)
+            self.assertEqual(notice, dict(id=0, version=1, body=dict(op="changed", revision=rev)))
+            self.assertEqual((reply["id"], reply["body"]["op"]), (2, "error"))
+            self.assertIsNone(session.prepared)
+            self.assertEqual(cells("B2").Value, 380)
+
+            cells("B3").Value = 60
+            # The first notice is enough, even after the wakeup was drained.
+            self.assertFalse(select.select([calc.changes], [], [], 0)[0])
+            refreshed = session.handle(dict(op="refresh", revision=rev))
+            self.assertTrue(refreshed["live"])
+            self.assertEqual(refreshed["controls"][1]["value"], 60)
+            self.assertEqual(refreshed["facts"], ["Current revenue  22,800"])
+            rev = refreshed["revision"]
+            token = session.handle(dict(op="prepare", revision=rev,
+                                        values=dict(b2=500, b3=75)))["token"]
+            receipt = session.handle(dict(op="apply", revision=rev, token=token))
+            self.assertEqual(receipt["facts"], ["Current revenue  37,500"])
+            self.assertFalse(select.select([calc.changes], [], [], 0)[0])
+            cells("B2").Value = 460
+            self.assertTrue(select.select([calc.changes], [], [], 1)[0])
+
+    def test_live_selection_never_follows_or_reacquires_without_inspection(self):
+        office = runpy.run_path(str(PLUGINS / "folio-calc"))["office"]
+        with office(True, None) as calc:
+            session = Session(calc, live=True)
+            cells = calc.doc.Sheets.getByIndex(0).getCellRangeByName
+            rev = session.handle(dict(op="inspect", pid=1))["revision"]
+            old = calc.changes
+            calc.controller.select(cells("B3"))
+            self.assertTrue(select.select([old], [], [], 1)[0])
+            old.drain()
+            self.assertIsNotNone(session.invalidate())
+            self.assertRaises(Rejected, session.handle, dict(op="refresh", revision=rev))
+            calc.controller.select(cells("B2:B3"))
+            self.assertFalse(select.select([old], [], [], 0)[0])
+            self.assertRaises(Rejected, session.handle, dict(op="refresh", revision=rev))
+
+            calc.controller.select(cells("B3"))
+            snapshot = session.handle(dict(op="inspect", pid=1))
+            self.assertEqual(old.fileno(), -1)
+            self.assertEqual(snapshot["context"], "Launch.B3")
+            watch = calc.changes
+            cells("B2").Value = 360
+            self.assertFalse(select.select([watch], [], [], 0)[0])
+            cells("B3").Value = 42
+            self.assertTrue(select.select([watch], [], [], 1)[0])
+            watch.drain()
+            session.invalidate()
+            refreshed = session.handle(dict(op="refresh", revision=snapshot["revision"]))
+            self.assertEqual([c["value"] for c in refreshed["controls"]], [42])
+        self.assertEqual(watch.fileno(), -1)
+
+    def test_sheet_switch_and_failed_inspection_withdraw_previous_grant(self):
+        office = runpy.run_path(str(PLUGINS / "folio-calc"))["office"]
+        with office(True, None) as calc:
+            session = Session(calc, live=True)
+            sheets = calc.doc.Sheets
+            sheets.insertNewByName("Other", 1)
+            inspect = dict(op="inspect", pid=1)
+            rev = session.handle(inspect)["revision"]
+            calc.controller.setActiveSheet(sheets.getByIndex(1))
+            self.assertTrue(select.select([calc.changes], [], [], 1)[0])
+            calc.changes.drain()
+            session.invalidate()
+            self.assertRaises(Rejected, session.handle, dict(op="refresh", revision=rev))
+            sheet = sheets.getByIndex(0)
+            calc.controller.setActiveSheet(sheet)
+            calc.controller.select(sheet.getCellRangeByName("A1:D3"))
+            self.assertRaises(Rejected, session.handle, inspect)
+            self.assertIsNone(calc.changes)
+            calc.controller.select(sheet.getCellRangeByName("B2:B3"))
+            self.assertRaises(Rejected, session.handle, dict(op="refresh", revision=rev))
+            self.assertRaises(Rejected, session.handle, dict(op="prepare", revision=rev,
+                                                             values=dict(b2=500, b3=75)))
+            rev = session.handle(inspect)["revision"]
+            token = session.handle(dict(op="prepare", revision=rev,
+                                        values=dict(b2=500, b3=75)))["token"]
+            # A range listener need not signal format or permission changes.
+            cell = sheet.getCellRangeByName("B3")
+            original = cell.NumberFormat
+            cell.NumberFormat = 1 if original != 1 else 0
+            self.assertRaises(Rejected, session.handle, dict(op="apply", revision=rev, token=token))
+            self.assertEqual(cell.Value, 55)
+            cell.NumberFormat = original
+            rev = session.handle(inspect)["revision"]
+            token = session.handle(dict(op="prepare", revision=rev,
+                                        values=dict(b2=500, b3=75)))["token"]
+            sheet.protect("test")
+            self.assertRaises(Rejected, session.handle, dict(op="apply", revision=rev, token=token))
+            self.assertEqual(sheet.getCellRangeByName("B3").Value, 55)
+
     def test_existing_file_needs_manual_save(self):
         office = runpy.run_path(str(PLUGINS / "folio-calc"))["office"]
         with tempfile.TemporaryDirectory() as directory:
@@ -220,6 +351,7 @@ class Calc(unittest.TestCase):
                 return dict(op="apply", revision=rev, token=proposal["token"])
 
             self.assertEqual(inspect()["metrics"][0]["expression"], "b2 * b3")
+            self.assertIsNone(calc.changes)
             change = prepare(b2=400, b3=65)
             select("B3")
             self.assertRaises(Rejected, session.handle, change)

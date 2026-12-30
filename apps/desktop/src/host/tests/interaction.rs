@@ -19,13 +19,15 @@ fn wait_for_provider(c: &mut Client) {
     assert!(c.state.error.is_none(), "{:?}", c.state.error);
 }
 
-fn exercise(program: &str, plugin: &str, key: &str, initial: i64) -> Result<()> {
+fn inspect_client(program: &str, args: &[&str], plugin: &str) -> Result<Client> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut c = client(Mode::Calendar, 1280, 800);
     c.state.windows.launch(["Client".into()], false);
     c.state.registrations = Registrations::parse(vec![format!("1={plugin}")], None, 1)?;
     c.update();
-    c.embed(&[&[root.join(program).into()]])?;
+    let mut command = vec![root.join(program).into_os_string()];
+    command.extend(args.iter().map(std::ffi::OsString::from));
+    c.embed(&[&command])?;
     c.session.as_ref().unwrap().snapshot()?;
     c.read_guest();
     c.dom.resolve_at_time_origin();
@@ -34,6 +36,12 @@ fn exercise(program: &str, plugin: &str, key: &str, initial: i64) -> Result<()> 
     c.click("[data-action=inspect]");
     wait_for_provider(&mut c);
     assert!(c.state.popup(owner));
+    Ok(c)
+}
+
+fn exercise(program: &str, plugin: &str, key: &str, initial: i64) -> Result<()> {
+    let mut c = inspect_client(program, &[], plugin)?;
+    let owner = App::Guest(FIRST);
     let value = |c: &Client| match c.state.binding(owner).unwrap().snapshot.values()[key] {
         folio_interaction::Value::Integer(n) => n,
         _ => panic!("expected number"),
@@ -89,6 +97,51 @@ fn interaction_accessible_gtk_app() -> Result<()> {
 #[ignore = "requires LibreOffice Calc, GTK3 backend and python3-uno"]
 fn interaction_calc_selection() -> Result<()> {
     exercise("plugins/folio-calc", "app", "b3", 55)
+}
+
+#[test]
+#[ignore = "requires LibreOffice Calc, GTK3 backend and python3-uno"]
+fn interaction_calc_live_selection_requires_reinspection() -> Result<()> {
+    let mut c = inspect_client("plugins/folio-calc", &["--live"], "app")?;
+    let owner = App::Guest(FIRST);
+    let snapshot = &c.state.binding(owner).unwrap().snapshot;
+    assert!(snapshot.live);
+    assert_eq!(snapshot.context, "Launch.B2:B3");
+    c.click("[data-action='increase:b3']");
+    c.click("[data-action=preview-change]");
+    wait_for_provider(&mut c);
+    c.click("[data-action=confirm-change]");
+    wait_for_provider(&mut c);
+    assert!(c.state.binding(owner).unwrap().undo.is_some());
+
+    // A native click in the grid moves the selection outside the inspected cells.
+    c.click("#wayland-0-0");
+    let start = Instant::now();
+    while c.state.binding(owner).is_some() {
+        c.read_guest();
+        if c.state.poll() {
+            c.update();
+        }
+        assert!(start.elapsed() < Duration::from_secs(6), "No Calc update");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        c.state
+            .error
+            .as_deref()
+            .is_some_and(|error| error.contains("Inspect the app again")),
+        "{:?}",
+        c.state.error
+    );
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    assert!(c.state.plugins.contains_key(&owner));
+    c.click(".ask");
+    c.click("[data-action=inspect]");
+    wait_for_provider(&mut c);
+    let next = &c.state.binding(owner).unwrap().snapshot;
+    assert!(next.live);
+    assert_ne!(next.context, "Launch.B2:B3");
+    Ok(())
 }
 
 #[test]

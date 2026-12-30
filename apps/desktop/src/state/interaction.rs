@@ -210,6 +210,16 @@ impl Desktop {
         let Some(Dialog::Waiting(_, job)) = self.dialog.take() else {
             unreachable!()
         };
+        let inspecting = matches!(job, Job::Inspect);
+        let result = self.accept_reply(app, job, reply);
+        // An inspection can retire the previous watch before failing. Remove
+        // the old grant before deciding whether to refresh a pending notice.
+        if inspecting && result.is_err() && self.binding(app).is_some() {
+            self.discard(app);
+        }
+        result
+    }
+    fn accept_reply(&mut self, app: App, job: Job, reply: Reply) -> Result<()> {
         match (job, reply) {
             (_, Reply::Error { message }) => bail!("{message}"),
             (Job::Inspect, Reply::Snapshot(snapshot)) => {

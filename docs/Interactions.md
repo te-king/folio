@@ -16,7 +16,7 @@ On Debian or Ubuntu, install `python3-gi gir1.2-gtk-3.0` for [Print Studio](../e
 | ![Typed Print Studio panel](../previews/print-interaction.png) | ![The same Copies slider through AT-SPI](../previews/atspi-interaction.png) |
 | The app supplies typed settings, selectable sections, the latest proof and a proof action. | The adapter discovers a labelled slider and exposes it as `value1`. |
 
-In the direct app example, click inside Print Studio and press **Alt+C** to toggle Cover. Watch the selected sections change in the **Live** panel. Press the shortcut again to restore the original selection. You can also change the paper size or move the native slider. The AT-SPI adapter and Calc still use manual refresh.
+In the direct app example, click inside Print Studio and press **Alt+C** to toggle Cover. Watch the selected sections change in the **Live** panel. Press the shortcut again to restore the original selection. You can also change the paper size or move the native slider. The AT-SPI adapter uses manual refresh.
 
 Increase Copies. The native slider stays at 12 until you select **Review changes** and then **Apply in app**. Try **Review undo** to put it back. This example never prints anything.
 
@@ -38,13 +38,17 @@ Activate a window and open **Ask Folio → App controls**. The optional `--inspe
 Install `libreoffice-calc libreoffice-gtk3 python3-uno`. The [launcher](../plugins/folio-calc) creates a separate LibreOffice profile and a randomly named local UNO pipe. Run the demo first.
 
 ```sh
-./folio --plugin 1=app --inspect 1 --embed ./plugins/folio-calc
+./folio --plugin 1=app --inspect 1 --embed ./plugins/folio-calc --live
 ./folio --plugin 1=app --embed ./plugins/folio-calc ./budget.ods
 ```
 
 ![Live Calc and the projected revenue popup](../previews/calc-interaction.png)
 
 The demo selects `Launch.B2:B3`. B4 contains the real spreadsheet formula `=B2*B3`. Change a number to see a local revenue projection. Confirm to write the reviewed rectangle to the open sheet and let Calc recalculate. **Save in Calc** if you want to keep changes. Save before exiting Folio, which closes the nested display.
+
+Pass `--live` after `./plugins/folio-calc` to watch the explicitly inspected range. Calc uses manual **Refresh** by default. With live updates enabled, an edit that keeps the selection in place refreshes the values and clears pending drafts, reviews and undo. A confirmed Folio write keeps its own undo. Try clicking another cell in Calc. The panel closes and **Ask Folio → App controls** is required to inspect the new selection. Returning to the original cells does not restore the grant. If inspection fails, Folio removes the old controls and keeps the connection open for another attempt.
+
+Calc can report a selection change even when reselecting the same cells. Folio treats every such signal, including a sheet switch, as a reason to inspect again. Changes to formatting, protection, sheet names or formulas outside the range may produce no range event. Use **Refresh** after those changes. The bridge rechecks the target and permissions before every write.
 
 With your own file, choose a single rectangle of up to eight unprotected, unmerged whole-number inputs in number or currency format. Then open **App controls**. Unsupported selections are read-only or return a selection error. The launcher disables macro execution and external updates when opening a file. Use documents you trust. It never requests a save. The bridge checks the document, controller, selection, input formats and values again before one range write. Controller locking suppresses redraws and does not guarantee isolation from concurrent writers.
 
@@ -99,6 +103,8 @@ copies.connect("value-changed", changed)
 for checkbox in checks.values():
     checkbox.connect("toggled", changed)
 ```
+
+For a blocking adapter with native callbacks, use `serve(provider, live=True)`. The [Calc launcher](../plugins/folio-calc) implements `inspect_live(pid)` to bind a fresh watch on explicit inspection. Expose `provider.changes` as `None` before inspection and a selectable object with `fileno()` and `drain()` afterward. Native callbacks wake the serving thread, which drains changes before queued requests. Keep `read(pid)` scoped to that inspection. Release the old watch on reinspection and disconnect.
 
 For a provider in another language, the exchange after inspection looks like this. The host requests updated data only while it still has the matching panel.
 

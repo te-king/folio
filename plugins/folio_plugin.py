@@ -146,7 +146,14 @@ class Session:
             if type(pid) is not int or pid <= 0 or self.pid not in (None, pid):
                 raise Rejected("Invalid application target.")
             self.pid = pid
-            return self.publish(self.provider.read(pid))
+            # A failed reinspection must not leave the previous target usable
+            # after its native subscription has been removed.
+            self.current = self.revision = None
+            self.dirty = False
+            read = self.provider.read
+            if self.live:
+                read = getattr(self.provider, "inspect_live", read)
+            return self.publish(read(pid))
         if op == "refresh":
             if not self.live or not self.dirty or body.get("revision") != self.revision:
                 raise Rejected("No matching live update.")
@@ -211,29 +218,48 @@ def encode(request_id, body):
     return data
 
 
-def serve(provider, process=None):
+def serve(provider, process=None, *, live=False):
     """Use a dedicated inherited socket in an app, stdin/stdout in a sidecar."""
-    session = Session(provider)
+    session = Session(provider, live=live)
     fd = os.environ.get("FOLIO_INTERACTION_FD")
-    if fd is not None:
-        channel = socket.socket(fileno=int(fd))
+    if fd is None:
+        return serve_stream(session, sys.stdin.buffer, sys.stdout.buffer, process)
+    with socket.socket(fileno=int(fd)) as channel:
         channel.set_inheritable(False)
-        reader, writer = channel.makefile("rb"), channel.makefile("wb")
-    else:
-        reader, writer = sys.stdin.buffer, sys.stdout.buffer
+        with channel.makefile("rb") as reader, channel.makefile("wb") as writer:
+            serve_stream(session, reader, writer, process)
+
+
+def serve_stream(session, reader, writer, process=None):
+    """Serialize native wakeups and requests on the provider thread."""
+    buffer = bytearray()
     while True:
-        if process is not None:
-            if process.poll() is not None:
-                return
-            if not select.select([reader], [], [], .1)[0]:
+        if process is not None and process.poll() is not None:
+            return
+        changes = session.provider.changes if session.live else None
+        if process is not None or changes is not None:
+            inputs = [reader] if changes is None else [reader, changes]
+            ready, _, _ = select.select(inputs, [], [], .1 if process is not None else None)
+            # Invalidate before handling a simultaneously queued confirmation.
+            if changes in ready:
+                changes.drain()
+                notice = session.invalidate()
+                if notice is not None:
+                    writer.write(notice)
+                    writer.flush()
+            if reader not in ready:
                 continue
-        line = reader.readline(MAX_FRAME + 1)
-        if not line:
+        # A partial request must not block later native changes or process exit.
+        chunk = reader.read1(MAX_FRAME - len(buffer))
+        if not chunk:
             return
-        if len(line) > MAX_FRAME or not line.endswith(b"\n"):
+        buffer.extend(chunk)
+        while (end := buffer.find(b"\n")) >= 0:
+            writer.write(session.respond(buffer[:end]))
+            writer.flush()
+            del buffer[:end + 1]
+        if len(buffer) == MAX_FRAME:
             return
-        writer.write(session.respond(line))
-        writer.flush()
 
 
 def serve_glib(glib, session):
