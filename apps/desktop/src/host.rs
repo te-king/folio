@@ -170,11 +170,7 @@ impl EventHandler for Input<'_> {
             _ => None,
         };
         if let Some(cmd) = cmd {
-            let app = match attr("data-app") {
-                Some("calendar") => Some(App::Calendar),
-                Some("files") => Some(App::Files),
-                _ => None,
-            };
+            let app = attr("data-app").and_then(App::from_key);
             let field = attr("data-field").unwrap_or("editor");
             let value = dom
                 .get_element_by_id(field)

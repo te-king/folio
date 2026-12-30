@@ -22,7 +22,7 @@ The first launch starts [tiled](previews/desktop.png). Drag a title or a blank p
 - Press **Escape** during a drag to undo it. **Tile windows** in the dock resets the arrangement.
 - At 720 logical pixels wide or less, only the active window is shown. Widening the desktop restores the floating arrangement. Two snapped built-ins fit side by side from 1112 pixels.
 
-In Calendar, pick **Focus time**, choose an open block and review it before saving. In Files, use **Ask Folio** to try **Quick search**, **Images** or **Largest files**. Dismiss a panel with its × button. Calendar changes last for the session. Files defaults to sample content and browses an explicit root read-only. The demo date defaults to 13 May 2026 and accepts `--date YYYY-MM-DD`.
+In Calendar, pick **Focus time**, choose an open block and review it before saving. In Files, use **+** to open another independent Files window. Use **Ask Folio** to try **Quick search**, **Images** or **Largest files**. Dismiss a panel with its × button. Calendar changes last for the session. Files defaults to sample content and browses an explicit root read-only. The demo date defaults to 13 May 2026 and accepts `--date YYYY-MM-DD`.
 
 | Calendar | Files |
 | --- | --- |

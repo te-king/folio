@@ -9,7 +9,7 @@ pub enum App {
     Files,
 }
 
-impl From<App> for folio_html::App {
+impl From<App> for folio_html::Capabilities {
     fn from(app: App) -> Self {
         match app {
             App::Calendar => Self::Calendar,

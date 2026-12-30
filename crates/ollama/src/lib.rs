@@ -1,7 +1,6 @@
 //! The desktop and the headless evaluator send identical, bounded requests.
 //! Only the approved guide, previous generated source and prompt go on the wire.
 use anyhow::{Context, Result, ensure};
-use folio_html::Instructions;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
@@ -30,18 +29,18 @@ pub struct Generation {
 pub fn generate(
     model: &str,
     prompt: &str,
-    current: Option<&str>,
-    guide: &Instructions,
+    system: &str,
+    format: Option<&serde_json::Value>,
 ) -> Result<Generation> {
-    request_at(11434, model, prompt, current.unwrap_or("none"), guide)
+    request_at(11434, model, prompt, system, format)
 }
 
 fn request_at(
     port: u16,
     model: &str,
-    request: &str,
-    current: &str,
-    guide: &Instructions,
+    prompt: &str,
+    system: &str,
+    format: Option<&serde_json::Value>,
 ) -> Result<Generation> {
     ensure!(
         !model.trim().is_empty() && !model.to_ascii_lowercase().contains("cloud"),
@@ -54,11 +53,11 @@ fn request_at(
         .build()
         .into();
     let mut payload = json!({
-        "model":model,"stream":false,"system":guide.system,
-        "prompt":format!("Current panel definition: {current}\nRequest: {request}"),
+        "model":model,"stream":false,"system":system,
+        "prompt":prompt,
         "options":{"temperature":0,"num_predict":1024}
     });
-    if let Some(schema) = &guide.format {
+    if let Some(schema) = format {
         payload["format"] = schema.clone();
     }
     let mut reply = agent
@@ -131,12 +130,9 @@ mod tests {
             let patch = request_at(
                 port,
                 "test",
-                "My next two events",
-                "none",
-                &Instructions {
-                    system: "HTML test".into(),
-                    format,
-                },
+                "Current panel definition: none\nRequest: My next two events",
+                "HTML test",
+                format.as_ref(),
             )?;
             worker.join().unwrap();
             assert_eq!(patch.response, RESPONSE);

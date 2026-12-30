@@ -62,9 +62,10 @@ impl BrowserView {
     }
 }
 
-pub(super) fn view(s: &Desktop) -> BrowserView {
+pub(super) fn view(desktop: &Desktop, app: App) -> BrowserView {
+    let s = desktop.browser(app);
     let f = &s.files;
-    let highlight = s.layer(App::Files).and_then(|l| l.panel.highlight);
+    let highlight = desktop.layer(app).and_then(|l| l.panel.highlight);
     let list = f.view == FileView::List;
     let count = f.visible().len();
     let pages = count.div_ceil(s.page_size());
@@ -74,7 +75,7 @@ pub(super) fn view(s: &Desktop) -> BrowserView {
         .map(|&i| {
             let e = &f.entries()[i];
             let dim =
-                matches!(highlight, Some(folio_html::Feed::Files(feed)) if !e.matches_feed(feed));
+                matches!(highlight, Some(folio_html::Feed::Files(feed)) if !e.matches_feed(crate::state::file_feed(feed)));
             Item {
                 id: f.id(i),
                 name: e.name.clone(),

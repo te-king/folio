@@ -8,7 +8,9 @@ pub const MAX_ROWS: usize = 10;
 pub const MAX_HTML: usize = 4096;
 
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
-pub enum App {
+/// A closed set of provider grants issued by the host, never by the fragment.
+/// Each profile defines readable collections and approved form intents.
+pub enum Capabilities {
     Calendar,
     Files,
 }
@@ -27,7 +29,7 @@ pub enum Feed {
     Events,
     Files(FileFeed),
 }
-impl App {
+impl Capabilities {
     pub fn feeds(self) -> &'static [(&'static str, Feed)] {
         use FileFeed::*;
         match self {
@@ -76,7 +78,11 @@ pub struct Instructions {
     pub system: String,
     pub format: Option<serde_json::Value>,
 }
-impl App {
+pub fn prompt(request: &str, current: Option<&str>) -> String {
+    let current = current.unwrap_or("none");
+    format!("Current panel definition: {current}\nRequest: {request}")
+}
+impl Capabilities {
     pub fn instructions(self) -> Instructions {
         let names = self
             .feeds()
@@ -198,7 +204,7 @@ fn only(attrs: Attrs, key: &str) -> Result<String> {
 }
 
 /// None is an explicit dismissal. Errors leave the current panel intact.
-pub fn parse(app: App, html: &str) -> Result<Option<Panel>> {
+pub fn parse(app: Capabilities, html: &str) -> Result<Option<Panel>> {
     let mut f = Fragment::new(html)?;
     let mut attrs = f.open("aside")?;
     let panel = if attrs.len() == 1 && attrs.get("hidden").is_some_and(String::is_empty) {
@@ -240,7 +246,7 @@ pub fn parse(app: App, html: &str) -> Result<Option<Panel>> {
                 }
                 "form" => {
                     let draft = match only(attrs, "data-action")?.as_str() {
-                        "draft" if app == App::Calendar => true,
+                        "draft" if app == Capabilities::Calendar => true,
                         "filter" => false,
                         _ => bail!("Unsupported form"),
                     };
@@ -300,15 +306,18 @@ mod tests {
     fn scoped_fragments_and_dismissal() {
         let src = r#"<aside aria-label="Focus &amp; plan"><ol data-limit="2" data-feed="gaps"></ol></aside>"#;
         assert_eq!(
-            parse(App::Calendar, src).unwrap().unwrap(),
+            parse(Capabilities::Calendar, src).unwrap().unwrap(),
             Panel {
                 highlight: None,
                 title: "Focus & plan".into(),
                 blocks: vec![Block::List(Feed::Gaps, 2)]
             }
         );
-        assert!(parse(App::Files, src).is_err());
-        assert_eq!(parse(App::Files, "<aside hidden></aside>").unwrap(), None);
+        assert!(parse(Capabilities::Files, src).is_err());
+        assert_eq!(
+            parse(Capabilities::Files, "<aside hidden></aside>").unwrap(),
+            None
+        );
     }
     #[test]
     fn rejects_recovery_and_privileged_markup() {
@@ -326,13 +335,13 @@ mod tests {
         ] {
             assert!(
                 parse(
-                    App::Calendar,
+                    Capabilities::Calendar,
                     &format!("<aside aria-label='Hi'>{inner}</aside>")
                 )
                 .is_err(),
                 "{inner}"
             );
         }
-        assert!(parse(App::Calendar, &" ".repeat(MAX_HTML + 1)).is_err());
+        assert!(parse(Capabilities::Calendar, &" ".repeat(MAX_HTML + 1)).is_err());
     }
 }

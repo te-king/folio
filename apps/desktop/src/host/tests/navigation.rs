@@ -338,7 +338,7 @@ fn alt_tab_routes_text_to_the_current_window_only() {
     c.send(UiEventData::KeyDown(key));
     c.send(UiEventData::Paste("AFTER".into()));
     c.enter();
-    assert!(c.state.files.query().is_empty());
+    assert!(c.state.browser(App::Files).files.query().is_empty());
     assert_eq!(
         c.state.windows.active(),
         Some(Content::Builtin(App::Calendar))
@@ -429,9 +429,9 @@ fn editor_ownership_survives_blur_modal_and_switcher_cancellation() {
         c.state.layer(App::Files).unwrap().draft.as_deref(),
         Some("Coast")
     );
-    assert!(c.state.files.query().is_empty());
+    assert!(c.state.browser(App::Files).files.query().is_empty());
     c.enter();
-    assert_eq!(c.state.files.query(), "Coast");
+    assert_eq!(c.state.browser(App::Files).files.query(), "Coast");
 }
 
 #[test]

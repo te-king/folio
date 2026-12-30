@@ -130,7 +130,7 @@ impl Window {
             Content::Builtin(app) => {
                 let title = match app {
                     App::Calendar => "Calendar",
-                    App::Files => "Files",
+                    App::Files | App::FilesWindow(_) => "Files",
                 };
                 Self {
                     frame,
@@ -170,7 +170,7 @@ impl Window {
         let title = &self.title;
         let (app, action) = match self.surface {
             Surface::Native(id) => (None, Some(format!("guest-focus:{id}"))),
-            Surface::Builtin(app, _) => (Some(name(app)), None),
+            Surface::Builtin(app, _) => (Some(app.key()), None),
         };
         html! {
             folio-window id=(self.element()) class=(self.class) style=(style) aria-label=(title) data-action=[action] data-app=[app] {
@@ -224,12 +224,13 @@ pub fn switcher(
                     @let window = workspace.content(key);
                     @let (label,glyph)=match window {
                         Content::Builtin(App::Calendar)=>("Calendar","calendar"),
-                        Content::Builtin(App::Files)=>("Files","files"),
+                        Content::Builtin(App::Files|App::FilesWindow(_))=>("Files","files"),
                         Content::Native(id)=>{let title=workspace.names[&id].as_str();(title,guest_icon(title))}
                     };
                     button.choice.selected[i==selected] role="option" aria-selected=((i==selected).to_string()) data-switch=(i) {
                         (dark(glyph)) span{
                             (label)
+ @if let Content::Builtin(App::FilesWindow(n))=window {" · "(n)}
                             @if let Content::Native(id)=window
                                 && workspace.names.values().filter(|t|t.as_str()==label).count()>1 {
                                 " · "(workspace.names.range(..=id).filter(|(_,t)|t.as_str()==label).count())
@@ -273,6 +274,9 @@ fn dock(s: &Desktop) -> Markup {
                 ("show:calendar","Calendar","calendar",active==Some(Content::Builtin(App::Calendar)))]{
                 button.task.selected[selected] aria-label=(label) data-action=(cmd) {(dark(glyph))}
             }
+            @for &app in s.browsers.keys().filter(|app|matches!(app,App::FilesWindow(_))) {
+                button.task.selected[active==Some(Content::Builtin(app))] data-action=(format!("show:{}",app.key())) aria-label=(app.key()) title=(app.key()){(dark("files"))}
+            }
             @for (&id,title) in &s.windows.names {
                 button.task.selected[s.windows.guest()==Some(id)] data-action=(format!("guest-show:{id}")) aria-label=(title) title=(title){(dark(guest_icon(title)))}
             }
@@ -290,8 +294,11 @@ fn nav(cmd: &str, title: &str, glyph: &str, active: bool) -> Markup {
 fn header(s: &Desktop, app: App, title: &str, maximized: bool) -> Markup {
     let cal = app == App::Calendar;
     let c = &s.calendar;
-    let f = &s.files;
-    let query = if cal { &c.query } else { f.query() };
+    let query = if cal {
+        &c.query
+    } else {
+        s.browser(app).files.query()
+    };
     html! {
         h1{(icon(name(app)))(title)}
         @if cal{
@@ -302,6 +309,7 @@ fn header(s: &Desktop, app: App, title: &str, maximized: bool) -> Markup {
             div.spacer{}
             button.add data-action="new" aria-label="New event"{"+" span{" Event"}}
         }@else{
+            @let f=&s.browser(app).files;
             (tool("back","Back","prev",false))
             (tool("forward","Forward","next",false))
             @if let Some(parent)=f.location.parent(){
@@ -310,6 +318,7 @@ fn header(s: &Desktop, app: App, title: &str, maximized: bool) -> Markup {
             }
             strong.path{(f.location.name())}
             div.spacer{}
+            (tool("new-files","New Files window","plus",false))
             (tool("grid","Grid","grid",f.view==FileView::Grid))
             (tool("list","List","list",f.view==FileView::List))
         }
@@ -325,8 +334,11 @@ fn header(s: &Desktop, app: App, title: &str, maximized: bool) -> Markup {
 fn app_view(s: &Desktop, app: App) -> AppView {
     let cal = app == App::Calendar;
     let c = &s.calendar;
-    let f = &s.files;
-    let query = if cal { &c.query } else { f.query() };
+    let query = if cal {
+        &c.query
+    } else {
+        s.browser(app).files.query()
+    };
     let rail = html! {
         @if cal{
             (nav("day","Day","calendar",c.view==View::Day))
@@ -340,6 +352,7 @@ fn app_view(s: &Desktop, app: App) -> AppView {
                 }
             }
         }@else{
+            @let f=&s.browser(app).files;
             @for (i,(place,glyph)) in [(Place::Recents,"recent"),(Place::Home,"home"),(Place::Documents,"paper"),(Place::Downloads,"download")].iter().enumerate(){
                 @if let Some(loc)=f.place(*place){(nav(&format!("place:{i}"),&loc.name(),glyph,f.location==loc))}
             }
@@ -361,7 +374,7 @@ fn app_view(s: &Desktop, app: App) -> AppView {
         section: if cal {
             Section::Calendar(calendar::view(s))
         } else {
-            Section::Files(files::view(s))
+            Section::Files(files::view(s, app))
         },
         panel: s.layer(app).map(|l| panels::panel(s, app, l)),
     }

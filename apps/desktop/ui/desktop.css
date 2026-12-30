@@ -230,8 +230,8 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
   .rail button,.paired .rail button {height:34px;min-height:34px;padding:0 8px;flex-shrink:0}
   .rail .group,.paired .rail .group {padding:0 6px}
   .group span,.rail .nav svg {display:none}
-  .rail .nav:last-child svg,folio-window[data-app=files] .rail .nav svg {display:block}
-  .rail .nav:last-child span,folio-window[data-app=files] .rail span {display:none}
+  .rail .nav:last-child svg,folio-window[data-app|=files] .rail .nav svg {display:block}
+  .rail .nav:last-child span,folio-window[data-app|=files] .rail span {display:none}
   .rail .nav:last-child {padding:0 7px}
   .check {width:16px;height:16px}
   folio-surface {min-height:0}

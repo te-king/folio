@@ -8,7 +8,41 @@ use anyhow::{Result, ensure};
 use clap::{Parser, ValueEnum};
 use folio_calendar::Date;
 use folio_files::storage::Source;
-use folio_html::App;
+/// A built-in window slot. A slot may be reused after closing, whereas
+/// the shell allocates a fresh WindowId on every open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum App {
+    Calendar,
+    Files,
+    FilesWindow(u8),
+}
+const MAX_FILES_WINDOWS: u8 = 8;
+impl App {
+    fn key(self) -> String {
+        match self {
+            Self::FilesWindow(n) => format!("files-{n}"),
+            _ => name(self).into(),
+        }
+    }
+    fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "calendar" => Some(Self::Calendar),
+            "files" => Some(Self::Files),
+            _ => {
+                let n = key.strip_prefix("files-")?.parse().ok()?;
+                (2..=MAX_FILES_WINDOWS)
+                    .contains(&n)
+                    .then_some(Self::FilesWindow(n))
+            }
+        }
+    }
+    fn capabilities(self) -> folio_html::Capabilities {
+        match self {
+            Self::Calendar => folio_html::Capabilities::Calendar,
+            Self::Files | Self::FilesWindow(_) => folio_html::Capabilities::Files,
+        }
+    }
+}
 use std::{ffi::OsString, fs, path::PathBuf};
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,6 +215,7 @@ pub fn run(default: Mode) -> Result<()> {
             state.context = app;
         }
     }
+    state.restore_instances()?;
     if live {
         return host::launch(state, w, h, &clients, layout);
     }
@@ -197,7 +232,7 @@ pub fn run(default: Mode) -> Result<()> {
 fn name(app: App) -> &'static str {
     match app {
         App::Calendar => "calendar",
-        App::Files => "files",
+        App::Files | App::FilesWindow(_) => "files",
     }
 }
 

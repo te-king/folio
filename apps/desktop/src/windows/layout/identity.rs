@@ -21,6 +21,7 @@ pub(super) enum Instance {
 pub(super) enum Key {
     Calendar,
     Files,
+    FilesWindow(u8),
     Native {
         program: String,
         instance: Instance,
@@ -71,6 +72,7 @@ impl Launches {
         match content {
             Content::Builtin(App::Calendar) => Key::Calendar,
             Content::Builtin(App::Files) => Key::Files,
+            Content::Builtin(App::FilesWindow(n)) => Key::FilesWindow(n),
             Content::Native(id) => {
                 let (program, instance) = &self.0[id.client];
                 Key::Native {

@@ -501,3 +501,27 @@ fn intentional_builtin_close_survives_default_launch_until_reopened() -> Result<
     assert_eq!(reopened.active(), Some(app));
     Ok(())
 }
+
+#[test]
+fn secondary_files_geometry_survives_primary_close() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("layout.json");
+    let area = Area::new(1440, 900);
+    let mut store = profile(path.clone(), &[], true, false)?;
+    let mut ws = WindowBindings::new(Mode::Files, App::Files);
+    let second = Content::Builtin(App::FilesWindow(2));
+    ws.activate(second);
+    ws.close(Content::Builtin(App::Files));
+    ws.shell.resize(area);
+    ws.shell.float(&[]);
+    store.commit(&ws);
+    store.flush()?;
+    let mut restored = WindowBindings::new(Mode::Files, App::Files);
+    profile(path, &[], false, false)?.restore(&mut restored, area);
+    assert_eq!(restored.shown(), [second]);
+    assert_eq!(
+        ws.shell.placement(ws.lookup(second).unwrap()),
+        restored.shell.placement(restored.lookup(second).unwrap())
+    );
+    Ok(())
+}

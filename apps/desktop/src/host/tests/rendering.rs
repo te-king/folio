@@ -35,7 +35,7 @@ impl Client {
 #[test]
 fn background_update_preserves_selection_and_scroll() {
     let mut c = client(Mode::Both, 1600, 620);
-    c.state.files.view = folio_files::model::View::List;
+    c.state.browsers.get_mut(&App::Files).unwrap().files.view = folio_files::model::View::List;
     c.state
         .install(App::Files, crate::state::SEARCH.into())
         .unwrap();
@@ -131,15 +131,16 @@ fn arriving_thumbnails_keep_list_offset_and_unrelated_rows() {
         false,
     )
     .unwrap();
-    state.files.view = folio_files::model::View::List;
+    state.browsers.get_mut(&App::Files).unwrap().files.view = folio_files::model::View::List;
     let (tx, rx) = std::sync::mpsc::channel();
-    state.previews.start(
+    state.browsers.get_mut(&App::Files).unwrap().previews.start(
         Source::Demo,
         Box::new(move || {
             let _ = tx.send(());
         }),
     );
     let count = state
+        .browser(App::Files)
         .files
         .entries()
         .iter()
@@ -230,4 +231,31 @@ fn incremental_panel_and_layout_changes_match_a_fresh_render() {
         pixels == render(&mut fresh, 1440, 800),
         "Incremental changes diverged from the export"
     );
+}
+
+#[test]
+fn two_files_windows_keep_drafts_and_selection_independent() {
+    let mut c = client(Mode::Files, 1800, 820);
+    c.click("[data-action=new-files]");
+    let other = App::FilesWindow(2);
+    assert_eq!(c.state.context, other);
+    for app in [App::Files, other] {
+        c.state.install(app, crate::state::SEARCH.into()).unwrap();
+    }
+    c.update();
+    c.dom.resolve_at_time_origin();
+    c.click("#files-2-query");
+    c.send(UiEventData::Paste("Coast".into()));
+    c.click("#files-query");
+    c.send(UiEventData::Paste("Fern".into()));
+    c.click("#window-files [data-action=filter]");
+    assert_eq!(c.state.browser(App::Files).files.query(), "Fern");
+    assert_eq!(c.state.browser(other).files.query(), "");
+    assert_eq!(
+        c.state.layer(other).unwrap().draft.as_deref(),
+        Some("Coast")
+    );
+    c.click("#window-files-2 [data-action=close]");
+    assert!(c.state.layer(other).is_none());
+    assert_eq!(c.state.browser(App::Files).files.query(), "Fern");
 }

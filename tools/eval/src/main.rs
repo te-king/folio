@@ -50,7 +50,7 @@ enum Source {
 }
 
 fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
-    let app = folio_html::App::from(scenario.app);
+    let app = folio_html::Capabilities::from(scenario.app);
     let mut current = None;
     let mut turns = vec![];
     let mut blocked = false;
@@ -80,9 +80,9 @@ fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
                     let start = Instant::now();
                     let result = folio_ollama::generate(
                         model,
-                        turn.prompt,
-                        current.as_deref(),
-                        &instructions,
+                        &folio_html::prompt(turn.prompt, current.as_deref()),
+                        &instructions.system,
+                        instructions.format.as_ref(),
                     );
                     row.elapsed_ms = Some(start.elapsed().as_millis() as u64);
                     match result {
@@ -139,7 +139,7 @@ fn main() -> Result<ExitCode> {
         }
         Mode::Capabilities { app } => {
             ensure!(cli.case.is_none(), "--case does not apply to capabilities");
-            let app = folio_html::App::from(app);
+            let app = folio_html::Capabilities::from(app);
             let value = serde_json::json!({"collections":app.feeds().iter().map(|(name,_)|name).collect::<Vec<_>>(),"instructions":app.instructions().system});
             let json = serde_json::to_string_pretty(&value)?;
             if let Some(path) = cli.json.filter(|p| p.as_os_str() != "-") {

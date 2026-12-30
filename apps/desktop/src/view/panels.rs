@@ -1,7 +1,7 @@
 use super::*;
 use folio_files::storage::Kind;
 use folio_html::{Block, Feed};
-fn rows(s: &Desktop, feed: Feed, limit: usize) -> (usize, Vec<(String, String, String)>) {
+fn rows(s: &Desktop, app: App, feed: Feed, limit: usize) -> (usize, Vec<(String, String, String)>) {
     let c = &s.calendar;
     match feed {
         Feed::Gaps => {
@@ -43,14 +43,21 @@ fn rows(s: &Desktop, feed: Feed, limit: usize) -> (usize, Vec<(String, String, S
             )
         }
         Feed::Files(feed) => {
-            let data = s.files.feed(feed, limit);
+            let data = s
+                .browser(app)
+                .files
+                .feed(crate::state::file_feed(feed), limit);
             (
                 data.count,
                 data.ids
                     .iter()
                     .map(|&i| {
-                        let entry = &s.files.entries()[i];
-                        (files::cmd(s.files.id(i)), entry.name.clone(), entry.size())
+                        let entry = &s.browser(app).files.entries()[i];
+                        (
+                            files::cmd(s.browser(app).files.id(i)),
+                            entry.name.clone(),
+                            entry.size(),
+                        )
                     })
                     .collect(),
             )
@@ -105,7 +112,7 @@ impl PanelBlock {
                 let (field, action, key) = if *draft {
                     ("calendar-title".into(), "review", "title")
                 } else {
-                    (format!("{}-query", name(*app)), "filter", "query")
+                    (format!("{}-query", app.key()), "filter", "query")
                 };
                 html! {form{
                     input value=(value) id=(field) name=(key) data-field=(field) data-enter=(action) required[*draft] aria-label=(placeholder) placeholder=(placeholder);
@@ -130,8 +137,8 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
     for block in &p.blocks {
         blocks.push(match block {
             Block::Paragraph(text) => PanelBlock::Paragraph(text.clone()),
-            Block::Count(feed, label) => PanelBlock::Count(rows(s, *feed, 0).0, label.clone()),
-            Block::List(feed, n) => PanelBlock::List(rows(s, *feed, *n).1),
+            Block::Count(feed, label) => PanelBlock::Count(rows(s, app, *feed, 0).0, label.clone()),
+            Block::List(feed, n) => PanelBlock::List(rows(s, app, *feed, *n).1),
             Block::Draft {
                 placeholder,
                 submit,
@@ -144,7 +151,7 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
                 let default = match (draft, app) {
                     (true, _) => "",
                     (_, App::Calendar) => &s.calendar.query,
-                    (_, App::Files) => s.files.query(),
+                    (_, App::Files | App::FilesWindow(_)) => s.browser(app).files.query(),
                 };
                 PanelBlock::Form {
                     app,
@@ -200,7 +207,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         Dialog::Search=>{"Search " (if cal{"Calendar"}else{"Files"})}
                         Dialog::Draft(..)=>{"New event"}
                         Dialog::Event(_)=>{"Event details"}
-                        Dialog::File(_,_)=>{"Quick look"}
+                        Dialog::File(_)=>{"Quick look"}
                         Dialog::Review(_,_)=>{"Review suggestion"}
                     }
                 }
@@ -213,10 +220,10 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         @if cal{button data-action="focus"{"Focus time"} button data-action="agenda"{"Agenda"}}
                         @else{button data-action="images"{"Images"} button data-action="largest"{"Largest files"} button data-action="refine"{"Quick search"}}
                     }
-                    @if s.pending{p{"Waiting for local model…"}}
+                    @if s.pending.is_some(){p{"Waiting for local model…"}}
                     @else if s.model.is_some(){(editor("","Describe a panel…","generate","Generate"))}
                 }
-                Dialog::Search=>{(editor(if cal{&s.calendar.query}else{s.files.query()},"Contains…","filter","Search"))}
+                Dialog::Search=>{(editor(if cal{&s.calendar.query}else{s.browser(s.context).files.query()},"Contains…","filter","Search"))}
                 Dialog::Draft(slot,title)=>{
                     p{(slot.date.strftime("%A, %B %-d").to_string())" · "(slot.label())}
                     (editor(title,"Event title","save","Save event"))
@@ -226,11 +233,12 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     p{(e.slot.date.strftime("%A, %B %-d").to_string())" · "(e.slot.label())}
                     button.danger data-action="remove"{"Remove event"}
                 }
-                Dialog::File(id,text)=>@if let Some(e)=s.files.entry(*id){
+                Dialog::File(id)=>@if let Some(e)=s.browser(s.context).files.entry(*id){
+                    @let browser=s.browser(s.context);
                     h2{(e.name)}
                     p{(e.kind.label())" · "(e.size())" · "(e.date())}
-                    @if e.kind==Kind::Image && let Some(src)=s.previews.get(&e.path){img src=(src.as_ref()) alt=(e.name);}
-                    @if let Some(body)=text{pre{(body)}}@else if e.kind==Kind::Text{p{(if s.reads.busy(){"Loading…"}else{"Preview unavailable"})}}
+                    @if e.kind==Kind::Image && let Some(src)=browser.previews.get(&e.path){img src=(src.as_ref()) alt=(e.name);}
+                    @if let Some(body)=&browser.text{pre{(body)}}@else if e.kind==Kind::Text{p{(if browser.reads.busy(){"Loading…"}else{"Preview unavailable"})}}
                 }
                 Dialog::Review(source,panel)=>{
                     p{(if panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}

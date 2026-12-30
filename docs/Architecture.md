@@ -88,3 +88,11 @@ The desktop maps trusted controls to commands, reads text from the Blitz editor 
 `crates/html` tokenizes model HTML with html5ever. It rejects malformed or unrecognized fragments before they reach the DOM. Typed blocks are rendered through the same escaped templates as native controls. No model source is interpolated as raw HTML. `crates/ollama` supplies loopback transport, shared by the desktop and headless evaluator.
 
 See [the panel contract](HTML.md) and [evaluation](Evaluation.md).
+
+## Window controllers and capabilities
+
+The shell allocates a new window ID on every open. The desktop maps that ID to a native client or a built-in slot. Files supports eight slots including the primary launch target. Each slot has its own location, history, filter, page, selection, previews and worker queues. Reopening a slot creates a new incarnation. Saved layouts remember slots and geometry and omit paths, drafts and panel content.
+
+The desktop decodes trusted controls into typed actions at the input boundary. Calendar handles event operations and Files handles browsing. Both app crates are independent of HTML and the model transport. The host selects a capability profile for each target and validates generated fragments against its collection and form grants. The same profile supplies model instructions. A generated fragment cannot supply a window ID or a desktop command.
+
+Panel values belong to their owner. A single shell modal owns the current review, with one outstanding request identified by owner and request number. Cancellation invalidates that request. Disk completions must match the controller incarnation and the browser's current read serial. Thumbnail notifications only wake the presenter, which drains each controller's own cache.

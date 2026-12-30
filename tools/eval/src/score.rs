@@ -1,7 +1,7 @@
 //! Grade only the returned HTML against independent, typed expectations.
 //! Actual editor state and user review are exercised in the desktop tests.
 use crate::suite::{Goal, Panel, Turn};
-use folio_html::{App, Block};
+use folio_html::{Block, Capabilities as App};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]

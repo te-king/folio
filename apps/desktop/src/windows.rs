@@ -17,7 +17,7 @@ use Content::*;
 impl Content {
     pub fn element(self) -> String {
         match self {
-            Builtin(app) => format!("window-{}", crate::name(app)),
+            Builtin(app) => format!("window-{}", app.key()),
             Native(id) => format!("window-native-{id}"),
         }
     }
@@ -62,7 +62,6 @@ impl WindowBindings {
             .find_map(|(&id, &content)| (content == window).then_some(id))
     }
 
-    // Built-in launch commands currently address one instance per app.
     fn register(&mut self, window: Content) -> WindowId {
         if let Some(id) = self.lookup(window) {
             return id;
@@ -166,6 +165,7 @@ impl WindowBindings {
 
     pub fn close(&mut self, window: Content) {
         if let Builtin(app) = window
+            && !matches!(app, App::FilesWindow(_))
             && !self.closed_builtins.contains(&app)
         {
             self.closed_builtins.push(app);

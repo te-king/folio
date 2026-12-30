@@ -1,6 +1,12 @@
 use crate::storage::{Entry, Kind, Source, display};
 use anyhow::{Context, Result};
-pub use folio_html::FileFeed as Feed;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Feed {
+    Images,
+    Folders,
+    Entries,
+    Largest,
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Grid,
@@ -20,7 +26,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MAX_ROWS: usize = folio_html::MAX_ROWS;
+pub const MAX_ROWS: usize = 10;
 
 /// A panel needs a count and a bounded prefix. Only the main collection
 /// needs random access to the entire filtered set.

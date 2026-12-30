@@ -23,7 +23,7 @@ impl Plan {
             match key {
                 Key::Calendar => ws.close(Content::Builtin(crate::App::Calendar)),
                 Key::Files => ws.close(Content::Builtin(crate::App::Files)),
-                Key::Native { .. } => unreachable!("validated built-in key"),
+                Key::FilesWindow(_) | Key::Native { .. } => unreachable!("validated built-in key"),
             }
         }
         let entries = &self.previous.windows;
@@ -35,7 +35,12 @@ impl Plan {
             }
         }
         let matches = ws.recent().any(|w| records.contains_key(&launches.key(w)));
-        if matches {
+        if matches || ws.recent().next().is_none() {
+            for entry in entries {
+                if let Key::FilesWindow(n) = entry.window {
+                    ws.register(Content::Builtin(crate::App::FilesWindow(n)));
+                }
+            }
             for app in [crate::App::Calendar, crate::App::Files] {
                 let builtin = Content::Builtin(app);
                 if records.contains_key(&launches.key(builtin)) {

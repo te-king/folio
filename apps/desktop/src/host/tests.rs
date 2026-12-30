@@ -142,7 +142,7 @@ fn dock_files_and_keyboard() {
     c.click("[data-action=search]");
     c.send(UiEventData::Paste("Fern".into()));
     c.enter();
-    assert_eq!(c.state.files.visible().len(), 1);
+    assert_eq!(c.state.browser(App::Files).files.visible().len(), 1);
     c.click(".item");
     assert!(matches!(
         c.state.dialog,
@@ -155,7 +155,7 @@ fn dock_files_and_keyboard() {
     c.click("#files-query");
     c.send(UiEventData::Paste("Brief".into()));
     c.click(".panel .primary");
-    assert_eq!(c.state.files.query(), "Brief");
+    assert_eq!(c.state.browser(App::Files).files.query(), "Brief");
 }
 #[test]
 fn surface_inset_and_responsive_dock() {
@@ -197,8 +197,8 @@ fn user_input_survives_html_replacement_and_window_switch() {
     c.click("[data-action='show:calendar']");
     c.click("[data-action='show:files']");
     c.click(".panel .primary");
-    assert_eq!(c.state.files.query(), "Coast");
-    assert_eq!(c.state.files.visible().len(), 1);
+    assert_eq!(c.state.browser(App::Files).files.query(), "Coast");
+    assert_eq!(c.state.browser(App::Files).files.visible().len(), 1);
 }
 #[test]
 fn generated_draft_requires_a_second_action_to_save() {

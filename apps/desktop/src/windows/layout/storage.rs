@@ -75,6 +75,12 @@ fn decode(bytes: &[u8]) -> Result<Snapshot> {
         );
     }
     for entry in &snapshot.windows {
+        if let Key::FilesWindow(n) = entry.window {
+            ensure!(
+                (2..=crate::MAX_FILES_WINDOWS).contains(&n),
+                "Invalid Files window slot"
+            );
+        }
         ensure!(keys.insert(&entry.window), "Duplicate window in layout");
         if let Some(slot) = entry.slot {
             ensure!(slots.insert(slot), "Duplicate visible slot in layout");
