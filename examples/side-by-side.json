@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "expanded": false,
+  "floating_from": 2,
+  "windows": [
+    {
+      "window": "files",
+      "slot": 1,
+      "placement": {
+        "free": {
+          "x": 819,
+          "y": 70,
+          "width": 741,
+          "height": 651
+        },
+        "snap": "right"
+      }
+    },
+    {
+      "window": "calendar",
+      "slot": 0,
+      "placement": {
+        "free": {
+          "x": 40,
+          "y": 70,
+          "width": 741,
+          "height": 651
+        },
+        "snap": "left"
+      }
+    }
+  ]
+}

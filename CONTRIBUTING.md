@@ -26,7 +26,7 @@ With Weston 14, `cargo test --locked -p folio-wayland --test weston_menu -- --ig
 The loopback test starts a temporary HTTP listener. It needs no installed model. The render checks write to `target/render-check`. Use `FOLIO_BIN=target/release/folio` for a release binary and `FOLIO_OUT` to change the output directory. Keep previews based on demo data.
 
 - Keep Calendar and Files domain logic independent of the window and rendering stack.
-- Put shared visual rules in `apps/desktop/ui/desktop.css`. Test a single window, paired windows, `--cascade` and a 390 × 844 viewport.
+- Put shared visual rules in `apps/desktop/ui/desktop.css`. Test a single window, paired windows, `--cascade`, the saved `examples/side-by-side.json` layout and a 390 × 844 viewport. Use `--no-layout` for isolated live tests, or point `--layout` at a temporary copy to test saving.
 - Keep trusted raw HTML confined to built-in markup and CSS. Use escaped interpolation for labels, paths, user data and model text.
 - For a new model feature, update the typed contract, guide, tests and examples together. Test a rejected fragment and a successful interaction.
 - Retain the evaluator's independence from the native host. Record model and suite names with measurements.

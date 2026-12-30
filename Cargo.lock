@@ -1188,6 +1188,9 @@ dependencies = [
  "kurbo",
  "maud",
  "peniko",
+ "serde",
+ "serde_json",
+ "tempfile",
  "winit",
 ]
 

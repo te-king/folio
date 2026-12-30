@@ -27,6 +27,12 @@ struct Options {
     /// Start with overlapping windows instead of responsive tiles.
     #[arg(long)]
     cascade: bool,
+    /// Load and save this workspace file. Exports only read it.
+    #[arg(long, value_name = "FILE")]
+    layout: Option<PathBuf>,
+    /// Disable automatic workspace restore and saving.
+    #[arg(long, conflicts_with = "layout")]
+    no_layout: bool,
     /// Logical dimensions, e.g. 1440x900 or 390x844.
     #[arg(long,value_parser=size)]
     size: Option<(u32, u32)>,
@@ -99,6 +105,7 @@ pub fn run(default: Mode) -> Result<()> {
     };
     let live = options.snapshot.is_none() && options.html.is_none();
     let mut state = state::Desktop::new(mode, options.date, source, options.model, live)?;
+    let panel = options.panel.is_some();
     if let Some(path) = options.panel {
         use std::io::Read;
         let mut src = String::new();
@@ -127,19 +134,51 @@ pub fn run(default: Mode) -> Result<()> {
         });
         state.windows.launch(titles, include_app);
     }
+    let area = windows::Area::new(w as i32, h as i32);
+    let layout = if let Some(path) = options.layout {
+        Some(windows::LayoutFile::open(
+            path,
+            &clients,
+            live,
+            options.cascade,
+        )?)
+    } else if live
+        && !options.no_layout
+        && let Some(path) = windows::LayoutFile::default_path(mode, embedding, include_app)
+    {
+        match windows::LayoutFile::open(path, &clients, true, options.cascade) {
+            Ok(file) => Some(file),
+            Err(e) => {
+                eprintln!("Workspace persistence disabled. {e:#}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     if options.cascade {
-        state
-            .windows
-            .float(windows::Area::new(w as i32, h as i32), Vec::new());
+        state.windows.float(area, Vec::new());
+    } else if let Some(layout) = &layout {
+        layout.restore(&mut state.windows, area);
+        if panel {
+            state
+                .windows
+                .switch_to(windows::Window::Builtin(state.active));
+        } else if let Some(app) = state.windows.recent().find_map(|w| match w {
+            windows::Window::Builtin(app) => Some(app),
+            _ => None,
+        }) {
+            state.active = app;
+        }
     }
     if live {
-        return host::launch(state, w, h, &clients);
+        return host::launch(state, w, h, &clients, layout);
     }
     if let Some(path) = options.html {
         fs::write(path, view::page(&mut state))?;
     }
     if let Some(path) = options.snapshot {
-        host::snapshot(state, w, h, &path, &clients)?;
+        host::snapshot(state, w, h, &path, &clients, layout)?;
     }
     Ok(())
 }

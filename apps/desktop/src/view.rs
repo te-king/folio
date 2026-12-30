@@ -50,7 +50,11 @@ pub fn document(parts: &Parts, geometry: &str) -> String {
             title{"Folio"}
             style{(PreEscaped(include_str!("../ui/desktop.css"))) (PreEscaped(geometry))}
         }
-        body{@for (id,part) in parts{div id=(id){(PreEscaped(part))}}}
+        body{
+            @for (id,part) in parts{div id=(id){(PreEscaped(part))}}
+            div id="snap-preview" aria-hidden="true"{}
+            div id="switcher" aria-live="polite"{}
+        }
     }}
     .into_string()
 }
@@ -103,6 +107,41 @@ fn guest_icon(title: &str) -> &'static str {
         _ => "application",
     }
 }
+pub fn switcher(
+    workspace: &crate::windows::Workspace,
+    windows: &[Window],
+    selected: usize,
+) -> String {
+    let start = selected
+        .saturating_sub(2)
+        .min(windows.len().saturating_sub(5));
+    html! {
+        div.switch-shade {
+            div.chooser role="listbox" aria-label="Switch windows" {
+                div.switch-heading { "Switch windows" span{(selected+1)" / "(windows.len())} }
+                @for (i,&window) in windows.iter().enumerate().skip(start).take(5) {
+                    @let (label,glyph)=match window {
+                        Window::Builtin(App::Calendar)=>("Calendar","calendar"),
+                        Window::Builtin(App::Files)=>("Files","files"),
+                        Window::Native(id)=>{let title=workspace.names[&id].as_str();(title,guest_icon(title))}
+                    };
+                    button.choice.selected[i==selected] role="option" aria-selected=((i==selected).to_string()) data-switch=(i) {
+                        (dark(glyph)) span{
+                            (label)
+                            @if let Window::Native(id)=window
+                                && workspace.names.values().filter(|t|t.as_str()==label).count()>1 {
+                                " · "(workspace.names.range(..=id).filter(|(_,t)|t.as_str()==label).count())
+                            }
+                        }
+                        @if workspace.minimized(window){ small{"Minimized"} }
+                        @if i==selected { i{} }
+                    }
+                }
+            }
+        }
+    }.into_string()
+}
+
 fn handles() -> Markup {
     html! {
         @for (edge,_) in HANDLES {

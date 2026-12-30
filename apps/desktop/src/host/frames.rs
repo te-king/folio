@@ -1,7 +1,7 @@
 //! Frame gestures live above both HTML event dispatch and the Wayland seat.
 //! Only a handle, empty title bar space, or a validated xdg request can start one.
 use super::{Client, Window, view};
-use crate::windows::{Area, Drag, HANDLES, Rect};
+use crate::windows::{Area, Drag, HANDLES, Placement, Rect, Target};
 use blitz_dom::{LocalName, QualName};
 use blitz_traits::events::{BlitzPointerEvent, BlitzPointerId, MouseEventButton, UiEventData};
 use keyboard_types::{Key, NamedKey};
@@ -12,6 +12,9 @@ pub(super) struct Grab {
     kind: Drag,
     origin: (f32, f32),
     start: Rect,
+    saved: Option<Placement>,
+    expanded: bool,
+    target: Option<Target>,
     // Snapshot the responsive tiles before activation can change the document.
     tiles: Option<Vec<(Window, Rect)>>,
     moved: bool,
@@ -55,11 +58,11 @@ impl Client {
 
     pub(super) fn resize_desktop(&mut self) {
         let area = self.area();
-        if !area.desktop() {
-            self.grab = None;
+        let resized = self.state.windows.set_area(area);
+        if !area.desktop() || resized {
+            self.cancel_grab();
         }
-        if self.state.windows.set_area(area) {
-            self.grab = None;
+        if resized {
             self.apply_layout();
         }
     }
@@ -110,7 +113,6 @@ impl Client {
             && self.state.dialog.is_none()
             && self.grab.is_none()
             && self.area().desktop()
-            && !self.state.windows.expanded
             && let Some(session) = &mut self.session
             && let Some(p) = session.take_press(id, press)
         {
@@ -120,10 +122,32 @@ impl Client {
     }
 
     fn start_grab(&mut self, p: &BlitzPointerEvent, window: Window, kind: Drag) -> bool {
-        let Some(start) = self.measure(window) else {
+        let Some(mut start) = self.measure(window) else {
             return false;
         };
-        let tiles = (!self.state.windows.floating()).then(|| {
+        let saved = self.state.windows.saved(window);
+        let expanded = self.state.windows.expanded;
+        if expanded && kind != Drag::Move {
+            return false;
+        }
+        if kind == Drag::Move && (expanded || saved.is_some_and(|f| f.snap.is_some())) {
+            // Keep the same point along the title bar under the pointer on pull-away.
+            let area = self.area();
+            let free = saved.map_or_else(|| area.cascade(window, 0), |f| f.free.fit(window, area));
+            let x = p.coords.client_x.round() as i32;
+            let offset =
+                ((x - start.x) as f64 * free.width as f64 / start.width as f64).round() as i32;
+            start = Rect {
+                x: x - offset,
+                y: start.y,
+                ..free
+            }
+            .fit(window, area);
+        }
+        let tiles = saved.is_none().then(|| {
+            if expanded {
+                return Vec::new();
+            }
             self.state
                 .windows
                 .shown()
@@ -131,12 +155,18 @@ impl Client {
                 .filter_map(|&w| Some((w, self.measure(w)?)))
                 .collect()
         });
+        // Blitz re-evaluates hover after layout. Forget the old pointer
+        // position while the shell owns the drag, then restore it on release.
+        self.dom.clear_hover();
         self.grab = Some(Grab {
             window,
             pointer: p.id,
             kind,
             origin: (p.coords.client_x, p.coords.client_y),
             start,
+            saved,
+            expanded,
+            target: None,
             tiles,
             moved: false,
         });
@@ -151,7 +181,7 @@ impl Client {
         true
     }
 
-    fn redraw_frames(&mut self) {
+    pub(super) fn redraw_frames(&mut self) {
         self.frame_dirty = true;
         self.state.wake.wake();
     }
@@ -164,31 +194,88 @@ impl Client {
         if !grab.moved && dx.abs().max(dy.abs()) < 3 {
             return;
         }
+        let first = !grab.moved;
         grab.moved = true;
         let window = grab.window;
         let rect = grab.start.drag(window, area, grab.kind, dx, dy);
-        if let Some(tiles) = &mut grab.tiles
-            && !self.state.windows.floating()
-        {
-            self.state.windows.float(area, std::mem::take(tiles));
-            self.state.windows.position(window, rect);
+        let target =
+            if grab.kind == Drag::Move && !p.mods.contains(keyboard_types::Modifiers::SHIFT) {
+                area.target(
+                    window,
+                    p.coords.client_x.round() as i32,
+                    p.coords.client_y.round() as i32,
+                )
+            } else {
+                None
+            };
+        let preview_changed = grab.target != target;
+        grab.target = target;
+        if first {
+            self.state.windows.expanded = false;
+            if let Some(tiles) = grab.tiles.take() {
+                self.state.windows.float(area, tiles);
+            }
+        }
+        self.state.windows.position(window, Placement::new(rect));
+        if first && (grab.expanded || grab.saved.is_none()) {
             self.update();
         } else {
-            self.state.windows.position(window, rect);
             self.apply_frame(window);
         }
+        if preview_changed {
+            self.preview(target);
+        }
         self.redraw_frames();
+    }
+
+    fn preview(&mut self, target: Option<Target>) {
+        let id = self.dom.get_element_by_id("snap-preview").unwrap();
+        let style = QualName::new(None, Default::default(), blitz_dom::local_name!("style"));
+        let css = target
+            .map(|t| {
+                let r = t.preview(self.area());
+                format!(
+                    "display:block;left:{}px;top:{}px;width:{}px;height:{}px",
+                    r.x, r.y, r.width, r.height
+                )
+            })
+            .unwrap_or_default();
+        self.dom.mutate().set_attribute(id, style, &css);
+    }
+
+    fn finish_grab(&mut self) {
+        let Some(g) = self.grab.take() else { return };
+        if let Some(target) = g.target {
+            self.preview(None);
+            let mut placement = g.saved.unwrap_or_else(|| Placement::new(g.start));
+            match target {
+                Target::Snap(snap) => placement.snap = Some(snap),
+                Target::Maximize => self.state.windows.expanded = true,
+            }
+            self.state.windows.position(g.window, placement);
+            if self.state.windows.expanded {
+                self.update();
+            } else {
+                self.apply_frame(g.window);
+            }
+            self.redraw_frames();
+        }
     }
 
     fn cancel_grab(&mut self) {
         if let Some(grab) = self.grab.take()
             && grab.moved
         {
-            if grab.tiles.is_some() {
+            self.preview(None);
+            self.state.windows.expanded = grab.expanded;
+            if let Some(placement) = grab.saved {
+                self.state.windows.position(grab.window, placement);
+            } else {
                 self.state.windows.reset_placement();
+            }
+            if grab.expanded || grab.saved.is_none() {
                 self.update();
             } else {
-                self.state.windows.position(grab.window, grab.start);
                 self.apply_frame(grab.window);
             }
             self.redraw_frames();
@@ -200,10 +287,10 @@ impl Client {
         if let Some(g) = &self.grab
             && (self.state.dialog.is_some()
                 || self.state.windows.active != Some(g.window)
-                || self.state.windows.expanded
                 || !self.area().desktop())
         {
             self.grab = None;
+            self.preview(None);
         }
         if let Some(g) = &self.grab {
             let pointer = g.pointer;
@@ -211,16 +298,19 @@ impl Client {
                 PointerMove(p) if p.id == pointer => self.drag_frame(p),
                 PointerUp(p) if p.id == pointer && p.button == MouseEventButton::Main => {
                     self.drag_frame(p);
-                    self.grab = None;
+                    self.finish_grab();
+                    self.dom
+                        .set_pointer_hover_to(p.id, p.coords.client_x, p.coords.client_y);
+                    self.save_layout();
                 }
                 KeyDown(key) if key.key == Key::Named(NamedKey::Escape) => {
                     self.cancel_grab();
                 }
                 PointerCancel(p) if p.id == pointer => self.cancel_grab(),
-                PointerLeave(p) if p.id == pointer => self.grab = None,
+                PointerLeave(p) if p.id == pointer => self.cancel_grab(),
                 KeyUp(_) => return false,
                 WindowBlur => {
-                    self.grab = None;
+                    self.cancel_grab();
                     return false;
                 }
                 _ => {}
@@ -232,7 +322,6 @@ impl Client {
             && p.is_primary
             && p.button == MouseEventButton::Main
             && self.state.dialog.is_none()
-            && !self.state.windows.expanded
             && self.area().desktop()
             && !self.session.as_ref().is_some_and(|s| s.grabbed())
             && let Some((window, kind)) = self.handle_at(p)

@@ -331,8 +331,10 @@ impl Desktop {
             "minimize" | "close" => {
                 if op == "close" {
                     self.layers[app as usize] = None;
+                    self.windows.close(Window::Builtin(app));
+                } else {
+                    self.windows.hide(Window::Builtin(app));
                 }
-                self.windows.hide(Window::Builtin(app));
                 if let Some(Window::Builtin(other)) = self.windows.active {
                     self.active = other;
                 }

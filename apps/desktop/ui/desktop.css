@@ -34,7 +34,7 @@ button:focus-visible, input:focus {outline:2px solid #9395ef; outline-offset:-2p
 .spacer {flex:1}
 main {width:100%;height:100%;display:flex;align-items:stretch;justify-content:center;gap:2.4vw;padding:7vh 9.5vw 19vh}
 main.paired:where(:not(.single)) {padding:8vh 2.5vw 18vh;--rail:130px;--inset:13px;--heading:60px;--gap:9px}
-main.expanded {padding:12px 12px 96px}
+main.expanded {padding:10px 10px calc(2.2vh + 78px)}
 folio-window {
   flex:1; min-width:0; display:flex; flex-direction:column; padding:0 var(--inset) var(--inset);
   border:1px solid rgba(255,255,255,.74); border-radius:17px; color:white;
@@ -279,6 +279,7 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
 @media (max-height:670px) {
   main,main.paired,main.expanded {padding-top:10px;padding-bottom:82px;--heading:46px}
   #dock nav {height:50px}
+  @media (min-width:721px) { main.expanded {padding-bottom:calc(2.2vh + 68px)} }
   .panel,.paired .panel {height:35%}
   .event small {display:none}
   .dayname {height:32px}
@@ -333,7 +334,7 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
 .grip {display:none}
 @media (min-width:721px) {
   main:not(.expanded):not(.floating) folio-window {position:relative}
-  main:not(.expanded) header {cursor:grab}
+  main header {cursor:grab}
   main:not(.expanded) .grip {display:block;position:absolute;z-index:1}
   [data-edge=n],[data-edge=s] {left:14px;right:14px;height:6px;cursor:ns-resize}
   [data-edge=w],[data-edge=e] {top:14px;bottom:14px;width:6px;cursor:ew-resize}
@@ -356,3 +357,26 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
   .floating header .parent,.floating header .slash,.floating header .today {display:var(--optional)}
   .floating .guest h1 {min-width:0}
 }
+
+#snap-preview {
+  display:none;position:absolute;z-index:1;pointer-events:none;
+  border:2px solid rgba(255,255,255,.95);border-radius:18px;
+  background:rgba(202,211,255,.37);box-shadow:0 3px 18px rgba(40,43,110,.16)
+}
+
+.switch-shade {
+  position:absolute;inset:0;z-index:4;display:flex;align-items:center;justify-content:center;
+  background:rgba(25,28,67,.14)
+}
+.chooser {
+  width:342px;max-width:92%;padding:10px;border-radius:21px;border:1px solid white;
+  background:rgba(238,240,255,.95);box-shadow:0 18px 42px rgba(28,28,86,.27);
+  --hover:rgba(255,255,255,.55)
+}
+.switch-heading {display:flex;justify-content:space-between;font-weight:bold;padding:7px 13px 13px}
+.switch-heading span,.choice small {color:var(--muted);font-size:13px;font-weight:normal}
+.choice {width:100%;height:52px;gap:13px;padding:0 14px;justify-content:flex-start;border-radius:13px}
+.choice svg {width:23px;height:23px}
+.choice span {flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.choice.selected {background:white;box-shadow:0 2px 6px rgba(44,48,103,.1)}
+.choice i {width:8px;height:8px;border-radius:50%;background:#ff715f}

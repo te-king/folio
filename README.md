@@ -15,9 +15,10 @@ cargo run --locked -p folio-desktop -- --app calendar --panel examples/focus.htm
 cargo run --locked -p folio-desktop -- --app files --root "$HOME/Documents"
 ```
 
-Folio starts [tiled](previews/desktop.png). Drag a title or a blank part of a header to move a window. Drag an edge or corner to resize. The first drag detaches the windows at their current positions. Start with `--cascade` to try overlapping windows immediately.
+The first launch starts [tiled](previews/desktop.png). Drag a title or a blank part of a header to move a window. Drag an edge or corner to resize. The first drag detaches the windows at their current positions. Start with `--cascade` for a fresh overlapping arrangement.
 
 - Click a window or its dock icon to bring it forward. Minimize and maximize preserve the floating position and size.
+- Drag to the left or right edge for a half, a corner for a quarter, or the top to maximize. Release when the outline appears. Hold **Shift** to bypass snapping. Drag away to restore the previous size.
 - Press **Escape** during a drag to undo it. **Tile windows** in the dock resets the arrangement.
 - At 720 logical pixels wide or less, only the active window is shown. Widening the desktop restores the floating arrangement.
 
@@ -29,6 +30,24 @@ In Calendar, pick **Focus time**, choose an open block and review it before savi
 | ![Calendar with focus suggestions](previews/focus.png) | ![Files with image suggestions](previews/files-images.png) |
 
 See the narrow [Calendar](previews/narrow.png) and [Files](previews/files-narrow.png) previews.
+
+## Switch windows and keep your layout
+
+![The window switcher above a snapped Calendar and Files](previews/switcher.png)
+
+Hold **Alt** and press **Tab** to cycle through open windows in most-recently-used order. Add **Shift** to reverse. Release **Alt** to switch, or press **Escape** to cancel. If the host desktop takes Alt+Tab, use **Ctrl+Backquote** and release **Ctrl**. Minimized windows stay in the list.
+
+Live sessions automatically save window placement under `$XDG_STATE_HOME/folio` (normally `~/.local/state/folio`). The desktop, individual apps and embedded sessions use separate profiles. Use `--no-layout` to bypass loading and saving, or `--layout FILE` to keep a named workspace. The tile button clears manual positions in the current layout.
+
+Folio remembers sizes, snap regions, stacking, focus, minimization and maximization. To restore native windows, launch the programs again with `--embed`. Layout files never start programs. Identical executable names are distinguished by launch order, and sibling windows by creation order.
+
+Exports ignore automatic profiles. To try the included layout without editing it, render it directly or copy it before launching interactively.
+
+```sh
+target/debug/folio --layout examples/side-by-side.json --snapshot split.png
+cp examples/side-by-side.json my-workspace.json
+target/debug/folio --layout my-workspace.json
+```
 
 ## Run Wayland apps together
 

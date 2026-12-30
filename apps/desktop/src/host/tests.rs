@@ -663,3 +663,5 @@ fn cascade_can_raise_and_reopen_a_fifth_independent_window() {
     assert_eq!(c.state.windows.guest(), Some(previous));
     assert!(c.state.windows.placement(Window::Native(last)).is_none());
 }
+
+mod navigation;

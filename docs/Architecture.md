@@ -22,11 +22,21 @@ The trusted template creates one `<folio-surface id="wayland-0-0" tabindex="0" r
 
 ### Window placement
 
-Responsive tiles supply the starting rectangles. On the first drag, the host measures the visible frames in CSS pixels. With `--cascade`, or for a new floating window, the workspace supplies a staggered position. Floating placements are ordered back to front, separate from document order. Minimizing keeps the placement, closing a native window removes it, and maximizing temporarily displays one window. Tiling clears manual placements.
+Responsive tiles supply the starting rectangles. On the first drag, the host measures the visible frames in CSS pixels. With `--cascade`, or for a new floating window, the workspace supplies a staggered position. A single most-recent-first list determines the stacking order, Alt+Tab candidates and fallback focus. The separate visible list preserves document order and tile pagination. Minimizing keeps the placement, closing a native window removes it, and maximizing temporarily displays one window. Tiling clears manual placements.
 
 `windows/geometry.rs` constrains the moving edges against the opposite edges, the window minimum and the work area above the dock. A smaller viewport temporarily fits stored rectangles to the available space. Below 721 logical pixels CSS switches to the active window.
 
 `host/frames.rs` routes a press on a title or resize handle before ordinary HTML or Wayland input. Pointer identity and the initial rectangle stay fixed during the drag. Escape and pointer cancellation restore the starting layout. Motion updates the frame's inline CSS properties in place. Blitz uses the same stacking order for painting and hit testing. A separate stacking context keeps the dock and dialogs above the windows.
+
+Each placement retains a free rectangle and an optional snap region. Snaps resolve against the current work area on each layout, including after a monitor resize. The shell shows a translucent target while dragging and commits the snap on release. A short work area falls back to halves when a quarter cannot meet the minimum height. A side target requires room for the minimum width. The top target uses the existing maximize action.
+
+`host/switcher.rs` freezes the candidate list while a modifier is held. It releases the guest seat before presenting the chooser, commits focus on release and cancels on Escape, host blur or changes to the candidate list. Dialogs and pointer grabs keep priority. The alternate Ctrl+Backquote shortcut works when the outer desktop reserves Alt+Tab.
+
+### Workspace files
+
+`windows/layout.rs` stores versioned JSON. The window array follows focus order and each entry has a visible slot or a minimized marker. Built-in apps have stable names. Native identities combine the executable basename, occurrence among matching launches and the per-connection toplevel number. Restore only matches programs launched by the current command. Additional windows can claim their saved geometry when the client maps them. Two instances of the same program are distinguishable only by order.
+
+The host compares completed layout changes before writing. Drag motion and tentative switcher choices never reach disk. Updates replace the file atomically using a temporary file in the same directory. Invalid or unsupported automatic files are preserved and persistence is disabled for that run. Errors in explicitly selected files are reported at launch. Snapshots and HTML exports read only an explicit layout, keeping default render checks reproducible.
 
 ### Display, clients and lifetime
 

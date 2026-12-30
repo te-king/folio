@@ -1,7 +1,8 @@
 //! The shell and the snapshot renderer share the parser, resources and widgets.
 mod embedded;
 mod frames;
-use crate::windows::Window;
+mod switcher;
+use crate::windows::{LayoutFile, Window};
 use embedded::Session;
 use folio_wayland::{Update, WindowId};
 
@@ -81,11 +82,13 @@ pub fn snapshot(
     h: u32,
     path: &Path,
     argv: &[&[OsString]],
+    layout: Option<LayoutFile>,
 ) -> Result<()> {
     let pixels = if argv.is_empty() {
         render(&mut parse(&view::page(&mut state), w, h), w, h)
     } else {
         let mut client = Client::new(state, w, h);
+        client.layout = layout;
         client.embed(argv)?;
         client.session.as_ref().unwrap().snapshot()?;
         // Reconcile additional toplevels and their resize replies using the
@@ -188,7 +191,9 @@ struct Client {
     previous: view::Parts,
     grab: Option<frames::Grab>,
     frame_dirty: bool,
+    switcher: Option<switcher::Switcher>,
     focused: bool,
+    layout: Option<LayoutFile>,
 }
 impl Client {
     fn new(mut state: Desktop, w: u32, h: u32) -> Self {
@@ -201,7 +206,9 @@ impl Client {
             previous,
             grab: None,
             frame_dirty: false,
+            switcher: None,
             focused: true,
+            layout: None,
         };
         client.apply_layout();
         client
@@ -238,7 +245,13 @@ impl Client {
                                 .windows
                                 .guest()
                                 .is_some_and(|w| w.client == id.client);
-                        self.state.windows.open(id, title, activate);
+                        self.state.windows.open(id, title, false);
+                        let restored = self.layout.as_ref().is_some_and(|store| {
+                            store.restore_arrival(&mut self.state.windows, Window::Native(id))
+                        });
+                        if activate && !restored {
+                            self.state.windows.switch_to(Window::Native(id));
+                        }
                         session.add(id, image.size);
                         rebuild = true;
                     }
@@ -284,7 +297,19 @@ impl Client {
             .is_some_and(|(id, press, kind)| self.client_drag(id, press, kind));
         rebuild || repaint || drag
     }
+    fn save_layout(&mut self) {
+        if self.grab.is_none()
+            && self.switcher.is_none()
+            && let Some(file) = &mut self.layout
+            && let Err(e) = file.save(&self.state.windows)
+        {
+            eprintln!("Workspace persistence disabled. {e:#}");
+            self.layout = None;
+        }
+    }
     fn update(&mut self) -> bool {
+        self.check_switcher();
+        self.save_layout();
         let parts = view::parts(&mut self.state);
         let mut changed = false;
         for (index, (name, fragment)) in parts.iter().enumerate() {
@@ -328,7 +353,8 @@ impl Client {
             changed = true;
         }
         if let Some(session) = &mut self.session {
-            let target = if self.state.dialog.is_some() || !self.focused {
+            let target = if self.state.dialog.is_some() || self.switcher.is_some() || !self.focused
+            {
                 None
             } else {
                 self.state.windows.guest()
@@ -359,7 +385,7 @@ impl Document for Client {
     }
     fn handle_ui_event(&mut self, event: UiEvent) {
         use blitz_traits::events::UiEventData;
-        if self.frame_event(&event.data) {
+        if self.switch_event(&event.data) || self.frame_event(&event.data) {
             return;
         }
         match &event.data {
@@ -451,7 +477,13 @@ impl Document for Client {
         (self.state.poll() && self.update()) || guest_changed || changed || frame_changed
     }
 }
-pub fn launch(state: Desktop, w: u32, h: u32, argv: &[&[OsString]]) -> Result<()> {
+pub fn launch(
+    state: Desktop,
+    w: u32,
+    h: u32,
+    argv: &[&[OsString]],
+    layout: Option<LayoutFile>,
+) -> Result<()> {
     let event_loop = create_default_event_loop();
     let (proxy, receiver) = BlitzShellProxy::new(event_loop.create_proxy());
     let mut shell = BlitzApplication::new(proxy, receiver);
@@ -463,6 +495,8 @@ pub fn launch(state: Desktop, w: u32, h: u32, argv: &[&[OsString]]) -> Result<()
     if !argv.is_empty() {
         client.embed(argv)?;
     }
+    client.layout = layout;
+    client.save_layout();
     shell.add_window(WindowConfig::with_attributes(
         Box::new(client),
         VelloWindowRenderer::new(),

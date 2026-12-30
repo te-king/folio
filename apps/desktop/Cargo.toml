@@ -17,6 +17,9 @@ anyrender_vello = "0.17.0"
 image = { version = "0.25.9", default-features = false, features = ["png", "jpeg"] }
 clap.workspace = true
 anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
 jiff.workspace = true
 maud.workspace = true
 folio-html.workspace = true

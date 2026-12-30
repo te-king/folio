@@ -14,6 +14,11 @@ render() {
 }
 render desktop
 render floating --cascade
+render snapped --layout examples/side-by-side.json
+if cmp -s "$out/floating.png" "$out/snapped.png" || cmp -s "$out/desktop.png" "$out/snapped.png"; then
+    echo 'The saved split layout did not restore' >&2
+    exit 1
+fi
 if cmp -s "$out/desktop.png" "$out/floating.png"; then
     echo 'Cascading windows did not change the desktop' >&2
     exit 1
