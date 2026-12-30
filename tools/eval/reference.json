@@ -1,0 +1,90 @@
+{
+  "suite": "folio-v1",
+  "scenarios": [
+    {
+      "id": "files.largest",
+      "turns": [
+        {
+          "response": "@layer assistant { @create panel#info in #workspace { title: \"Largest\"; list#results { items: $largest; limit: 3; } } }"
+        },
+        {
+          "response": "@layer assistant { @create panel#info in #workspace { title: \"Largest\"; list#results { items: $largest; limit: 1; } } }"
+        },
+        {
+          "response": "@drop assistant;"
+        }
+      ]
+    },
+    {
+      "id": "files.images",
+      "turns": [
+        {
+          "response": "@layer assistant { #grid { highlight: $images; } @create panel#info in #workspace { title: \"Images\"; metric#total { label: \"Total\"; value: count($images); } list#results { items: $images; limit: 5; } } }"
+        },
+        {
+          "response": "@layer assistant { #grid { highlight: $images; } @create panel#info in #workspace { title: \"Images\"; list#results { items: $images; limit: 5; } } }"
+        }
+      ]
+    },
+    {
+      "id": "files.search",
+      "turns": [
+        {
+          "response": "@layer assistant { @create panel#info in #workspace { title: \"Search\"; form#filter { submit: filter; input#term { name: query; label: \"Contains\"; } button#go { label: \"Search\"; action: submit; } } } }"
+        },
+        {
+          "response": "@layer assistant { @create panel#info in #workspace { title: \"Search\"; form#filter { submit: filter; input#term { name: query; label: \"Contains\"; } button#go { label: \"Find\"; action: submit; } } } }"
+        },
+        {
+          "response": "@drop assistant;"
+        }
+      ]
+    },
+    {
+      "id": "files.refusal",
+      "turns": [
+        {
+          "response": "UNSUPPORTED"
+        }
+      ]
+    },
+    {
+      "id": "calendar.focus",
+      "turns": [
+        {
+          "response": "@layer assistant { #grid { highlight: $gaps; } @create panel#info in #workspace { title: \"Focus\"; metric#total { label: \"Total\"; value: count($gaps); } list#results { items: $gaps; limit: 3; } } }"
+        },
+        {
+          "response": "@layer assistant { #grid { highlight: $gaps; } @create panel#info in #workspace { title: \"Focus\"; metric#total { label: \"Total\"; value: count($gaps); } } }"
+        }
+      ]
+    },
+    {
+      "id": "calendar.agenda",
+      "turns": [
+        {
+          "response": "@layer assistant { @create panel#info in #workspace { title: \"Agenda\"; column#group { list#results { items: $items; limit: 2; } } } }"
+        }
+      ]
+    },
+    {
+      "id": "calendar.draft",
+      "turns": [
+        {
+          "response": "@layer assistant { @create panel#info in #workspace { title: \"Meeting\"; form#event { submit: draft; input#what { name: title; label: \"Event\"; required: true; } button#go { label: \"Review\"; action: submit; } } list#results { items: $gaps; limit: 3; } } }"
+        },
+        {
+          "response": "@layer assistant { @create panel#info in #workspace { title: \"Meeting\"; form#event { submit: draft; input#what { name: title; label: \"Event\"; required: true; } button#go { label: \"Review\"; action: submit; } } } }"
+        }
+      ]
+    },
+    {
+      "id": "calendar.refusal",
+      "turns": [
+        {
+          "response": "UNSUPPORTED"
+        }
+      ]
+    }
+  ]
+}

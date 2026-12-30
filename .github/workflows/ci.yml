@@ -26,6 +26,14 @@ jobs:
             echo 'Application profiles must be usable without GUI, CLI or Ollama dependencies.'
             exit 1
           fi
+      - name: Check model evaluation without a display or model server
+        run: |
+          cargo tree --locked --edges normal --prefix none -p folio-eval > "$RUNNER_TEMP/eval.txt"
+          if grep -E '^(folio-ui|folio-components|folio-calendar|folio-files|winit|vello|wgpu) ' "$RUNNER_TEMP/eval.txt"; then
+            echo 'Evaluation must stay independent of graphical clients.'
+            exit 1
+          fi
+          cargo run --locked -p folio-eval -- replay tools/eval/reference.json
       - run: cargo test --locked
       - name: Test local model protocol on loopback
         run: cargo test --locked -p folio-ollama loopback_protocol -- --ignored

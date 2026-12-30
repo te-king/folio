@@ -1063,6 +1063,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "folio-eval"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "folio-calendar-profile",
+ "folio-files-profile",
+ "folio-fis",
+ "folio-ollama",
+ "folio-runtime",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "folio-files"
 version = "0.1.0"
 dependencies = [
