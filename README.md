@@ -81,7 +81,9 @@ Close the panel to drop the layer. Your dates, filters, folder and selection bel
 
 The native fields and generated forms share a single-line Parley editor. Move with Left, Right, Home and End. Hold Shift to extend a selection or press Ctrl+A to select all. Backspace and Delete respect grapheme boundaries. Click or tap inside an active field to position the caret. Input method composition is kept separate from the committed value.
 
-AccessKit exposes form controls, actions, focus, errors and text selections to Linux assistive technology over AT-SPI. Try `--form` in either app with a screen reader. Moving focus into a clipped control scrolls the panel to reveal it. The screen reader can invoke the same validated actions as the keyboard. Calendar still requires a separate confirmation before saving an event.
+AccessKit exposes form controls, actions, focus, errors and text selections to Linux assistive technology over AT-SPI. Try `--form` in either app with a screen reader. Moving focus into a clipped control scrolls the panel to reveal it. The screen reader can invoke the same validated actions as the keyboard. Calendar shows the proposed date, time and selected calendar in a named review dialog. Wait for it to appear, then press Enter again or choose **Save event**. Holding Enter cannot approve the proposal. Files exposes the visible text excerpt and metadata in its preview dialog.
+
+The [shared input router](crates/components/src/input.rs) handles clicks, accessibility requests, form input and native editing. Each native field owns its editing session. Closing the field retires its accessibility ID, so a delayed edit cannot overwrite the next field.
 
 ## Files
 
@@ -193,7 +195,7 @@ The app sends the prompt, a fixed FIS guide and the previous assistant definitio
 - `crates/ui` owns the winit host, Vello/wgpu rendering, Parley text editing and shaping, Taffy Flexbox layout, the AccessKit adapter and PNG readback.
 - [`crates/components`](crates/components/src/schema.rs) compiles typed layouts and publishes each validated transaction in one step. It shares the window frame, toolbar slot, dock, responsive workspace, panel renderer, model adapter and launch options.
 - [Calendar](apps/calendar/src/sheet.rs) and [Files](apps/files/src/sheet.rs) implement `Schema`. A new client supplies its navigation binding, toolbar actions, sidebar, primary content, feed types and action signatures. The client converts each requested feed to `FeedData` with a typed row action. The shared renderer resolves each feed once per panel and counts before applying list limits. [Form state](crates/components/src/forms.rs) tracks drafts by layer and control ID. Both clients accept `--base FILE` and repeated `--patch FILE` arguments.
-- The renderer reuses keyed panel nodes and cached text measurements. It still rebuilds the Vello scene and accessibility tree on redraw. This milestone is a client prototype. See the [rendering and layout review](docs/Layout.md) for the next steps. Smithay integration, compositor blur, clipboard support, mobile packaging and hardware performance testing remain future work.
+- The renderer reuses keyed panel nodes and cached text measurements. Files shares filtered results between the collection, keyboard navigation and panel feeds. See the [large folder experiment](docs/Layout.md#large-folder-experiment). It still rebuilds the Vello scene and accessibility tree on redraw. This milestone is a client prototype. See the [rendering and layout review](docs/Layout.md) for the next steps. Smithay integration, compositor blur, clipboard support, mobile packaging and hardware performance testing remain future work.
 
 ```sh
 cargo fmt --all -- --check
@@ -206,4 +208,4 @@ cargo build --release --locked --workspace
 ./target/release/folio-files --once --window --images
 ```
 
-The loopback test requires permission to bind a temporary local socket. The render script checks desktop and narrow forms, replays the shared search and sizing layers and compares the initial and restored PNGs byte for byte on the same machine. It writes to target/render-check. Each `--once` command presents one frame and exits. GPU rasterisation can occasionally differ by one pixel, so the tests also compare the resolved layouts independently of the GPU. Use `--snapshot output.png --size 390x844 --focus` to inspect a narrow layout. Font selection and GPU output can vary between hosts.
+The loopback test requires permission to bind a temporary local socket. The render script checks desktop and narrow forms, replays the shared search and sizing layers and compares the initial and restored PNGs byte for byte on the same machine. It writes to `target/render-check` and defaults to one Mesa software rasterizer worker for repeatable comparisons. Set `LP_NUM_THREADS` to override that choice. Each `--once` command presents one frame and exits. GPU rasterisation can occasionally differ by one pixel, so the tests also compare the resolved layouts independently of the GPU. Use `--snapshot output.png --size 390x844 --focus` to inspect a narrow layout. Font selection and GPU output can vary between hosts.

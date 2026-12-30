@@ -1,6 +1,9 @@
 #!/bin/sh
 # Call from the workspace root after a release build of both apps.
 set -eu
+# Multiple software rasterizer workers can vary edge coverage by a few
+# pixels. Use a single Mesa worker for byte comparisons unless overridden.
+export LP_NUM_THREADS="${LP_NUM_THREADS:-1}"
 out=target/render-check
 mkdir -p "$out"
 render() {

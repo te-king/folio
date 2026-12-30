@@ -13,6 +13,14 @@ Each interface retains one measured Taffy tree for its active FIS panel. Paintin
 7. [ControlLayout](../crates/components/src/forms.rs) shares each field and option rectangle with the painter, pointer targets and [AccessKit nodes](../crates/components/src/forms/access.rs). Offscreen controls can request focus. An obscuring modal replaces the background tree.
 8. [TextEditor](../crates/ui/src/editor.rs) keeps editing on one horizontally scrolling line. [The winit host](../crates/ui/src/platform.rs) passes the logical caret area to the input method and scales the tree at the window root. Vello renders at display scale. Snapshot rendering shares scene construction and reads back a PNG.
 
+## Input ownership
+
+The [input router](../crates/components/src/input.rs) uses three scopes. In the workspace, focused form controls receive keys and text edits. Files search takes keyboard input inline while the visible form can still receive an accessibility focus request. A modal hides background controls and replaces the accessibility tree with a named dialog inside the window. Each native editor lives inside its owning view. Leaving the view drops the session, including any IME composition, selection and text node ID.
+
+Pointer hits resolve in reverse paint order. A native accessibility click resolves against the exact registered rectangle. The same command rule controls when the apps invalidate hit regions and when the platform schedules their replacement. A title-bar drag keeps the last frame's targets live. A redraw or background task invalidates them until the next frame.
+
+The window host filters Enter auto-repeat and preserves repeated typing, cursor motion and deletion. Calendar marks a form proposal as pending until it draws the review dialog. A second key event in the same batch cannot save the event. The app still validates the title and checks for scheduling conflicts at confirmation.
+
 ## Retained panel layout
 
 [PanelLayout](../crates/components/src/chrome/layout.rs) owns a [FlexTree](../crates/ui/src/flex/retained.rs) for each interface. The tree retains Taffy node IDs, measurement inputs and rectangles relative to the panel origin. A key combines the creating layer and the expanded FIS element ID. A list also has a key for each row position. A position identifies a layout slot only. Each frame binds the current title, detail, icon and host action to the slot.
@@ -47,6 +55,27 @@ The development run produced these values from `Interface::panel_layout.stats()`
 The first draw initializes six leaf inputs. The counters cover panel layout only. Font metrics and the widths Taffy probes can change the exact counts. The tests compare incremental placements with fresh layouts and check reuse after edits, movement, resizing and replacement. These numbers do not measure end-to-end frame time.
 
 The sheet resolver still validates a complete candidate transaction. Each requested frame also resolves current feeds, computes shell regions, builds the Vello scene and emits accessibility nodes. Layout reuse does not assume the host model is unchanged.
+
+## Large folder experiment
+
+The [Files browser](../apps/files/src/model.rs) computes matching entry IDs once per directory and query. The collection and keyboard navigation use this full list. Image and folder metrics retain the full counts and at most ten IDs each, the maximum FIS list length. A request for largest files builds a bounded heap only when rows are needed. Equal sizes preserve directory order. Count-only requests skip ranking. A successful folder load, refresh or changed search string invalidates the result. A failed load leaves it intact.
+
+Calendar shares one lazy availability calculation between the highlighted grid and the gaps feed per frame. An events-only panel skips that work unless the grid also requests highlights. A count-only events metric skips sorting.
+
+Run the [timing experiment](../apps/files/src/model/tests.rs) from the workspace root.
+
+```sh
+cargo test --release --locked --workspace large_folder_redraws -- --ignored --nocapture
+```
+
+The experiment draws 100,000 in-memory text files in a 1280 × 800 list with the Largest files panel open. It alternates between two queries that both match every file and measures the first draw after each change and the next unchanged draw. Results are medians of 21 samples after four warm-up cycles. Timings cover clearing the canvas and building the scene on the CPU. Disk reads, GPU submission and display latency are outside this measurement.
+
+| Frame | Before caching | With shared results |
+|---|---:|---:|
+| Unchanged query | 6.14 ms | 0.11 ms |
+| Changed query | 6.11 ms | 2.22 ms |
+
+These figures come from paired optimized runs on one development machine. The cache trades memory for fewer scans. A changed query still checks each name. The correctness tests compare every feed against full filtering and stable sorting, including Unicode queries and equal-size files.
 
 ## Further work
 
