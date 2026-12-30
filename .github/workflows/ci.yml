@@ -9,10 +9,10 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: rustup show
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y libfontconfig1 fonts-dejavu-core fonts-noto-core libxkbcommon-dev xkb-data weston
+        with:
+          persist-credentials: false
+      - name: Prepare pinned Rust and Linux dependencies
+        run: ./scripts/setup-linux.sh --system
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Keep window policy independent of the desktop and native clients
@@ -30,7 +30,6 @@ jobs:
           cargo test --locked -p folio-desktop --lib embedded_ -- --ignored
       - name: Exercise app plugins, live Calc and the accessibility adapter
         run: |
-          sudo apt-get install -y at-spi2-core dbus-daemon gir1.2-atspi-2.0 gir1.2-gtk-3.0 python3-gi libreoffice-calc libreoffice-gtk3 python3-uno
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           export GSETTINGS_BACKEND=memory
           unset NO_AT_BRIDGE

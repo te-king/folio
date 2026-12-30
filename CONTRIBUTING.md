@@ -1,6 +1,40 @@
 # Contributing to Folio
 
-Use Linux and the Rust toolchain specified in `rust-toolchain.toml`. Run these from the workspace root.
+## Set up a Linux checkout
+
+Start from the repository root. On a fresh Ubuntu 24.04 runner with Git,
+Bash and passwordless sudo, use the same setup as GitHub Actions.
+
+```sh
+./scripts/setup-linux.sh --system
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+```
+
+`--system` installs the build tools, fonts, Weston clients, GTK, accessibility
+and LibreOffice test dependencies through apt. On an existing machine or an
+unprivileged runner, omit `--system` to leave system packages alone. With
+curl, CA certificates and a C compiler, you can still test individual Rust
+crates without a graphical session.
+
+```sh
+./scripts/setup-linux.sh
+export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+cargo test --locked -p folio-interaction --test typed
+```
+
+The script reuses rustup or installs a checksum-verified copy for GNU/Linux
+x86-64 or arm64. It selects the compiler and components in
+[`rust-toolchain.toml`](rust-toolchain.toml) and fetches the host dependencies
+in `Cargo.lock`. It leaves shell profiles unchanged. If the home directory is
+read-only, set `CARGO_HOME` and `RUSTUP_HOME` to writable directories outside the
+checkout before setup and keep those variables in subsequent shells. With a
+populated cache, `CARGO_NET_OFFLINE=true ./scripts/setup-linux.sh` works offline.
+
+See [scheduled development](docs/Automation.md) for resuming work from GitHub.
+
+## Check changes
+
+Run these from the workspace root.
 
 ```sh
 cargo fmt --all -- --check
