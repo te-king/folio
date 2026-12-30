@@ -1,21 +1,47 @@
 //! Logical desktop coordinates. Every motion uses the original rectangle, so
 //! reversing direction after hitting a limit doesn't accumulate rounding error.
-use super::{Drag, Window};
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Minimum(pub i32, pub i32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drag {
+    Move,
+    Top,
+    Bottom,
+    Left,
+    Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Area {
+    screen_height: i32,
+    pub dock_height: i32,
+    pub dock_bottom: i32,
     width: i32,
     height: i32,
 }
 
 impl Area {
     pub fn new(width: i32, height: i32) -> Self {
-        // Match the dock's height and bottom offset in desktop.css.
-        let dock = if height <= 670 { 50 } else { 60 };
+        let width = width.max(1);
+        let height = height.max(1);
+        let compact = width <= 720;
+        let offset = if compact { 24 } else { 22 };
+        let bottom = (height * offset + 999) / 1000;
+        let dock = if compact || height <= 670 { 50 } else { 60 };
         Self {
-            width: width.max(1),
-            height: (height - dock - (height * 22 + 999) / 1000 - 8).max(1),
+            width,
+            screen_height: height,
+            dock_height: dock,
+            dock_bottom: bottom,
+            height: (height - dock - bottom - 8).max(1),
         }
     }
 
@@ -23,7 +49,64 @@ impl Area {
         self.width > 720
     }
 
-    pub fn cascade(self, window: Window, index: usize) -> Rect {
+    pub(crate) fn fits_halves(self, minimum: Minimum) -> bool {
+        (self.width - 32) / 2 >= minimum.0
+    }
+
+    pub(crate) fn single_tile(self) -> bool {
+        self.width <= 1180
+    }
+
+    /// Responsive tile bounds, including the spanning first tile on a three-window page.
+    pub(crate) fn tile(self, index: usize, count: usize) -> Rect {
+        let w = self.width;
+        let h = self.screen_height;
+        let pct = |size: i32, per_mille: i32| (size * per_mille + 500) / 1000;
+        let (x, top, bottom, gap) = if !self.desktop() {
+            (8, 73, 150, 0)
+        } else if count >= 3 {
+            (pct(w, 30), 40, 130, 22)
+        } else if count == 2 && w > 1400 {
+            (pct(w, 25), 80, 180, pct(w, 24))
+        } else if count == 2 {
+            (pct(w, 18), 60, 160, pct(w, 17))
+        } else if w <= 890 {
+            (pct(w, 20), 50, 160, 0)
+        } else if self.single_tile() {
+            (pct(w, 50), 60, 170, 0)
+        } else {
+            (pct(w, 95), 70, 190, 0)
+        };
+        let y = if h <= 670 { 10 } else { pct(h, top) };
+        let end = if h <= 670 { h - 82 } else { h - pct(h, bottom) }.min(self.height);
+        let mut r = Rect {
+            x,
+            y,
+            width: (w - 2 * x).max(1),
+            height: (end - y).max(1),
+        };
+        if count >= 2 {
+            let left = (r.width - gap) / 2;
+            if index % 2 == 1 || (count == 3 && index == 2) {
+                r.x += left + gap;
+                r.width -= left + gap;
+            } else {
+                r.width = left;
+            }
+        }
+        if count == 4 || (count == 3 && index > 0) {
+            let row = (r.height - gap) / 2;
+            if index >= 2 {
+                r.y += row + gap;
+                r.height -= row + gap;
+            } else {
+                r.height = row;
+            }
+        }
+        r
+    }
+
+    pub fn cascade(self, window: Minimum, index: usize) -> Rect {
         // Mobile hides manual geometry. Give new windows a desktop-sized
         // starting rectangle without overwriting restored snaps on rotation.
         if !self.desktop() {
@@ -81,9 +164,23 @@ impl Placement {
     pub fn new(free: Rect) -> Self {
         Self { free, snap: None }
     }
-    pub fn bounds(self, window: Window, area: Area) -> Rect {
+    pub fn bounds(self, window: Minimum, area: Area) -> Rect {
         self.snap
-            .map(|snap| snap.bounds(area))
+            .map(|snap| {
+                let bounds = snap.bounds(area);
+                // Reflow saved snaps temporarily without changing their restore rectangle.
+                if !area.fits_halves(window) {
+                    Target::Maximize.preview(area)
+                } else if bounds.height < window.1 {
+                    match snap {
+                        Snap::TopLeft | Snap::BottomLeft => Snap::Left.bounds(area),
+                        Snap::TopRight | Snap::BottomRight => Snap::Right.bounds(area),
+                        _ => bounds,
+                    }
+                } else {
+                    bounds
+                }
+            })
             .unwrap_or(self.free)
             .fit(window, area)
     }
@@ -126,7 +223,7 @@ impl Target {
 }
 
 impl Area {
-    pub fn target(self, window: Window, x: i32, y: i32) -> Option<Target> {
+    pub fn target(self, window: Minimum, x: i32, y: i32) -> Option<Target> {
         use Snap::*;
         const EDGE: i32 = 18;
         const CORNER: i32 = 60;
@@ -139,8 +236,8 @@ impl Area {
         let bottom = y >= self.height - CORNER;
         let side = x < EDGE || x >= self.width - EDGE;
         let across = y < EDGE || y >= self.height - EDGE;
-        let (min_w, min_h) = window.minimum(self);
-        if (side || (across && (left || right))) && (self.width - 32) / 2 >= min_w {
+        let (_, min_h) = window.minimum(self);
+        if (side || (across && (left || right))) && self.fits_halves(window) {
             let quarters = (self.height - 32) / 2 >= min_h;
             let snap = match (left, quarters && top, quarters && bottom) {
                 (true, true, _) => TopLeft,
@@ -167,18 +264,14 @@ pub const HANDLES: [(&str, Drag); 8] = [
     ("sw", Drag::BottomLeft),
 ];
 
-impl Window {
+impl Minimum {
     fn minimum(self, area: Area) -> (i32, i32) {
-        let (w, h) = match self {
-            Self::Builtin(_) => (540, 280),
-            Self::Native(_) => (240, 160),
-        };
-        (w.min(area.width), h.min(area.height))
+        (self.0.clamp(1, area.width), self.1.clamp(1, area.height))
     }
 }
 
 impl Rect {
-    pub fn fit(self, window: Window, area: Area) -> Self {
+    pub fn fit(self, window: Minimum, area: Area) -> Self {
         let (w, h) = window.minimum(area);
         let width = self.width.clamp(w, area.width);
         let height = self.height.clamp(h, area.height);
@@ -190,7 +283,7 @@ impl Rect {
         }
     }
 
-    pub fn drag(self, window: Window, area: Area, kind: Drag, dx: i32, dy: i32) -> Self {
+    pub fn drag(self, window: Minimum, area: Area, kind: Drag, dx: i32, dy: i32) -> Self {
         use Drag::*;
         let start = self.fit(window, area);
         let (w, h) = window.minimum(area);
@@ -230,12 +323,11 @@ impl Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::App;
 
     #[test]
     fn every_edge_anchors_its_opposite_and_stays_above_the_dock() {
         let area = Area::new(1300, 800);
-        let win = Window::Builtin(App::Files);
+        let win = Minimum(540, 280);
         let r = Rect {
             x: 80,
             y: 90,

@@ -17,10 +17,10 @@ cargo run --locked -p folio-desktop -- --app files --root "$HOME/Documents"
 
 The first launch starts [tiled](previews/desktop.png). Drag a title or a blank part of a header to move a window. Drag an edge or corner to resize. The first drag detaches the windows at their current positions. Start with `--cascade` for a fresh overlapping arrangement.
 
-- Click a window or its dock icon to bring it forward. Minimize and maximize preserve the floating position and size.
+- Click a window or its dock icon to bring it forward. Each window remembers its maximized state across switches. Restoring it brings back its previous placement.
 - Drag to the left or right edge for a half, a corner for a quarter, or the top to maximize. Release when the outline appears. Hold **Shift** to bypass snapping. Drag away to restore the previous size.
 - Press **Escape** during a drag to undo it. **Tile windows** in the dock resets the arrangement.
-- At 720 logical pixels wide or less, only the active window is shown. Widening the desktop restores the floating arrangement.
+- At 720 logical pixels wide or less, only the active window is shown. Widening the desktop restores the floating arrangement. Two snapped built-ins fit side by side from 1112 pixels.
 
 In Calendar, pick **Focus time**, choose an open block and review it before saving. In Files, use **Ask Folio** to try **Quick search**, **Images** or **Largest files**. Dismiss a panel with its × button. Calendar changes last for the session. Files defaults to sample content and browses an explicit root read-only. The demo date defaults to 13 May 2026 and accepts `--date YYYY-MM-DD`.
 
@@ -35,7 +35,7 @@ See the narrow [Calendar](previews/narrow.png) and [Files](previews/files-narrow
 
 ![The window switcher above a snapped Calendar and Files](previews/switcher.png)
 
-Hold **Alt** and press **Tab** to cycle through open windows in most-recently-used order. Add **Shift** to reverse. Release **Alt** to switch, or press **Escape** to cancel. If the host desktop takes Alt+Tab, use **Ctrl+Backquote** and release **Ctrl**. Minimized windows stay in the list.
+Hold **Alt** and press **Tab** to cycle through open windows in most-recently-used order. Add **Shift** to reverse. Release **Alt** to switch, or press **Escape** to cancel. If the host desktop takes Alt+Tab, use **Ctrl+Backquote** and release **Ctrl**. Minimized windows stay in the list. Ask Folio temporarily takes keyboard input. Cancel to return to the previous window, including a native client.
 
 Live sessions automatically save window placement under `$XDG_STATE_HOME/folio` (normally `~/.local/state/folio`). The desktop, individual apps and embedded sessions use separate profiles. Use `--no-layout` to bypass loading and saving, or `--layout FILE` to keep a named workspace. The tile button clears manual positions in the current layout.
 
@@ -64,7 +64,7 @@ cargo run --locked -p folio-desktop -- --embed weston-image apps/files/assets/Hi
 Put all Folio options first. Each `--embed` starts a separate program and owns its arguments up to the next `--embed`. The launcher passes arguments directly without a shell. Use `--app calendar`, `--app files` or `--app both` to include built-in windows. An app can open more windows on its existing connection.
 
 - Click a window to type there. Right-click in Weston Terminal to try its menu. Escape, an outside click or switching windows dismisses a grabbed menu.
-- Use the title bar to minimize, maximize, restore or request close. In tiled mode, select an app in the dock to show it alone. The tile button brings native windows back alongside the current built-in app. Up to four tiles fit on a page. Floating windows share a single stack.
+- Use the title bar to minimize, maximize, restore or request close. In tiled mode, select an app in the dock to show it alone. The tile button restores the open windows and clears their manual placements. Up to four tiles fit on a page. Floating windows share a single stack.
 - Add `--snapshot windows.png` before the first `--embed` to capture a headless render. Static `--html` export cannot include live clients.
 
 **Run only trusted programs.** A private Wayland connection isolates display access. Programs retain your user permissions, including file access outside the Files root. Use fresh instances and save work before exiting Folio. Exiting the preview shuts down its children. Assistant HTML cannot launch programs or grant access to a surface.

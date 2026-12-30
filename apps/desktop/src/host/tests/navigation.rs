@@ -117,9 +117,9 @@ fn corners_scale_with_the_viewport_and_shift_bypasses_snapping() {
     assert_eq!(c.rect("folio-window").x, 0.);
     assert!(c.rect("folio-window").width > 800.);
     c.drag_to("h1", 600., 2., Modifiers::empty());
-    assert!(c.state.windows.expanded);
+    assert!(c.state.windows.expanded());
     c.drag("h1", 40., 60.);
-    assert!(!c.state.windows.expanded);
+    assert!(!c.state.windows.expanded());
     assert!(c.rect("folio-window").y > 50.);
 }
 
@@ -140,18 +140,24 @@ fn switcher_defers_focus_honours_mru_and_restores_minimized_windows() {
     );
     c.tab(false);
     c.alt_up();
-    assert_eq!(c.state.windows.active, Some(Window::Builtin(App::Files)));
+    assert_eq!(c.state.windows.active(), Some(Content::Builtin(App::Files)));
     c.tab(false);
     c.alt_up();
     assert_eq!(c.state.windows.guest(), Some(FIRST));
     c.tab(true);
     c.alt_up();
-    assert_eq!(c.state.windows.active, Some(Window::Builtin(App::Calendar)));
+    assert_eq!(
+        c.state.windows.active(),
+        Some(Content::Builtin(App::Calendar))
+    );
     c.click("#window-calendar [data-action=minimize]");
     assert_eq!(c.state.windows.guest(), Some(FIRST));
     c.tab(false);
     c.alt_up();
-    assert_eq!(c.state.windows.active, Some(Window::Builtin(App::Calendar)));
+    assert_eq!(
+        c.state.windows.active(),
+        Some(Content::Builtin(App::Calendar))
+    );
     assert!(c.rect("#window-calendar").width > 0.);
 }
 
@@ -161,14 +167,14 @@ fn switcher_excludes_closed_windows_and_does_not_dismiss_dialogs() {
     c.tab(false);
     c.key_event(Code::Escape, Modifiers::empty(), true);
     c.alt_up();
-    assert_eq!(c.state.active, App::Calendar);
+    assert_eq!(c.state.context, App::Calendar);
     c.tab(false);
     c.send(UiEventData::WindowBlur);
     assert!(c.switcher.is_none());
     c.send(UiEventData::WindowFocus);
     c.key_event(Code::Backquote, Modifiers::CONTROL, true);
     c.key_event(Code::ControlLeft, Modifiers::empty(), false);
-    assert_eq!(c.state.active, App::Files);
+    assert_eq!(c.state.context, App::Files);
     c.click(".ask");
     c.tab(false);
     assert!(c.switcher.is_none());
@@ -177,7 +183,7 @@ fn switcher_excludes_closed_windows_and_does_not_dismiss_dialogs() {
     c.click("#window-files [data-action=close]");
     c.tab(false);
     assert!(c.switcher.is_none());
-    assert_eq!(c.state.active, App::Calendar);
+    assert_eq!(c.state.context, App::Calendar);
 }
 
 #[test]
@@ -205,7 +211,10 @@ fn persisted_snap_uses_new_screen_and_an_interrupted_drag_never_replaces_it() ->
     let r = next.rect("#window-files");
     assert_eq!(r.x + r.width, 1310.);
     assert_eq!(r.width, 644.);
-    assert_eq!(next.state.windows.active, Some(Window::Builtin(App::Files)));
+    assert_eq!(
+        next.state.windows.active(),
+        Some(Content::Builtin(App::Files))
+    );
     Ok(())
 }
 
@@ -226,6 +235,15 @@ fn embedded_switching_releases_the_old_seat_and_snaps_the_new_client() -> Result
     c.session.as_ref().unwrap().snapshot()?;
     c.dom.resolve_at_time_origin();
     let second = WindowId::first(1);
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(second));
+    c.click(".ask");
+    assert!(c.session.as_ref().unwrap().focused.is_none());
+    assert_eq!(c.state.windows.guest(), Some(second));
+    c.click("[data-action=cancel]");
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(second));
+    c.send(UiEventData::WindowBlur);
+    assert!(c.session.as_ref().unwrap().focused.is_none());
+    c.send(UiEventData::WindowFocus);
     assert_eq!(c.session.as_ref().unwrap().focused, Some(second));
     c.key_event(Code::AltLeft, Modifiers::ALT, true);
     c.tab(false);
@@ -269,9 +287,201 @@ fn snapped_frames_match_a_fresh_render_of_the_saved_workspace() -> Result<()> {
     let mut next = client(Mode::Both, 1600, 880);
     let file = LayoutFile::open(path, &[], false, false)?;
     file.restore(&mut next.state.windows, Area::new(1600, 880));
-    next.state.active = App::Files;
+    next.state.context = App::Files;
     let html = view::page(&mut next.state);
     let restored = render(&mut parse(&html, 1600, 880), 1600, 880);
     assert!(pixels == restored, "Reload changed the visible desktop");
     Ok(())
+}
+
+#[test]
+fn alt_tab_routes_text_to_the_current_window_only() {
+    let mut c = client(Mode::Both, 1600, 880);
+    c.state
+        .install(App::Files, crate::state::SEARCH.into())
+        .unwrap();
+    c.update();
+    c.dom.resolve_at_time_origin();
+    c.click("#window-files h1");
+    c.click("#files-query");
+    c.send(UiEventData::Paste("before".into()));
+    c.tab(false);
+    c.alt_up();
+    assert_eq!(
+        c.state.windows.active(),
+        Some(Content::Builtin(App::Calendar))
+    );
+    let key = BlitzKeyEvent {
+        key: Key::Character("x".into()),
+        code: Code::KeyX,
+        location: Location::Standard,
+        is_auto_repeating: false,
+        is_composing: false,
+        state: KeyState::Pressed,
+        modifiers: Modifiers::empty(),
+        text: Some("x".into()),
+    };
+    c.send(UiEventData::KeyDown(key));
+    c.send(UiEventData::Paste("AFTER".into()));
+    c.enter();
+    assert!(c.state.files.query().is_empty());
+    assert_eq!(
+        c.state.windows.active(),
+        Some(Content::Builtin(App::Calendar))
+    );
+    let draft = c.state.layer(App::Files).unwrap().draft.as_deref();
+    assert_eq!(
+        draft,
+        Some("before"),
+        "Calendar is active but Files received the input"
+    );
+}
+
+#[test]
+fn cancel_ask_preserves_native_window_set_and_focus() {
+    let mut c = client(Mode::Calendar, 1600, 880);
+    c.state.windows.launch(["Terminal".into()], false);
+    c.update();
+    c.dom.resolve_at_time_origin();
+    let shown = c.state.windows.shown();
+    c.click(".ask");
+    c.click("[data-action=cancel]");
+    assert_eq!(c.state.windows.shown(), shown);
+    assert_eq!(c.state.windows.guest(), Some(FIRST));
+}
+
+#[test]
+fn maximization_survives_switching_away_and_back() {
+    let mut c = client(Mode::Both, 1600, 880);
+    c.click("#window-calendar [data-action=maximize]");
+    assert!(c.state.windows.expanded());
+    for _ in 0..2 {
+        c.tab(false);
+        c.alt_up();
+    }
+    assert_eq!(
+        c.state.windows.active(),
+        Some(Content::Builtin(App::Calendar))
+    );
+    assert!(c.state.windows.expanded());
+}
+
+#[test]
+fn both_snapped_windows_are_visible_when_they_fit() {
+    let mut c = client(Mode::Both, 1600, 880);
+    c.drag_to("#window-calendar h1", 2., 230., Modifiers::empty());
+    c.drag_to("#window-files h1", 1598., 270., Modifiers::empty());
+    c.dom
+        .set_viewport(Viewport::new(1160, 800, 1., ColorScheme::Light));
+    c.resize_desktop();
+    c.dom.resolve_at_time_origin();
+    for selector in ["#window-calendar", "#window-files"] {
+        assert_eq!(c.rect(selector).width, 564., "{selector} disappeared");
+    }
+}
+
+#[test]
+fn editor_ownership_survives_blur_modal_and_switcher_cancellation() {
+    let mut c = client(Mode::Both, 1600, 880);
+    c.state
+        .install(App::Files, crate::state::SEARCH.into())
+        .unwrap();
+    c.update();
+    c.dom.resolve_at_time_origin();
+    c.click("#files-query");
+    c.send(UiEventData::Paste("Coast".into()));
+    c.send(UiEventData::WindowBlur);
+    assert_eq!(c.keyboard(), folio_shell::Keyboard::Unfocused);
+    c.send(UiEventData::Paste("ignored".into()));
+    c.enter();
+    c.send(UiEventData::WindowFocus);
+    assert_eq!(
+        c.dom.get_focussed_node_id(),
+        c.dom.get_element_by_id("files-query")
+    );
+    c.tab(false);
+    c.send(UiEventData::Paste("ignored".into()));
+    c.key_event(Code::Escape, Modifiers::empty(), true);
+    c.alt_up();
+    c.click(".ask");
+    c.send(UiEventData::Paste("ignored".into()));
+    c.key_event(Code::Tab, Modifiers::SHIFT, true);
+    c.click("[data-action=cancel]");
+    assert_eq!(
+        c.dom.get_focussed_node_id(),
+        c.dom.get_element_by_id("files-query")
+    );
+    assert_eq!(
+        c.state.layer(App::Files).unwrap().draft.as_deref(),
+        Some("Coast")
+    );
+    assert!(c.state.files.query().is_empty());
+    c.enter();
+    assert_eq!(c.state.files.query(), "Coast");
+}
+
+#[test]
+fn a_modal_returns_to_the_surviving_window_when_its_owner_exits() {
+    let mut c = client(Mode::Calendar, 1600, 880);
+    c.state.windows.launch(["Terminal".into()], true);
+    c.update();
+    c.dom.resolve_at_time_origin();
+    c.click(".ask");
+    c.state.guest_exited(FIRST);
+    c.update();
+    c.dom.resolve_at_time_origin();
+    assert_eq!(c.keyboard(), folio_shell::Keyboard::Dialog);
+    c.click("[data-action=cancel]");
+    let calendar = c
+        .state
+        .windows
+        .lookup(Content::Builtin(App::Calendar))
+        .unwrap();
+    assert_eq!(c.keyboard(), folio_shell::Keyboard::Window(calendar));
+}
+
+#[test]
+fn shell_and_blitz_agree_at_the_phone_and_snap_boundaries() {
+    let mut c = client(Mode::Both, 1600, 880);
+    c.drag_to("#window-calendar h1", 2., 230., Modifiers::empty());
+    c.drag_to("#window-files h1", 1598., 270., Modifiers::empty());
+    for (width, scale) in [
+        (1181, 1.),
+        (1180, 1.),
+        (1111, 1.),
+        (721, 1.),
+        (720, 1.),
+        (1390, 1.25),
+        (1600, 1.),
+    ] {
+        let height = (800. * scale) as u32;
+        c.dom
+            .set_viewport(Viewport::new(width, height, scale, ColorScheme::Light));
+        c.resize_desktop();
+        c.dom.resolve_at_time_origin();
+        let windows = &c.state.windows;
+        let expected = if width as f32 / scale < 1112. { 1 } else { 2 };
+        assert_eq!(windows.shell.shown().len(), expected);
+        for id in windows.shell.recent() {
+            let name = windows.content(id).element();
+            let Some(frame) = windows.shell.frame(id) else {
+                assert!(c.dom.get_element_by_id(&name).is_none());
+                assert!(!windows.shell.minimized(id));
+                continue;
+            };
+            let rect = c.rect(&format!("#{name}"));
+            let bounds = frame.bounds;
+            assert_eq!(
+                (rect.x, rect.y, rect.width, rect.height),
+                (
+                    bounds.x as f64,
+                    bounds.y as f64,
+                    bounds.width as f64,
+                    bounds.height as f64
+                ),
+                "{width} at {scale}x"
+            );
+            assert!(rect.y + rect.height < c.rect("#dock nav").y);
+        }
+    }
 }

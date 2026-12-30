@@ -1,6 +1,6 @@
 use crate::{
     App, Mode,
-    windows::{Window, Workspace},
+    windows::{Content, WindowBindings},
 };
 use anyhow::{Context, Result, bail, ensure};
 use folio_calendar::{Calendar, Date, Event, EventId, Group, Slot, View};
@@ -55,12 +55,13 @@ pub enum Message {
     Model(u64, App, Result<String>),
 }
 pub struct Desktop {
-    pub windows: Workspace,
+    pub windows: WindowBindings,
     pub calendar: Calendar,
     pub files: Browser,
     pub previews: Previews,
     pub reads: Reads,
-    pub active: App,
+    /// Built-in app supplying assistant context, independent of keyboard ownership.
+    pub context: App,
     pub page: usize,
     layers: [Option<Layer>; 2],
     pub dialog: Option<Dialog>,
@@ -114,12 +115,12 @@ impl Desktop {
             Browser::new(source)?
         };
         let mut state = Self {
-            windows: Workspace::new(mode, active),
+            windows: WindowBindings::new(mode, active),
             calendar: Calendar::example(date),
             files,
             previews,
             reads,
-            active,
+            context: active,
             page: 0,
             layers: [None, None],
             dialog: None,
@@ -187,7 +188,7 @@ impl Desktop {
                 }
             }
             Message::Model(id, app, result)
-                if id == self.revision && self.pending && app == self.active =>
+                if id == self.revision && self.pending && app == self.context =>
             {
                 self.pending = false;
                 let html = result?;
@@ -212,7 +213,7 @@ impl Desktop {
             .model
             .clone()
             .context("Use --model to enable local generation")?;
-        let app = self.active;
+        let app = self.context;
         let current = self.layer(app).map(|l| l.source.clone());
         let (tx, wake, prompt, id) = (
             self.tx.clone(),
@@ -280,15 +281,12 @@ impl Desktop {
         &ids[start..(start + self.page_size()).min(ids.len())]
     }
     pub fn guest_exited(&mut self, id: folio_wayland::WindowId) {
-        self.windows.closed(id, self.active);
-        if let Some(Window::Builtin(app)) = self.windows.active {
-            self.active = app;
-        }
+        self.windows.closed(id, self.context);
     }
     pub fn command(&mut self, app: App, cmd: &str, value: &str) -> Result<()> {
         self.error = None;
         if let Some(dialog) = &self.dialog
-            && (self.active != app || !dialog.allows(cmd))
+            && (self.context != app || !dialog.allows(cmd))
         {
             return Ok(());
         }
@@ -296,7 +294,7 @@ impl Desktop {
         if let Some(id) = self.windows.id(arg)
             && op.starts_with("guest-")
         {
-            let target = Window::Native(id);
+            let target = Content::Native(id);
             match op {
                 "guest-show" => self.windows.show(target),
                 "guest-zoom" => self.windows.toggle_zoom(target),
@@ -304,44 +302,47 @@ impl Desktop {
                 "guest-focus" => self.windows.activate(target),
                 _ => bail!("Unknown window command"),
             }
-            if let Some(Window::Builtin(app)) = self.windows.active {
-                self.active = app;
-            }
             return Ok(());
-        }
-        self.active = app;
-        if !matches!(
-            op,
-            "cancel" | "show" | "split" | "minimize" | "close" | "maximize"
-        ) {
-            self.windows.activate(Window::Builtin(app));
         }
         match op {
             "cancel" => self.cancel(),
             "show" => {
-                self.active = if arg == "files" {
+                self.context = if arg == "files" {
                     App::Files
                 } else {
                     App::Calendar
                 };
-                self.windows.show(Window::Builtin(self.active));
+                self.windows.show(Content::Builtin(self.context));
             }
-            "split" => self.windows.tile(self.active),
-            "maximize" => self.windows.toggle_zoom(Window::Builtin(app)),
+            "split" => self.windows.tile(self.context),
+            "maximize" => self.windows.toggle_zoom(Content::Builtin(app)),
             "minimize" | "close" => {
                 if op == "close" {
                     self.layers[app as usize] = None;
-                    self.windows.close(Window::Builtin(app));
+                    self.windows.close(Content::Builtin(app));
                 } else {
-                    self.windows.hide(Window::Builtin(app));
-                }
-                if let Some(Window::Builtin(other)) = self.windows.active {
-                    self.active = other;
+                    self.windows.hide(Content::Builtin(app));
                 }
             }
-            "activate" => {}
-            "ask" => self.dialog = Some(Dialog::Ask),
+            "ask" => {
+                self.windows.shell.dismiss_startup_focus();
+                self.dialog = Some(Dialog::Ask);
+            }
             "generate" => self.request(value)?,
+            _ => {
+                self.builtin_command(app, op, arg, value)?;
+                self.context = app;
+                self.windows.activate(Content::Builtin(app));
+            }
+        }
+        Ok(())
+    }
+
+    /// Only actions on app content bring the built-in window forward.
+    /// Opening, generating in or cancelling a shell dialog never does.
+    fn builtin_command(&mut self, app: App, op: &str, arg: &str, value: &str) -> Result<()> {
+        match op {
+            "activate" => {}
             "accept" => {
                 if let Some(Dialog::Review(src, panel)) = self.dialog.take() {
                     self.publish(app, src, panel)

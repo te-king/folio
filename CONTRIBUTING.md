@@ -12,6 +12,8 @@ cargo build --locked --workspace
 ./scripts/check-render.sh
 ```
 
+Run `cargo test --locked -p folio-shell` for window policy tests without a display or compositor. Keep the shell independent of app models, Blitz, Wayland and file I/O. Translate input and client IDs in the desktop adapter. Test focus and placement decisions in the shell, then compare rendered frames and input ownership in the desktop tests. Include 720/721, 1111/1112 and 1180/1181 logical pixels when changing the responsive layout.
+
 For the real client tests, install `weston`, `libxkbcommon-dev` and `xkb-data` on Ubuntu. With a private writable `XDG_RUNTIME_DIR`, run the following without starting an outer compositor.
 
 ```sh

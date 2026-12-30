@@ -1179,6 +1179,7 @@ dependencies = [
  "folio-files",
  "folio-html",
  "folio-ollama",
+ "folio-shell",
  "folio-wayland",
  "fontique",
  "futures-util",
@@ -1236,6 +1237,13 @@ dependencies = [
  "serde",
  "serde_json",
  "ureq",
+]
+
+[[package]]
+name = "folio-shell"
+version = "0.2.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]

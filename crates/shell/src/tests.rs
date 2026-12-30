@@ -1,0 +1,161 @@
+use super::*;
+
+const MIN: Minimum = Minimum(540, 280);
+
+fn pair() -> (Workspace, WindowId, WindowId) {
+    let mut ws = Workspace::new(Area::new(1600, 880));
+    let first = ws.open(MIN, true);
+    let other = ws.open(MIN, false);
+    (ws, first, other)
+}
+
+#[test]
+fn closed_ids_cannot_target_a_replacement() {
+    let (mut ws, a, b) = pair();
+    ws.close(a);
+    let new = ws.open(MIN, false);
+    assert_ne!(a, new);
+    ws.activate(a);
+    ws.show(a);
+    ws.toggle_maximize(a);
+    assert_eq!(ws.active(), Some(b));
+    assert_eq!(ws.shown(), [b, new]);
+    assert_eq!(ws.frame(a), None);
+    assert!(!ws.maximized(new));
+}
+
+#[test]
+fn keyboard_is_suspended_without_changing_window_selection() {
+    let (mut ws, a, b) = pair();
+    assert_eq!(ws.keyboard(true, false, false), Keyboard::Window(a));
+    assert_eq!(ws.keyboard(true, false, true), Keyboard::Switcher);
+    assert_eq!(ws.keyboard(true, true, true), Keyboard::Dialog);
+    assert_eq!(ws.keyboard(false, true, false), Keyboard::Unfocused);
+    assert_eq!(ws.active(), Some(a));
+    ws.close(a);
+    assert_eq!(ws.keyboard(true, true, false), Keyboard::Dialog);
+    assert_eq!(ws.keyboard(true, false, false), Keyboard::Window(b));
+    ws.hide(b);
+    assert_eq!(ws.keyboard(true, false, false), Keyboard::Desktop);
+}
+
+#[test]
+fn pages_and_compact_presentations_never_minimize() {
+    let (mut ws, a, b) = pair();
+    let c = ws.open(MIN, false);
+    let d = ws.open(MIN, false);
+    let e = ws.open(MIN, true);
+    assert_eq!(ws.shown(), [e]);
+    assert!(!ws.minimized(a));
+    ws.activate(b);
+    assert_eq!(ws.shown(), [a, b, c, d]);
+    ws.resize(Area::new(1180, 800));
+    assert_eq!(ws.shown(), [b]);
+    assert!(!ws.minimized(c));
+    ws.resize(Area::new(1181, 800));
+    assert_eq!(ws.shown(), [a, b, c, d]);
+    ws.show(a);
+    assert_eq!(ws.shown(), [a]);
+    assert!(!ws.minimized(b));
+    ws.hide(a);
+    assert_eq!(ws.active(), Some(b));
+    assert!(ws.minimized(a));
+}
+
+#[test]
+fn snapped_pair_reflows_as_a_unit_and_restores_both_free_rectangles() {
+    let (mut ws, a, b) = pair();
+    ws.float(&[]);
+    for (id, snap) in [(a, Snap::Left), (b, Snap::Right)] {
+        let mut p = ws.placement(id).unwrap();
+        p.snap = Some(snap);
+        ws.position(id, p);
+    }
+    let saved = (ws.placement(a), ws.placement(b));
+    for width in [1181, 1180, 1112, 1111, 721, 720, 390, 1111, 1112, 1600] {
+        ws.resize(Area::new(width, 800));
+        let left = ws.frame(a).unwrap().bounds;
+        if width >= 1112 {
+            let right = ws.frame(b).unwrap().bounds;
+            assert_eq!(left.x + left.width + 12, right.x);
+            assert_eq!(right.x + right.width, width - 10);
+            assert!(left.width >= MIN.0 && right.width >= MIN.0);
+        } else {
+            assert_eq!(ws.shown(), [a]);
+            assert!(ws.frame(b).is_none());
+            ws.activate(b);
+            assert_eq!(ws.shown(), [b]);
+            ws.activate(a);
+        }
+        assert!(!ws.minimized(b));
+        assert_eq!((ws.placement(a), ws.placement(b)), saved);
+    }
+}
+
+#[test]
+fn maximize_is_per_window_and_cancel_restores_the_previous_mode() {
+    let (mut ws, a, b) = pair();
+    ws.float(&[]);
+    let original = ws.placement(a);
+    ws.toggle_maximize(a);
+    ws.activate(b);
+    assert!(ws.maximized(a));
+    assert!(!ws.maximized(b));
+    ws.activate(a);
+    let mut drag = ws.begin_drag(a, Drag::Move, 340).unwrap();
+    drag.motion(&mut ws, 70, 40, Some((410, 51)));
+    assert_eq!(ws.layout(), Layout::Floating);
+    drag.cancel(&mut ws);
+    assert_eq!(ws.layout(), Layout::Maximized);
+    ws.toggle_maximize(a);
+    assert_eq!(ws.placement(a), original);
+}
+
+#[test]
+fn a_late_window_can_restore_its_size_without_stealing_focus() {
+    let (mut ws, a, b) = pair();
+    let mut records: Vec<_> = ws.saved().collect();
+    for entry in &mut records {
+        entry.rank += 1;
+    }
+    ws.restore(&records, true, false);
+    assert_eq!(ws.active(), Some(a));
+    ws.activate(b);
+    let late = ws.open(MIN, false);
+    let placement = Placement::new(Rect {
+        x: 12,
+        y: 13,
+        width: 780,
+        height: 500,
+    });
+    ws.restore_arrival(Saved {
+        id: late,
+        rank: 0,
+        slot: Some(2),
+        placement: Some(placement),
+        maximized: true,
+    });
+    assert_eq!(ws.placement(late), Some(placement));
+    assert_eq!(ws.active(), Some(b));
+    assert!(!ws.maximized(b));
+    assert!(ws.maximized(late));
+}
+
+#[test]
+fn switch_commit_revalidates_the_frozen_order() {
+    let (mut ws, a, b) = pair();
+    let c = ws.open(MIN, false);
+    ws.hide(b);
+    let mut cycle = ws.switcher(false).unwrap();
+    assert_eq!(cycle.candidates(), [a, b, c]);
+    assert_eq!(cycle.selected(), 1);
+    assert_eq!(ws.active(), Some(a));
+    cycle.step(false);
+    assert_eq!(cycle.selected(), 2);
+    ws.close(c);
+    cycle.commit(&mut ws);
+    assert_eq!(ws.active(), Some(a));
+    ws.switcher(true).unwrap().commit(&mut ws);
+    assert_eq!(ws.active(), Some(b));
+    assert!(!ws.minimized(b));
+}

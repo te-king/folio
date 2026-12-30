@@ -16,25 +16,31 @@ The HTML export contains the complete stylesheet, inline SVG and data images. Th
 
 ## Window management
 
-`apps/desktop/src/windows.rs` owns the active window, dock entries and placement. A window is a built-in app or a Wayland `WindowId`. Native IDs pair a launch index with a monotonically increasing toplevel number on that connection. A new application window can never inherit a closed window's controls. The last active built-in app supplies the context for Ask Folio.
+`crates/shell` owns window lifetime, active selection, keyboard destination, stacking, visibility and frame geometry. Its only direct dependency is Serde for geometry values. The shell can run with no display, filesystem access, app model or client protocol. CI checks its dependency tree.
+
+Each shell `WindowId` is unique for the lifetime of its workspace. Closing and reopening an app creates a new ID. Desktop `WindowBindings` in `apps/desktop/src/windows.rs` maps those IDs to built-in content or Wayland surfaces and supplies each window's minimum size. The desktop currently registers one instance per built-in. Native IDs pair a launch index with a monotonically increasing toplevel number on that connection. Neither ID is a disk identity.
 
 The trusted template creates one `<folio-surface id="wayland-0-0" tabindex="0" role="application">` per native window, with a distinct ID for each. The assistant HTML contract rejects shell elements. The CLI supplies programs and argument lists. Nothing in the DOM grants process or socket access.
 
 ### Window placement
 
-Responsive tiles supply the starting rectangles. On the first drag, the host measures the visible frames in CSS pixels. With `--cascade`, or for a new floating window, the workspace supplies a staggered position. A single most-recent-first list determines the stacking order, Alt+Tab candidates and fallback focus. The separate visible list preserves document order and tile pagination. Minimizing keeps the placement, closing a native window removes it, and maximizing temporarily displays one window. Tiling clears manual placements.
+The shell returns the presented window IDs and a rectangle and stacking index for each frame in logical pixels. The host uses this result for both live and exported HTML. CSS styles the frame and lays out its contents. The native adapter uses the same presented set to pause hidden clients and the resolved inner surface to configure client size. A screen resize recomputes the presentation without modifying saved placements.
 
-`windows/geometry.rs` constrains the moving edges against the opposite edges, the window minimum and the work area above the dock. A smaller viewport temporarily fits stored rectangles to the available space. Below 721 logical pixels CSS switches to the active window.
+A most-recent-first stack determines switch order, stacking and fallback focus. The separate tile order records which windows are available. Minimized windows leave the tile order but stay in the switcher. Compact mode, tile pagination, a dock selection in tiled mode and maximization can temporarily show fewer windows. Maximization belongs to each window and survives a switch. Tile windows restores the full set and clears manual placements and maximization.
+
+`crates/shell/src/geometry.rs` computes the dock metrics, tile bounds and available work area. Up to 720 logical pixels the shell shows only the active window. Responsive tiles use one window through 1180 pixels and up to four per page above that. Floating windows can overlap. Saved side snaps still show both halves wherever they fit. Two built-ins need 1112 pixels including gutters. If the active snap stops fitting, its window temporarily uses the work area. Widening restores the split. On a first drag, `gesture.rs` takes the initial bounds directly from the shell. A fresh cascade uses staggered positions.
 
 `host/frames.rs` routes a press on a title or resize handle before ordinary HTML or Wayland input. Pointer identity and the initial rectangle stay fixed during the drag. Escape and pointer cancellation restore the starting layout. Motion updates the frame's inline CSS properties in place. Blitz uses the same stacking order for painting and hit testing. A separate stacking context keeps the dock and dialogs above the windows.
 
 Each placement retains a free rectangle and an optional snap region. Snaps resolve against the current work area on each layout, including after a monitor resize. The shell shows a translucent target while dragging and commits the snap on release. A short work area falls back to halves when a quarter cannot meet the minimum height. A side target requires room for the minimum width. The top target uses the existing maximize action.
 
-`host/switcher.rs` freezes the candidate list while a modifier is held. It releases the guest seat before presenting the chooser, commits focus on release and cancels on Escape, host blur or changes to the candidate list. Dialogs and pointer grabs keep priority. The alternate Ctrl+Backquote shortcut works when the outer desktop reserves Alt+Tab.
+The shell switcher freezes its candidates and validates them again before commit. `host/switcher.rs` translates shortcuts and pointer choices. It releases the guest seat before presenting the chooser, commits focus on release and cancels on Escape, host blur or changes to the candidate list. Dialogs and pointer grabs keep priority. The alternate Ctrl+Backquote shortcut works when the outer desktop reserves Alt+Tab.
 
 ### Workspace files
 
 `windows/layout.rs` stores versioned JSON. The window array follows focus order and each entry has a visible slot or a minimized marker. Built-in apps have stable names. Native identities combine the executable basename, occurrence among matching launches and the per-connection toplevel number. Restore only matches programs launched by the current command. Additional windows can claim their saved geometry when the client maps them. Two instances of the same program are distinguishable only by order.
+
+Version 1 files remain readable. Optional `maximized` flags preserve inactive window modes and `solo` distinguishes a single dock selection from minimization. Old files supply the active window's mode via `expanded`. A late saved window may claim startup focus only before a newer activation or modal interaction. Disk writes still serialize registered windows, so restarting before an additional window maps can discard its pending record.
 
 The host compares completed layout changes before writing. Drag motion and tentative switcher choices never reach disk. Updates replace the file atomically using a temporary file in the same directory. Invalid or unsupported automatic files are preserved and persistence is disabled for that run. Errors in explicitly selected files are reported at launch. Snapshots and HTML exports read only an explicit layout, keeping default render checks reproducible.
 
@@ -51,6 +57,10 @@ Blitz resolves CSS rectangles in logical pixels. When a visible native surface c
 The buffer path validates XRGB8888 and ARGB8888 `wl_shm` buffers, copies cropped rows into owned premultiplied RGBA, then releases the buffer. Each committed window tree is limited to 128 layers and 64 MiB, with at most 8192 pixels per axis per buffer after cropping. Unchanged layers share pixel storage. Vello paints subsurfaces in stacking order, then popups, clipped to the rounded work area. Headless renders wait up to eight seconds for initial frames and up to half a second more for additional toplevels and resize replies.
 
 ### Focus and popups
+
+The shell resolves one keyboard destination. Host blur suspends delivery. A modal takes priority over the switcher, followed by the active window or the desktop when none is active. `host/focus.rs` applies this decision to both Blitz and the Wayland seat. Editor restoration requires the same live shell ID and a field inside the matching frame. Tab traversal is scoped to the modal or the active built-in and dock. Wayland clients handle their own Tab events.
+
+Ask Folio uses the last built-in as its context. Opening or cancelling Ask leaves the selected window and its placement intact. Applying a panel brings the target built-in forward. If the original owner exits, normal shell fallback determines who receives input after dismissal.
 
 The host maps pointer input through the inverse paint transform. Smithay hit-tests front to back, including client input regions. Hover and keyboard focus are independent. Pointer drags retain the pressed target. A focus transfer releases held keys and buttons, clears grab serials and updates xdg activation. Key events tagged for a different owner are discarded. Folio dialogs take priority over client input.
 

@@ -155,7 +155,7 @@ impl Session {
                     .map(|node| node.final_layout().size)
                     .map(|s| (s.width.round() as i32, s.height.round() as i32))
                     .filter(|&(w, h)| w > 0 && h > 0)
-                    // CSS can initially hide inactive tiles on a narrow display.
+                    // A compact layout may not mount this client until it is activated.
                     .unwrap_or((800, 550));
                 Launch { argv: args, size }
             })
@@ -226,7 +226,11 @@ impl Session {
     }
     /// Configure from the resolved CSS rectangle before painting. Return
     /// whether visible clients already match it (fixed-size clients may not).
-    pub fn sync_layout(&mut self, dom: &BaseDocument) -> bool {
+    pub fn sync_layout(
+        &mut self,
+        dom: &BaseDocument,
+        windows: &crate::windows::WindowBindings,
+    ) -> bool {
         let mut ready = true;
         for (&key, slot) in &self.slots {
             let bounds = dom
@@ -234,12 +238,14 @@ impl Session {
                 .and_then(|id| dom.get_client_bounding_rect(id))
                 .filter(|r| r.width > 0. && r.height > 0.);
             let mut slot = slot.borrow_mut();
-            let visible = bounds.is_some();
+            let visible = windows
+                .lookup(crate::windows::Content::Native(key))
+                .is_some_and(|id| windows.shell.shown().contains(&id));
             if slot.visible != visible {
                 slot.visible = visible;
                 self.display.control(key).set_visible(visible);
             }
-            if let Some(r) = bounds {
+            if visible && let Some(r) = bounds {
                 let size = (r.width.round() as i32, r.height.round() as i32);
                 if size != slot.size {
                     slot.size = size;
@@ -319,14 +325,14 @@ impl Session {
             }
         }
     }
-    fn motion(&mut self, dom: &BaseDocument, coords: PointerCoords) -> Option<WindowId> {
+    fn point(&self, dom: &BaseDocument, coords: PointerCoords) -> Option<(WindowId, f64, f64)> {
         let grabbed = !self.buttons.is_empty();
         let hit = if grabbed {
             None
         } else {
             dom.element_from_point(coords.client_x, coords.client_y)
         };
-        let target = self.slots.iter().find_map(|(&key, slot)| {
+        self.slots.iter().find_map(|(&key, slot)| {
             let node = dom.get_element_by_id(&element(key))?;
             if (grabbed && self.focused != Some(key)) || (!grabbed && hit != Some(node)) {
                 return None;
@@ -341,8 +347,13 @@ impl Session {
                 .as_ref()?
                 .point(bounds, coords, grabbed)?;
             Some((key, x, y))
-        });
-        if let Some((key, x, y)) = target {
+        })
+    }
+    pub fn hit(&self, dom: &BaseDocument, coords: PointerCoords) -> Option<WindowId> {
+        self.point(dom, coords).map(|(id, _, _)| id)
+    }
+    fn motion(&mut self, dom: &BaseDocument, coords: PointerCoords) -> Option<WindowId> {
+        if let Some((key, x, y)) = self.point(dom, coords) {
             if self.hovering != Some(key) {
                 self.leave();
             }
@@ -354,7 +365,7 @@ impl Session {
             None
         }
     }
-    pub fn input(&mut self, dom: &mut BaseDocument, event: &UiEventData) -> bool {
+    pub fn input(&mut self, dom: &BaseDocument, event: &UiEventData) -> bool {
         use UiEventData::*;
         match event {
             PointerMove(p) => self.motion(dom, p.coords).is_some(),
@@ -368,13 +379,12 @@ impl Session {
                     MouseEventButton::Fifth => 0x114,
                 };
                 let Some(id) = self.motion(dom, p.coords) else {
-                    if down {
-                        self.blur();
-                    }
                     return false;
                 };
                 if down {
-                    self.focus(dom, Some(id));
+                    if self.focused != Some(id) {
+                        return false;
+                    }
                     if self.buttons.contains(&code) {
                         return true;
                     }

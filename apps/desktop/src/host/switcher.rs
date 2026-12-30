@@ -1,12 +1,11 @@
 //! Hold the candidate order steady until the initiating modifier is released.
 //! The host desktop may reserve Alt+Tab, so Ctrl+Backquote is also supported.
-use super::{Client, Window, view};
+use super::{Client, view};
 use blitz_traits::events::{BlitzKeyEvent, UiEventData};
 use keyboard_types::{Code, Key, Modifiers, NamedKey};
 
 pub(super) struct Switcher {
-    windows: Vec<Window>,
-    selected: usize,
+    choice: folio_shell::Switcher,
     modifier: NamedKey,
 }
 
@@ -33,8 +32,7 @@ impl Client {
     pub(super) fn check_switcher(&mut self) {
         // A client may open or close a window while a choice is pending.
         if let Some(s) = &self.switcher
-            && (self.state.dialog.is_some()
-                || self.state.windows.recent().ne(s.windows.iter().copied()))
+            && (self.state.dialog.is_some() || !s.choice.valid(&self.state.windows.shell))
         {
             self.switcher = None;
             self.draw_switcher();
@@ -46,7 +44,13 @@ impl Client {
         let html = self
             .switcher
             .as_ref()
-            .map(|s| view::switcher(&self.state.windows, &s.windows, s.selected))
+            .map(|s| {
+                view::switcher(
+                    &self.state.windows,
+                    s.choice.candidates(),
+                    s.choice.selected(),
+                )
+            })
             .unwrap_or_default();
         self.dom.mutate().set_inner_html(id, &html);
         self.redraw_frames();
@@ -57,11 +61,7 @@ impl Client {
             return;
         };
         if commit {
-            let window = s.windows[s.selected];
-            self.state.windows.switch_to(window);
-            if let Window::Builtin(app) = window {
-                self.state.active = app;
-            }
+            s.choice.commit(&mut self.state.windows.shell);
         }
         self.draw_switcher();
         self.update();
@@ -78,33 +78,23 @@ impl Client {
         if let KeyDown(k) = event
             && let Some(modifier) = shortcut(k)
         {
-            let first = self.switcher.is_none();
-            if first {
-                let windows: Vec<_> = self.state.windows.recent().collect();
-                if windows.is_empty() || (windows.len() == 1 && self.state.windows.active.is_some())
-                {
-                    return false;
+            let reverse = k.modifiers.contains(Modifiers::SHIFT);
+            if let Some(s) = &mut self.switcher {
+                if s.modifier != modifier {
+                    return true;
                 }
+                s.choice.step(reverse);
+            } else {
+                let Some(choice) = self.state.windows.shell.switcher(reverse) else {
+                    return false;
+                };
                 if let Some(session) = &mut self.session {
                     session.leave();
-                    session.blur();
                 }
-                self.switcher = Some(Switcher {
-                    windows,
-                    selected: 0,
-                    modifier,
-                });
+                self.switcher = Some(Switcher { choice, modifier });
+                self.apply_keyboard(false);
             }
-            let s = self.switcher.as_mut().unwrap();
-            if s.modifier == modifier {
-                let n = s.windows.len();
-                if k.modifiers.contains(Modifiers::SHIFT) {
-                    s.selected = (s.selected + n - 1) % n;
-                } else if !first || self.state.windows.active.is_some() {
-                    s.selected = (s.selected + 1) % n;
-                }
-                self.draw_switcher();
-            }
+            self.draw_switcher();
             return true;
         }
 
@@ -129,17 +119,14 @@ impl Client {
                         .element_data()
                         .and_then(|el| el.attr(blitz_dom::LocalName::from("data-switch")))
                         .and_then(|v| v.parse::<usize>().ok())
-                        .filter(|&i| i < s.windows.len())
                     {
                         choice = Some(i);
                         break;
                     }
                     node = current.parent;
                 }
-                if let Some(i) = choice {
-                    s.selected = i;
-                }
-                self.finish_switch(choice.is_some());
+                let commit = choice.is_some_and(|i| s.choice.select(i));
+                self.finish_switch(commit);
             }
             WindowBlur => {
                 self.switcher = None;

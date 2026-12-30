@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/desktop", "apps/calendar", "apps/files", "crates/html", "crates/ollama", "crates/wayland", "tools/eval"]
+members = ["apps/desktop", "apps/calendar", "apps/files", "crates/html", "crates/ollama", "crates/wayland", "crates/shell", "tools/eval"]
 
 [workspace.package]
 edition = "2024"

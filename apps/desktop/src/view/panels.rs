@@ -100,7 +100,7 @@ pub(super) fn dialog(s: &mut Desktop) -> Markup {
     let Some(dialog) = &s.dialog else {
         return html! {};
     };
-    let cal = s.active == App::Calendar;
+    let cal = s.context == App::Calendar;
     html! {div.scrim{
         section.modal role="dialog" aria-modal="true"{
             div.heading{

@@ -32,10 +32,12 @@ button {
 button:hover {background-color:var(--hover)}
 button:focus-visible, input:focus {outline:2px solid #9395ef; outline-offset:-2px}
 .spacer {flex:1}
-main {width:100%;height:100%;display:flex;align-items:stretch;justify-content:center;gap:2.4vw;padding:7vh 9.5vw 19vh}
-main.paired:where(:not(.single)) {padding:8vh 2.5vw 18vh;--rail:130px;--inset:13px;--heading:60px;--gap:9px}
-main.expanded {padding:10px 10px calc(2.2vh + 78px)}
+/* The shell supplies frame bounds and stacking order in logical pixels. */
+main {width:100%;height:100%;position:relative}
+main.paired {--rail:130px;--inset:13px;--heading:60px;--gap:9px}
 folio-window {
+  position:absolute;left:var(--x);top:var(--y);z-index:var(--z);
+  width:var(--w);height:var(--h);min-height:0;
   flex:1; min-width:0; display:flex; flex-direction:column; padding:0 var(--inset) var(--inset);
   border:1px solid rgba(255,255,255,.74); border-radius:17px; color:white;
   background-color:rgba(41,41,102,.48);
@@ -132,10 +134,10 @@ footer button {padding:5px 10px;font-size:20px}
 .scale i {display:block;position:relative;top:-6px;width:16px;height:16px;border-radius:9px;background:white;border:1px solid #bfc0ec}
 
 /* Single floating system bar */
-#dock {position:absolute;bottom:2.2vh;width:100%;display:flex;justify-content:center}
+#dock {position:absolute;bottom:0;width:100%;display:flex;justify-content:center}
 #dock nav,.tasks,.status {display:flex;align-items:center;justify-content:space-evenly}
 #dock nav {
-  width:610px;height:60px;max-width:96%;padding:0 15px;font-size:15px;
+  width:610px;max-width:96%;padding:0 15px;font-size:15px;
   background:rgba(246,247,255,.66);border:1px solid rgba(255,255,255,.75);border-radius:32px;
   box-shadow:0 8px 18px rgba(65,53,117,.2);--hover:rgba(255,255,255,.45);
 }
@@ -186,7 +188,7 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
 .paired .panel {width:100%;height:32%}
 .paired .panel li button {flex-direction:row;justify-content:space-between}
 @media (max-width:1400px) {
-  main.paired:where(:not(.single)) {--rail:112px;--inset:10px;--gap:7px;padding:6vh 1.8vw 16vh;gap:1.7vw}
+  main.paired {--rail:112px;--inset:10px;--gap:7px}
   .paired .today,.paired .parent,.paired .slash {display:none}
   .paired .art {max-height:108px}
   .paired .dayname {font-size:13px}
@@ -194,11 +196,7 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
   .paired .event small {display:none}
 }
 @media (max-width:1180px) {
-  main,main.paired {--rail:150px;--heading:60px;--inset:12px;--gap:10px;padding:6vh 5vw 17vh}
-  .paired .inactive {display:none}
-  .paired .today {display:flex}
-  .paired .tiles.zoom2 {grid-template-columns:repeat(4,minmax(0,1fr))}
-  .paired .art {max-height:144px}
+  main.single,main.expanded {--rail:150px;--heading:60px;--inset:12px;--gap:10px}
   .surface-body {flex-direction:column}
   .panel {width:100%;height:34%}
   .panel li button {flex-direction:row;justify-content:space-between}
@@ -207,7 +205,7 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
   .dayname {font-size:14px}
 }
 @media (max-width:890px) {
-  main,main.paired {--rail:116px;--heading:54px;--inset:10px;--gap:8px;padding:5vh 2vw 16vh}
+  main,main.paired {--rail:116px;--heading:54px;--inset:10px;--gap:8px}
   .tool {width:31px}
   h1,.period,.path,.parent {font-size:16px}
   .period {min-width:105px}
@@ -220,7 +218,7 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
   .controls {margin-left:3px;padding-left:3px}
 }
 @media (max-width:720px) {
-  main,main.paired,main.expanded {--inset:8px;--gap:10px;--heading:54px;padding:7.3vh 8px 15vh}
+  main,main.paired,main.expanded {--inset:8px;--gap:10px;--heading:54px}
   .content {flex-direction:column}
   h1,.controls,.add span,.parent,.slash,.rail h3,.paired .today,.today {display:none}
   header {gap:2px}
@@ -258,8 +256,7 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
   .art,.paired .art {height:74%;max-height:118px}
   footer {height:36px}
   .scale {width:68px}
-  #dock {bottom:2.4vh}
-  #dock nav {height:50px;max-width:95%;padding:0 6px;font-size:13px}
+  #dock nav {max-width:95%;padding:0 6px;font-size:13px}
   #dock .ask {padding:0 5px;gap:4px;white-space:nowrap}
   #dock .ask svg {display:none}
   #dock .ask folio-mark svg {display:block}
@@ -277,9 +274,7 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
   .event,.paired .event {font-size:10px;padding:0 1px}
 }
 @media (max-height:670px) {
-  main,main.paired,main.expanded {padding-top:10px;padding-bottom:82px;--heading:46px}
-  #dock nav {height:50px}
-  @media (min-width:721px) { main.expanded {padding-bottom:calc(2.2vh + 68px)} }
+  main,main.paired,main.expanded {--heading:46px}
   .panel,.paired .panel {height:35%}
   .event small {display:none}
   .dayname {height:32px}
@@ -291,14 +286,8 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
   .panel ol {padding-bottom:8px}
 }
 
-/* Reuse paired sizing for native clients. A third tile shares the right
-   column. Narrow screens keep the single active tile above the dock. */
-@media (min-width:1181px) {
-  main.grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:22px;padding:4vh 3vw 13vh;--heading:48px;--inset:10px}
-  main.grid.three > folio-window:first-child {grid-row:span 2}
-  .grid folio-window {min-height:0}
-  .grid .content {overflow:auto}
-}
+main.grid {--heading:48px;--inset:10px}
+.grid .content {overflow:auto}
 #dock nav.multiple {width:710px}
 #dock nav.crowded {width:790px}
 .with-guest .task {flex-shrink:0}
@@ -333,7 +322,8 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
 .toast {z-index:3}
 .grip {display:none}
 @media (min-width:721px) {
-  main:not(.expanded):not(.floating) folio-window {position:relative}
+  /* A move between tiled and floating keeps the client's usable size. */
+  .guest {--heading:54px;--inset:10px}
   main header {cursor:grab}
   main:not(.expanded) .grip {display:block;position:absolute;z-index:1}
   [data-edge=n],[data-edge=s] {left:14px;right:14px;height:6px;cursor:ns-resize}
@@ -345,13 +335,7 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
   [data-edge$=w] {left:-1px}
   [data-edge$=e] {right:-1px}
 
-  main.floating {display:block;position:relative;padding:0}
-  main.floating folio-window {
-    display:flex;position:absolute;left:var(--x);top:var(--y);z-index:var(--z);
-    width:var(--w);height:var(--h);min-height:0;
-    background-color:rgba(72,72,137,.88);
-  }
-  main.floating.single {--rail:130px}
+  main.floating folio-window {background-color:rgba(72,72,137,.88)}
   .floating .inactive {box-shadow:0 9px 23px rgba(36,30,90,.2)}
   .floating .content {overflow:auto}
   .floating header .parent,.floating header .slash,.floating header .today {display:var(--optional)}

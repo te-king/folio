@@ -102,7 +102,7 @@ impl Client {
         self.handle_ui_event(UiEvent::untimed(data));
         self.dom.resolve_at_time_origin();
         if let Some(session) = &mut self.session {
-            session.sync_layout(&self.dom);
+            session.sync_layout(&self.dom, &self.state.windows);
         }
     }
     fn enter(&mut self) {
@@ -138,7 +138,7 @@ fn calendar_clicks_and_draft() {
 fn dock_files_and_keyboard() {
     let mut c = client(Mode::Both, 1440, 860);
     c.click("[data-action='show:files']");
-    assert_eq!(c.state.active, App::Files);
+    assert_eq!(c.state.context, App::Files);
     c.click("[data-action=search]");
     c.send(UiEventData::Paste("Fern".into()));
     c.enter();
@@ -261,8 +261,13 @@ fn guest_survives_remount_and_stays_out_of_model_dialogs() {
         assert!(c.state.windows.guest().is_some());
         c.click(".ask");
         assert!(c.state.dialog.is_some());
-        assert!(c.state.windows.guest().is_none());
+        assert_eq!(c.keyboard(), folio_shell::Keyboard::Dialog);
+        assert_eq!(c.state.windows.guest(), Some(FIRST));
         c.click("[data-action=cancel]");
+        assert_eq!(
+            c.keyboard(),
+            folio_shell::Keyboard::Window(c.state.windows.shell.active().unwrap())
+        );
         c.state.guest_exited(FIRST);
         c.update();
         assert!(c.dom.get_element_by_id("wayland-0-0").is_none());
@@ -359,7 +364,11 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
     c.click("[data-action='guest-show:0-0']");
     let _ = ink(&mut c);
     wait_until(&mut c, |c| ink(c) > blank + 100);
+    assert!(c.state.windows.expanded());
+    assert_eq!(c.rect("#wayland-0-0").width, bounds.width);
+    c.click("[data-action='guest-zoom:0-0']");
     let before = c.rect("#wayland-0-0");
+    assert!(before.width < bounds.width);
     c.drag(".guest h1", -75., 26.);
     let moved = c.rect(".guest");
     let old = c.rect("#wayland-0-0");
@@ -401,11 +410,14 @@ fn multiple_dock_entries_and_four_window_grid_fit() {
                 "{w} {r:?} {dock:?}"
             );
         }
-        let one = c.rect("#wayland-0-0");
+
         let two = c.rect("#wayland-1-0");
         assert!(two.width > 250. && two.height > 150.);
         if w > 1180 {
+            let one = c.rect("#wayland-0-0");
             assert!(one.width > 250. && one.x + one.width < two.x);
+        } else {
+            assert!(c.dom.get_element_by_id("wayland-0-0").is_none());
         }
         c.click("[data-action='guest-show:0-0']");
         assert_eq!(c.state.windows.guest(), Some(FIRST));
@@ -491,21 +503,21 @@ fn moving_and_raising_changes_hit_testing_without_moving_siblings() {
     assert_eq!(c.rect("#window-files").x, files.x.round());
     assert_eq!(c.window_at(935., 310.), Some("window-calendar"));
     c.click("#window-files h1");
-    assert_eq!(c.state.active, App::Files);
+    assert_eq!(c.state.context, App::Files);
     assert_eq!(c.window_at(935., 310.), Some("window-files"));
     c.click("[data-action='show:calendar']");
     assert_eq!(c.window_at(935., 310.), Some("window-calendar"));
     c.click("#window-calendar [data-action=maximize]");
-    assert!(c.state.windows.expanded);
+    assert!(c.state.windows.expanded());
     c.click("#window-calendar [data-action=maximize]");
     assert_eq!(c.rect("#window-calendar").x, moved.x);
     c.click("#window-calendar [data-action=minimize]");
-    assert_eq!(c.state.active, App::Files);
+    assert_eq!(c.state.context, App::Files);
     assert_eq!(c.window_at(935., 310.), Some("window-files"));
     c.click("[data-action='show:calendar']");
     assert_eq!(c.rect("#window-calendar").x, moved.x);
     c.click("[data-action=split]");
-    assert!(!c.state.windows.floating());
+    assert!(!c.state.windows.shell.floating());
     assert_eq!(c.rect("#window-calendar").x, calendar.x);
 }
 
@@ -569,7 +581,7 @@ fn floating_geometry_survives_hidpi_and_phone_layouts() {
         );
         assert!(frame.y + frame.height < c.rect("#dock nav").y);
         if w == 390 {
-            assert_eq!(c.rect("#window-files").width, 0.);
+            assert!(c.dom.get_element_by_id("window-files").is_none());
             assert_eq!(c.rect(".grip").width, 0.);
         }
     }
@@ -622,14 +634,14 @@ fn cancelled_detachment_restores_tiles_and_only_the_initiating_pointer_moves() {
     p.id = BlitzPointerId::PEN;
     c.send(UiEventData::PointerMove(p.clone()));
     c.send(UiEventData::PointerUp(p.clone()));
-    assert!(!c.state.windows.floating());
+    assert!(!c.state.windows.shell.floating());
     assert!(c.grab.is_some());
     p.id = BlitzPointerId::MOUSE;
     c.send(UiEventData::PointerMove(p.clone()));
-    assert!(c.state.windows.floating());
+    assert!(c.state.windows.shell.floating());
     assert!(c.poll(None));
     c.send(UiEventData::PointerCancel(p));
-    assert!(!c.state.windows.floating());
+    assert!(!c.state.windows.shell.floating());
     assert!(c.grab.is_none());
     c.drag("#window-files h1", -360., 0.);
     assert_eq!(c.window_at(550., 270.), Some("window-files"));
@@ -647,9 +659,7 @@ fn cascade_can_raise_and_reopen_a_fifth_independent_window() {
     c.state
         .windows
         .launch(["One".into(), "Two".into(), "Three".into()], true);
-    c.state
-        .windows
-        .float(crate::windows::Area::new(1600, 880), vec![]);
+    c.state.windows.shell.float(&[]);
     c.update();
     c.dom.resolve_at_time_origin();
     assert_eq!(c.state.windows.shown().len(), 5);
@@ -661,7 +671,7 @@ fn cascade_can_raise_and_reopen_a_fifth_independent_window() {
     assert_eq!(c.state.windows.guest(), Some(last));
     c.state.guest_exited(last);
     assert_eq!(c.state.windows.guest(), Some(previous));
-    assert!(c.state.windows.placement(Window::Native(last)).is_none());
+    assert!(c.state.windows.lookup(Content::Native(last)).is_none());
 }
 
 mod navigation;

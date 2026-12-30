@@ -112,7 +112,7 @@ pub fn run(default: Mode) -> Result<()> {
         fs::File::open(path)?
             .take((folio_html::MAX_HTML + 1) as u64)
             .read_to_string(&mut src)?;
-        state.install(state.active, src)?;
+        state.install(state.context, src)?;
     }
     if embedding {
         let titles = clients.iter().map(|args| {
@@ -135,6 +135,7 @@ pub fn run(default: Mode) -> Result<()> {
         state.windows.launch(titles, include_app);
     }
     let area = windows::Area::new(w as i32, h as i32);
+    state.windows.shell.resize(area);
     let layout = if let Some(path) = options.layout {
         Some(windows::LayoutFile::open(
             path,
@@ -157,18 +158,18 @@ pub fn run(default: Mode) -> Result<()> {
         None
     };
     if options.cascade {
-        state.windows.float(area, Vec::new());
+        state.windows.shell.float(&[]);
     } else if let Some(layout) = &layout {
         layout.restore(&mut state.windows, area);
         if panel {
             state
                 .windows
-                .switch_to(windows::Window::Builtin(state.active));
+                .activate(windows::Content::Builtin(state.context));
         } else if let Some(app) = state.windows.recent().find_map(|w| match w {
-            windows::Window::Builtin(app) => Some(app),
+            windows::Content::Builtin(app) => Some(app),
             _ => None,
         }) {
-            state.active = app;
+            state.context = app;
         }
     }
     if live {

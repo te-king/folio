@@ -8,22 +8,24 @@ use crate::{
     icons::{self, dark, icon},
     name,
     state::{Desktop, Dialog},
-    windows::{HANDLES, Rect, Window},
+    windows::{Content, HANDLES, Rect},
 };
 use folio_calendar::{Group, View};
 use folio_files::model::{Location, Place, View as FileView};
+use folio_shell::{Layout, WindowId};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 pub type Parts = [(&'static str, String); 4];
 pub fn page(s: &mut Desktop) -> String {
     // Static exports use the same CSS properties the host updates in place.
     let mut geometry = String::new();
-    for &window in s.windows.shown() {
-        if let Some((rect, z)) = s.windows.placement(window) {
+    for &id in s.windows.shell.shown() {
+        let window = s.windows.content(id);
+        if let Some(frame) = s.windows.shell.frame(id) {
             geometry.push_str(&format!(
                 "#{}{{{}}}",
                 window.element(),
-                frame_style(rect, z)
+                frame_style(frame.bounds, frame.z)
             ));
         }
     }
@@ -60,27 +62,22 @@ pub fn document(parts: &Parts, geometry: &str) -> String {
 }
 pub fn parts(s: &mut Desktop) -> Parts {
     files::prepare(s);
-    let shown = s.windows.shown().to_vec();
-    let layout = match s.windows.frame_count() {
-        0 | 1 if s.windows.floating() => "paired single",
-        0 | 1 => "single",
-        2 => "paired",
-        3 => "paired grid three",
+    let shown = s.windows.shell.shown().to_vec();
+    let mode = s.windows.shell.layout();
+    let layout = match (mode, shown.len()) {
+        (Layout::Floating, _) => "floating paired",
+        (Layout::Maximized, _) => "expanded",
+        (_, 0 | 1) => "single",
+        (_, 2) => "paired",
         _ => "paired grid",
     };
-    let mode = if s.windows.expanded {
-        "expanded"
-    } else if s.windows.floating() {
-        "floating"
-    } else {
-        ""
-    };
     let desktop = html! {
-        main class=(format!("{layout} {mode}")) {
-            @for tile in shown{
-                @match tile{
-                    Window::Builtin(app)=>(window(s,app)),
-                    Window::Native(id)=>(embedded(id,&s.windows.names[&id],s.windows.guest()==Some(id),s.windows.expanded)),
+        main class=(layout) {
+            @for key in shown{
+                @let maximized = s.windows.shell.maximized(key);
+                @match s.windows.content(key){
+                    Content::Builtin(app)=>(window(s,app,maximized)),
+                    Content::Native(id)=>(embedded(id,&s.windows.names[&id],s.windows.guest()==Some(id),maximized)),
                 }
             }
         }
@@ -108,8 +105,8 @@ fn guest_icon(title: &str) -> &'static str {
     }
 }
 pub fn switcher(
-    workspace: &crate::windows::Workspace,
-    windows: &[Window],
+    workspace: &crate::windows::WindowBindings,
+    windows: &[WindowId],
     selected: usize,
 ) -> String {
     let start = selected
@@ -119,21 +116,22 @@ pub fn switcher(
         div.switch-shade {
             div.chooser role="listbox" aria-label="Switch windows" {
                 div.switch-heading { "Switch windows" span{(selected+1)" / "(windows.len())} }
-                @for (i,&window) in windows.iter().enumerate().skip(start).take(5) {
+                @for (i,&key) in windows.iter().enumerate().skip(start).take(5) {
+                    @let window = workspace.content(key);
                     @let (label,glyph)=match window {
-                        Window::Builtin(App::Calendar)=>("Calendar","calendar"),
-                        Window::Builtin(App::Files)=>("Files","files"),
-                        Window::Native(id)=>{let title=workspace.names[&id].as_str();(title,guest_icon(title))}
+                        Content::Builtin(App::Calendar)=>("Calendar","calendar"),
+                        Content::Builtin(App::Files)=>("Files","files"),
+                        Content::Native(id)=>{let title=workspace.names[&id].as_str();(title,guest_icon(title))}
                     };
                     button.choice.selected[i==selected] role="option" aria-selected=((i==selected).to_string()) data-switch=(i) {
                         (dark(glyph)) span{
                             (label)
-                            @if let Window::Native(id)=window
+                            @if let Content::Native(id)=window
                                 && workspace.names.values().filter(|t|t.as_str()==label).count()>1 {
                                 " · "(workspace.names.range(..=id).filter(|(_,t)|t.as_str()==label).count())
                             }
                         }
-                        @if workspace.minimized(window){ small{"Minimized"} }
+                        @if workspace.shell.minimized(key){ small{"Minimized"} }
                         @if i==selected { i{} }
                     }
                 }
@@ -151,7 +149,7 @@ fn handles() -> Markup {
 }
 
 fn embedded(id: folio_wayland::WindowId, title: &str, active: bool, expanded: bool) -> Markup {
-    html! {folio-window id=(Window::Native(id).element()) class=(if active{"guest active"}else{"guest inactive"}) aria-label=(title) data-action=(format!("guest-focus:{id}")){
+    html! {folio-window id=(Content::Native(id).element()) class=(if active{"guest active"}else{"guest inactive"}) aria-label=(title) data-action=(format!("guest-focus:{id}")){
         header{
             h1{(icon(guest_icon(title))) (title)}
             (tool(&format!("guest-hide:{id}"),"Minimize","minimize",false))
@@ -163,15 +161,16 @@ fn embedded(id: folio_wayland::WindowId, title: &str, active: bool, expanded: bo
     }}
 }
 fn dock(s: &Desktop) -> Markup {
-    let active = s.windows.active;
-    html! {nav.multiple[s.windows.names.len()>1].crowded[s.windows.names.len()>2] aria-label="Dock"{
+    let active = s.windows.active();
+    let area = s.windows.shell.area();
+    html! {nav style=(format!("height:{}px;margin-bottom:{}px",area.dock_height,area.dock_bottom)) .multiple[s.windows.names.len()>1].crowded[s.windows.names.len()>2] aria-label="Dock"{
         button.ask data-action="ask" {(icons::mark()) "Ask Folio" (dark("down"))}
         i.divider{}
         div.tasks.with-guest[!s.windows.names.is_empty()]{
             @for (cmd,label,glyph,selected) in [
-                ("show:files","Files","files",active==Some(Window::Builtin(App::Files))),
+                ("show:files","Files","files",active==Some(Content::Builtin(App::Files))),
                 ("split","Tile windows","split",false),
-                ("show:calendar","Calendar","calendar",active==Some(Window::Builtin(App::Calendar)))]{
+                ("show:calendar","Calendar","calendar",active==Some(Content::Builtin(App::Calendar)))]{
                 button.task.selected[selected] aria-label=(label) data-action=(cmd) {(dark(glyph))}
             }
             @for (&id,title) in &s.windows.names {
@@ -188,13 +187,13 @@ fn tool(cmd: &str, title: &str, glyph: &str, active: bool) -> Markup {
 fn nav(cmd: &str, title: &str, glyph: &str, active: bool) -> Markup {
     html! {button.nav.selected[active] aria-pressed=(active.to_string()) data-action=(cmd){(icon(glyph)) span{(title)}}}
 }
-fn window(s: &mut Desktop, app: App) -> Markup {
+fn window(s: &mut Desktop, app: App, maximized: bool) -> Markup {
     let cal = app == App::Calendar;
     let c = &s.calendar;
     let f = &s.files;
     let query = if cal { &c.query } else { f.query() };
     let title = if cal { "Calendar" } else { "Files" };
-    html! {folio-window id=(Window::Builtin(app).element()) class=(if s.windows.active==Some(Window::Builtin(app)){"active"}else{"inactive"}) aria-label=(title) data-app=(name(app)){
+    html! {folio-window id=(Content::Builtin(app).element()) class=(if s.windows.active()==Some(Content::Builtin(app)){"active"}else{"inactive"}) aria-label=(title) data-app=(name(app)){
         header{
             h1{(icon(name(app)))(title)}
             @if cal{
@@ -219,7 +218,7 @@ fn window(s: &mut Desktop, app: App) -> Markup {
             (tool("search","Search","search",!query.is_empty()))
             div.controls{
                 (tool("minimize","Minimize","minimize",false))
-                (tool("maximize","Maximize or restore","maximize",s.windows.expanded))
+                (tool("maximize","Maximize or restore","maximize",maximized))
                 (tool("close","Close","close",false))
             }
         }

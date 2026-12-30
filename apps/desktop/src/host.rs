@@ -1,8 +1,9 @@
 //! The shell and the snapshot renderer share the parser, resources and widgets.
 mod embedded;
+mod focus;
 mod frames;
 mod switcher;
-use crate::windows::{LayoutFile, Window};
+use crate::windows::{Content, LayoutFile};
 use embedded::Session;
 use folio_wayland::{Update, WindowId};
 
@@ -100,7 +101,7 @@ pub fn snapshot(
             client.read_guest();
             client.dom.resolve_at_time_origin();
             let session = client.session.as_mut().unwrap();
-            let ready = session.sync_layout(&client.dom);
+            let ready = session.sync_layout(&client.dom, &client.state.windows);
             let remaining = deadline.saturating_duration_since(Instant::now());
             let wait = if ready {
                 remaining.min(Duration::from_millis(50))
@@ -193,10 +194,15 @@ struct Client {
     frame_dirty: bool,
     switcher: Option<switcher::Switcher>,
     focused: bool,
+    focus: focus::Focus,
     layout: Option<LayoutFile>,
 }
 impl Client {
     fn new(mut state: Desktop, w: u32, h: u32) -> Self {
+        state
+            .windows
+            .shell
+            .resize(crate::windows::Area::new(w as i32, h as i32));
         let previous = view::parts(&mut state);
         let dom = parse(&view::document(&previous, ""), w, h);
         let mut client = Self {
@@ -208,16 +214,18 @@ impl Client {
             frame_dirty: false,
             switcher: None,
             focused: true,
+            focus: focus::Focus::default(),
             layout: None,
         };
         client.apply_layout();
+        client.apply_keyboard(false);
         client
     }
     fn embed(&mut self, argv: &[&[OsString]]) -> Result<()> {
         let wake = self.state.wake.clone();
-        let mut session = Session::start(&mut self.dom, argv, move || wake.wake())?;
-        session.focus(&mut self.dom, self.state.windows.guest());
+        let session = Session::start(&mut self.dom, argv, move || wake.wake())?;
         self.session = Some(session);
+        self.apply_keyboard(false);
         Ok(())
     }
     fn read_guest(&mut self) -> bool {
@@ -247,10 +255,10 @@ impl Client {
                                 .is_some_and(|w| w.client == id.client);
                         self.state.windows.open(id, title, false);
                         let restored = self.layout.as_ref().is_some_and(|store| {
-                            store.restore_arrival(&mut self.state.windows, Window::Native(id))
+                            store.restore_arrival(&mut self.state.windows, Content::Native(id))
                         });
                         if activate && !restored {
-                            self.state.windows.switch_to(Window::Native(id));
+                            self.state.windows.activate(Content::Native(id));
                         }
                         session.add(id, image.size);
                         rebuild = true;
@@ -265,10 +273,7 @@ impl Client {
             }
         }
         for id in updates.minimized {
-            self.state.windows.hide(Window::Native(id));
-            if let Some(Window::Builtin(app)) = self.state.windows.active {
-                self.state.active = app;
-            }
+            self.state.windows.hide(Content::Native(id));
             rebuild = true;
         }
         for (index, result) in updates.exits {
@@ -309,6 +314,14 @@ impl Client {
     }
     fn update(&mut self) -> bool {
         self.check_switcher();
+        self.remember_editor();
+        self.focus.prune(&self.state.windows);
+        if self.state.dialog.is_none()
+            && let Some(Content::Builtin(app)) = self.state.windows.active()
+        {
+            self.state.context = app;
+        }
+        let mut remounted = false;
         self.save_layout();
         let parts = view::parts(&mut self.state);
         let mut changed = false;
@@ -320,13 +333,7 @@ impl Client {
                 .dom
                 .get_element_by_id(name)
                 .expect("static mount point");
-            let focus = self.dom.get_focussed_node_id().and_then(|id| {
-                self.dom
-                    .get_node(id)?
-                    .element_data()?
-                    .attr(blitz_dom::local_name!("id"))
-                    .map(str::to_owned)
-            });
+            remounted |= *name == "workspace";
             self.dom.mutate().set_inner_html(id, fragment);
             if *name == "workspace" {
                 self.apply_layout();
@@ -337,30 +344,9 @@ impl Client {
             if *name == "dock" {
                 attach(&mut self.dom);
             }
-            if *name == "overlay"
-                && let Some(editor) = self
-                    .dom
-                    .get_element_by_id("editor")
-                    .or_else(|| self.dom.query_selector(".modal button").ok().flatten())
-            {
-                self.dom.set_focus_to(editor);
-            } else if let Some(key) = focus
-                && let Some(target) = self.dom.get_element_by_id(&key)
-                && self.dom.get_focussed_node_id() != Some(target)
-            {
-                self.dom.set_focus_to(target);
-            }
             changed = true;
         }
-        if let Some(session) = &mut self.session {
-            let target = if self.state.dialog.is_some() || self.switcher.is_some() || !self.focused
-            {
-                None
-            } else {
-                self.state.windows.guest()
-            };
-            session.focus(&mut self.dom, target);
-        }
+        self.apply_keyboard(remounted);
         self.previous = parts;
         changed
     }
@@ -380,87 +366,84 @@ impl Document for Client {
         self.resize_desktop();
         self.dom.resolve_and_settle(now, waker);
         if let Some(session) = &mut self.session {
-            session.sync_layout(&self.dom);
+            session.sync_layout(&self.dom, &self.state.windows);
         }
     }
     fn handle_ui_event(&mut self, event: UiEvent) {
-        use blitz_traits::events::UiEventData;
+        use blitz_traits::events::UiEventData::*;
+        let keyboard = matches!(
+            event.data,
+            KeyDown(_) | KeyUp(_) | Ime(_) | Paste(_) | AppleStandardKeybinding(_)
+        );
+        if !self.focused && keyboard {
+            return;
+        }
+        if matches!(event.data, PointerDown(_) | WindowBlur | KeyDown(_)) {
+            self.remember_editor();
+        }
         if self.switch_event(&event.data) || self.frame_event(&event.data) {
             return;
         }
         match &event.data {
-            UiEventData::WindowBlur => {
-                self.focused = false;
-                if let Some(session) = &mut self.session {
-                    session.leave();
-                    session.blur();
-                }
-            }
-            UiEventData::WindowFocus => {
-                self.focused = true;
-                if self.state.dialog.is_none()
+            WindowBlur | WindowFocus => {
+                self.focused = matches!(event.data, WindowFocus);
+                if !self.focused
                     && let Some(session) = &mut self.session
                 {
-                    session.focus(&mut self.dom, self.state.windows.guest());
+                    session.leave();
+                }
+                self.apply_keyboard(false);
+            }
+            PointerDown(p) if self.state.dialog.is_none() && self.focused => {
+                if let Some(id) = self
+                    .session
+                    .as_ref()
+                    .and_then(|s| s.hit(&self.dom, p.coords))
+                    && self.state.windows.guest() != Some(id)
+                {
+                    self.state.windows.activate(Content::Native(id));
+                    self.apply_keyboard(false);
                 }
             }
+            _ if keyboard => self.apply_keyboard(false),
             _ => {}
         }
         if self.state.dialog.is_none()
+            && self.focused
             && let Some(session) = &mut self.session
-            && session.input(&mut self.dom, &event.data)
+            && session.input(&self.dom, &event.data)
         {
-            if matches!(
-                event.data,
-                blitz_traits::events::UiEventData::PointerDown(_)
-            ) && let Some(id) = session.focused
-                && self.state.windows.guest() != Some(id)
-            {
-                self.state.windows.activate(Window::Native(id));
+            if matches!(event.data, PointerDown(_)) {
                 self.update();
             }
             return;
         }
-        if self.state.dialog.is_some()
-            && let blitz_traits::events::UiEventData::KeyDown(k) = &event.data
-            && k.key == Key::Named(NamedKey::Tab)
-            && let Ok(items) = self.dom.query_selector_all(".modal input, .modal button")
-            && !items.is_empty()
-        {
-            let current = items
-                .iter()
-                .position(|&id| Some(id) == self.dom.get_focussed_node_id());
-            let step = if k.modifiers.contains(keyboard_types::Modifiers::SHIFT) {
-                items.len() - 1
-            } else {
-                1
-            };
-            let next = current.map_or(0, |n| (n + step) % items.len());
-            self.dom.set_focus_to(items[next]);
+        if self.traverse(&event.data) {
             return;
         }
         let mut action = None;
         EventDriver::new(&mut self.dom, Input(&mut action)).handle_ui_event(event);
         if let Some((app, cmd, value)) = action {
-            if let Some(session) = &mut self.session {
-                if let Some(key) = cmd.strip_prefix("guest-close:")
-                    && self.state.dialog.is_none()
-                    && let Some(id) = self.state.windows.id(key)
-                {
-                    session.display.control(id).close();
-                    return;
-                }
-                session.blur();
-            }
-            if cmd == "edit"
-                && let Some(app) = app
+            if let Some(session) = &mut self.session
+                && let Some(key) = cmd.strip_prefix("guest-close:")
+                && self.state.dialog.is_none()
+                && let Some(id) = self.state.windows.id(key)
             {
-                self.state.edit(app, value);
+                session.display.control(id).close();
+                return;
+            }
+            if cmd == "edit" {
+                if let Some(app) = app
+                    && self.state.dialog.is_none()
+                    && self.state.windows.active() == Some(Content::Builtin(app))
+                {
+                    self.state.edit(app, value);
+                }
                 return;
             }
             if let Err(e) = self
                 .state
-                .command(app.unwrap_or(self.state.active), &cmd, &value)
+                .command(app.unwrap_or(self.state.context), &cmd, &value)
             {
                 self.state.error = Some(e.to_string());
             }
