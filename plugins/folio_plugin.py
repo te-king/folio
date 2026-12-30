@@ -1,11 +1,13 @@
 """Small reference SDK for Folio interaction providers (Python 3.10+)."""
-from dataclasses import dataclass, field
+from copy import deepcopy
+from dataclasses import dataclass, field, replace
 import json
 import os
 import secrets
 import select
 import socket
 import sys
+import unicodedata
 
 VERSION = 1
 MAX_FRAME = 32768
@@ -15,9 +17,33 @@ class Rejected(Exception):
     """A safe, human-readable explanation for the user."""
 
 
+def valid_property(spec, value):
+    kind = spec.get("type", "integer")
+    if kind == "integer":
+        return (type(value) is int and spec["min"] <= value <= spec["max"]
+                and spec["step"] > 0 and (value - spec["min"]) % spec["step"] == 0)
+    if kind == "boolean":
+        return type(value) is bool
+    if kind == "choice":
+        return type(value) is str and any(row["id"] == value for row in spec["options"])
+    if kind == "text":
+        return (type(value) is str and len(value) <= spec["max_length"] <= 160
+                and (not value or bool(value.strip()))
+                and all(unicodedata.category(c) != "Cc" and c not in "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+                        for c in value))
+    return False
+
+
+def valid_selection(spec, ids):
+    mode = spec["selection"]["mode"]
+    return (type(ids) is list and (mode == "multiple" or (mode == "single" and len(ids) == 1))
+            and len(ids) <= len(spec["items"])
+            and ids == [row["id"] for row in spec["items"] if row["id"] in ids])
+
+
 @dataclass(frozen=True)
 class Reading:
-    # identity stays inside the plugin. Include document and selection identity.
+    # Identity stays local. Use stable references to the document and selection.
     identity: object
     title: str
     context: str
@@ -25,9 +51,51 @@ class Reading:
     facts: list[str] = field(default_factory=list)
     reversible: bool = False
     metrics: list[dict] = field(default_factory=list)
+    properties: list[dict] = field(default_factory=list)
+    collections: list[dict] = field(default_factory=list)
+    actions: list[dict] = field(default_factory=list)
+
+    def frozen(self):
+        # App-owned arrays may mutate in place. Preserve the exact reading
+        # while retaining native handles in identity by reference.
+        return replace(self, **{k: deepcopy(v) for k, v in vars(self).items() if k != "identity"})
+
+    def fields(self):
+        if self.properties and self.controls:
+            raise Rejected("Use either properties or legacy controls.")
+        return self.properties or self.controls
 
     def values(self):
-        return {c["name"]: c["value"] for c in self.controls}
+        values = {p["name"]: p["value"] for p in self.fields() if not p.get("readonly")}
+        values.update({c["name"]: c["selection"]["selected"] for c in self.collections
+                       if c.get("selection") is not None})
+        return values
+
+    def validate(self, values, action=None):
+        current = self.values()
+        required = current.keys()
+        if action is not None:
+            spec = next((a for a in self.actions if a["name"] == action), None)
+            if not spec or not set(spec["inputs"]) <= required:
+                raise Rejected("Unknown action or input.")
+            required = set(spec["inputs"])
+        if type(values) is not dict or values.keys() != required:
+            raise Rejected("Unexpected or missing inputs.")
+        for p in self.fields():
+            if p["name"] in required and not valid_property(p, values[p["name"]]):
+                raise Rejected("Invalid property value.")
+        for c in self.collections:
+            if c["name"] in required and not valid_selection(c, values[c["name"]]):
+                raise Rejected("Invalid selection.")
+        if action is None and current == values:
+            raise Rejected("Choose a change to the available controls.")
+
+
+@dataclass(frozen=True)
+class Prepared:
+    token: str
+    action: str | None
+    values: dict
 
 
 class Session:
@@ -39,51 +107,65 @@ class Session:
         self.prepared = None
 
     def publish(self, reading):
-        self.current = reading
+        self.current = reading.frozen()
         self.revision = secrets.token_hex(16)
         self.prepared = None
-        return dict(op="snapshot", revision=self.revision, title=reading.title,
-                    context=reading.context, controls=reading.controls,
-                    facts=reading.facts, reversible=reading.reversible, metrics=reading.metrics)
+        snapshot = dict(op="snapshot", revision=self.revision, title=reading.title,
+                        context=reading.context, facts=reading.facts,
+                        reversible=reading.reversible, metrics=reading.metrics)
+        if reading.properties or reading.collections or reading.actions:
+            snapshot.update(properties=reading.fields(), collections=reading.collections,
+                            actions=reading.actions)
+        else:
+            snapshot["controls"] = reading.controls
+        return snapshot
 
     def check(self, revision):
         if (self.current is None or revision != self.revision
                 or self.provider.read(self.pid) != self.current):
-            self.prepared = None
             raise Rejected("The window or selection changed. Refresh and review again.")
 
     def handle(self, body):
-        op = body["op"]
-        # Every new request consumes or cancels the preceding proposal.
         prepared, self.prepared = self.prepared, None
+        op = body.get("op")
         if op == "inspect":
-            pid = body["pid"]
+            pid = body.get("pid")
             if type(pid) is not int or pid <= 0 or self.pid not in (None, pid):
                 raise Rejected("Invalid application target.")
             self.pid = pid
             return self.publish(self.provider.read(pid))
-        self.check(body["revision"])
-        if op == "prepare":
-            values = body["values"]
-            original = self.current.values()
-            if not isinstance(values, dict) or values.keys() != original.keys() or values == original:
-                raise Rejected("Choose a change to the available controls.")
-            for c in self.current.controls:
-                v = values[c["name"]]
-                if (type(v) is not int or not c["min"] <= v <= c["max"]
-                        or (v - c["min"]) % c["step"]):
-                    raise Rejected("Value outside the allowed range.")
-            note = self.provider.preview(self.current, values)
+        self.check(body.get("revision"))
+        action = None
+        if op in ("prepare_action", "apply_action"):
+            action = body.get("action")
+            if type(action) is not str:
+                raise Rejected("Missing action.")
+        if op in ("prepare", "prepare_action"):
+            values = body.get("arguments" if action is not None else "values")
+            self.current.validate(values, action)
+            if action is None:
+                note = self.provider.preview(self.current, deepcopy(values))
+            else:
+                note = self.provider.preview_action(self.current, action, deepcopy(values))
             token = secrets.token_hex(16)
-            self.prepared = (token, values.copy())
+            self.prepared = Prepared(token, action, deepcopy(values))
             return dict(op="prepared", token=token, revision=self.revision, note=note)
-        if op != "apply" or not prepared or prepared[0] != body["token"]:
+        if (op not in ("apply", "apply_action") or not prepared
+                or prepared.action != action or prepared.token != body.get("token")):
             raise Rejected("The review expired. Review again.")
-        self.provider.commit(self.current, prepared[1])
+        if action is None:
+            self.provider.commit(self.current, deepcopy(prepared.values))
+        else:
+            self.provider.commit_action(self.current, action, deepcopy(prepared.values))
         updated = self.provider.read(self.pid)
-        if updated.values() != prepared[1] or self.current.identity != updated.identity:
+        if (self.current.identity != updated.identity
+                or (action is None and updated.values() != prepared.values)):
             raise Rejected("Could not verify the change. Check the app and refresh.")
-        return self.publish(updated)
+        snapshot = self.publish(updated)
+        if action is None:
+            return snapshot
+        del snapshot["op"]
+        return dict(op="executed", token=prepared.token, action=action, snapshot=snapshot)
 
     def respond(self, line):
         request = json.loads(line)

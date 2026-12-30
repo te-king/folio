@@ -70,6 +70,79 @@ class Protocol(unittest.TestCase):
         self.assertEqual(self.provider.commits, 0)
 
 
+class Proofs:
+    def __init__(self):
+        self.received = []
+        self.items = [dict(id="a", label="Front"), dict(id="b", label="Back")]
+
+    def read(self, pid):
+        return Reading("fixed", "Studio", "Layout",
+                       properties=[
+                           dict(type="text", name="job", label="Job", max_length=10, value="Demo"),
+                           dict(type="boolean", name="color", label="Colour", value=False),
+                           dict(type="choice", name="size", label="Size", value="a4",
+                                options=[dict(id="a4", label="A4"), dict(id="a5", label="A5")])],
+                       collections=[dict(name="sides", label="Sides", items=self.items,
+                                         selection=dict(mode="multiple", selected=["a"]))],
+                       actions=[dict(name="proof", label="Preview", inputs=["sides", "color"])])
+
+    def preview_action(self, reading, action, arguments):
+        return "Add a proof"
+
+    def commit_action(self, reading, action, arguments):
+        self.received.append((action, arguments))
+
+
+class TypedProtocol(unittest.TestCase):
+    def setUp(self):
+        self.provider = Proofs()
+        self.session = Session(self.provider)
+        self.rev = self.session.handle(dict(op="inspect", pid=2))["revision"]
+        self.arguments = dict(sides=["b"], color=True)
+
+    def prepare(self, args, name="proof"):
+        return self.session.handle(dict(op="prepare_action", revision=self.rev,
+                                        action=name, arguments=args))["token"]
+
+    def apply(self, token, name="proof"):
+        return self.session.handle(dict(op="apply_action", revision=self.rev,
+                                        action=name, token=token))
+
+    def test_review_binds_operation_inputs_and_token(self):
+        token = self.prepare(self.arguments)
+        self.assertRaises(Rejected, self.apply, token, "different")
+        self.assertRaises(Rejected, self.apply, token)
+        token = self.prepare(self.arguments)
+        self.assertRaises(Rejected, self.session.handle, dict(op="apply", revision=self.rev, token=token))
+        token = self.prepare(self.arguments)
+        self.arguments["sides"].clear()
+        result = self.apply(token)
+        self.assertEqual(result["op"], "executed")
+        self.assertEqual(result["token"], token)
+        self.assertNotEqual(result["snapshot"]["revision"], self.rev)
+        self.assertRaises(Rejected, self.apply, token)
+        self.assertEqual(self.provider.received, [("proof", {"sides": ["b"], "color": True})])
+
+    def test_mutable_rows_and_invalid_arguments(self):
+        for args in [dict(sides=["a"], color=1), dict(sides=["b", "a"], color=True),
+                     dict(sides=["missing"], color=False), dict(sides=["a", "a"], color=False),
+                     dict(sides=[], color=True, extra=3), dict(color=True)]:
+            self.assertRaises(Rejected, self.prepare, args)
+        self.assertRaises(Rejected, self.prepare, self.arguments, "other")
+        token = self.prepare(self.arguments)
+        self.provider.items[1]["label"] = "Replaced"
+        self.assertRaises(Rejected, self.apply, token)
+        self.assertEqual(self.provider.received, [])
+
+    def test_property_constraints_are_checked_before_preview(self):
+        reading = self.session.current
+        for key, value in [("color", 1), ("job", "way too long"), ("size", "A5"),
+                           ("job", "hidden\\nline"), ("sides", ["x"])]:
+            values = dict(reading.values())
+            values[key] = value
+            self.assertRaises(Rejected, reading.validate, values)
+
+
 class Calc(unittest.TestCase):
     def test_existing_file_needs_manual_save(self):
         office = runpy.run_path(str(PLUGINS / "folio-calc"))["office"]

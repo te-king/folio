@@ -152,8 +152,10 @@ def load(desktop, path, headless):
         doc.setModified(False)
     if not headless:
         frame = doc.CurrentController.Frame
-        frame.ContainerWindow.setVisible(True)
+        # Activate the UNO frame before mapping. A mapped GTK window can
+        # lose seat focus as soon as the shell opens its inspection dialog.
         frame.activate()
+        frame.ContainerWindow.setVisible(True)
     return doc
 
 

@@ -1,6 +1,8 @@
 //! Opt-in app channels and out-of-process adapters. A registration is
 //! consumed by one launch and expires with its first native toplevel.
+mod binding;
 use super::*;
+pub use binding::{Binding, Edit};
 use folio_interaction::{Connection, Reply, Request, Snapshot, Values};
 use std::{
     os::unix::net::UnixStream,
@@ -77,44 +79,26 @@ pub struct Plugin {
     connection: Connection,
     busy: Option<u64>,
 }
-pub struct Binding {
-    pub snapshot: Snapshot,
-    pub undo: Option<Values>,
+#[derive(Debug, PartialEq, Eq)]
+pub enum ChangeMode {
+    Edit,
+    Undo,
+    Action(String),
 }
-impl Binding {
-    fn numbers(&self) -> Vec<folio_html::Number> {
-        self.snapshot
-            .controls
-            .iter()
-            .map(|c| folio_html::Number {
-                name: c.name.clone(),
-                label: c.label.clone(),
-                min: c.min,
-                max: c.max,
-                step: c.step,
-                initial: c.value,
-            })
-            .collect()
-    }
-    pub fn proposed(&self, layer: &Layer) -> Values {
-        self.snapshot
-            .controls
-            .iter()
-            .map(|c| (c.name.clone(), layer.values.get(&c.name).unwrap_or(c.value)))
-            .collect()
-    }
+pub struct Change {
+    pub mode: ChangeMode,
+    pub values: Values,
 }
 pub enum Job {
     Inspect,
-    Prepare { values: Values, restoring: bool },
-    Apply { values: Values, restoring: bool },
+    Prepare(Change),
+    Apply(Change),
 }
 pub struct Proposal {
     pub revision: String,
     pub token: String,
     pub note: String,
-    pub values: Values,
-    pub restoring: bool,
+    pub change: Change,
 }
 impl Desktop {
     pub fn connect_plugins(
@@ -178,37 +162,41 @@ impl Desktop {
         self.dialog = Some(Dialog::Waiting(id, job));
         Ok(())
     }
-    pub(super) fn prepare_change(&mut self, app: App, restoring: bool) -> Result<()> {
+    pub(super) fn prepare_change(&mut self, app: App, mode: ChangeMode) -> Result<()> {
         let layer = self.layer(app).context("No active panel")?;
-        let binding = layer.binding.as_ref().context("No bound controls")?;
-        let values = if restoring {
-            binding.undo.clone().context("No undo available")?
-        } else {
-            binding.proposed(layer)
-        };
-        let request = binding.snapshot.prepare(&values)?;
-        self.submit(app, Job::Prepare { values, restoring }, request)
+        let (change, request) = layer
+            .binding
+            .as_ref()
+            .context("Missing grant")?
+            .prepare(layer, mode)?;
+        self.submit(app, Job::Prepare(change), request)
     }
     pub(super) fn apply_change(&mut self, app: App) -> Result<()> {
-        let Some(Dialog::Proposal(p)) = self.dialog.take() else {
+        let Some(Dialog::Proposal(Proposal {
+            revision,
+            token,
+            change,
+            ..
+        })) = self.dialog.take()
+        else {
             bail!("Review the change first")
         };
         ensure!(
-            self.binding(app)
-                .is_some_and(|b| b.snapshot.revision == p.revision),
+            self.context == app
+                && self
+                    .binding(app)
+                    .is_some_and(|b| b.snapshot.revision == revision),
             "The panel has changed"
         );
-        self.submit(
-            app,
-            Job::Apply {
-                values: p.values,
-                restoring: p.restoring,
+        let request = match &change.mode {
+            ChangeMode::Action(action) => Request::ApplyAction {
+                revision,
+                token,
+                action: action.clone(),
             },
-            Request::Apply {
-                revision: p.revision,
-                token: p.token,
-            },
-        )
+            _ => Request::Apply { revision, token },
+        };
+        self.submit(app, Job::Apply(change), request)
     }
     pub(super) fn plugin_reply(&mut self, app: App, id: u64, result: Result<Reply>) -> Result<()> {
         let Some(plugin) = self.plugins.get_mut(&app) else {
@@ -227,23 +215,18 @@ impl Desktop {
         let Some(Dialog::Waiting(_, job)) = self.dialog.take() else {
             unreachable!()
         };
-        let reply = result.context(if matches!(job, Job::Apply { .. }) {
+        let reply = result.context(if matches!(job, Job::Apply(_)) {
             "Lost contact during apply. Check the app before retrying"
         } else {
             "Plugin disconnected. Reopen the app to reconnect"
         })?;
         match (job, reply) {
             (_, Reply::Error { message }) => bail!("{message}"),
-            (Job::Inspect, Reply::Snapshot(snapshot)) => self.show_binding(
-                app,
-                Binding {
-                    snapshot,
-                    undo: None,
-                },
-                false,
-            )?,
+            (Job::Inspect, Reply::Snapshot(snapshot)) => {
+                self.show_binding(app, Binding::new(snapshot, None), false)?
+            }
             (
-                Job::Prepare { values, restoring },
+                Job::Prepare(change),
                 Reply::Prepared {
                     revision,
                     token,
@@ -259,74 +242,40 @@ impl Desktop {
                     revision,
                     token,
                     note,
-                    values,
-                    restoring,
+                    change,
                 }));
             }
-            (Job::Apply { values, restoring }, Reply::Snapshot(snapshot)) => {
+            (Job::Apply(change), response) => {
                 let old = &self.binding(app).context("Missing target")?.snapshot;
+                let (snapshot, undo) = match (&change.mode, response) {
+                    (
+                        ChangeMode::Action(name),
+                        Reply::Executed {
+                            action, snapshot, ..
+                        },
+                    ) if name == &action => (snapshot, None),
+                    (ChangeMode::Edit | ChangeMode::Undo, Reply::Snapshot(snapshot)) => {
+                        ensure!(
+                            old.same_target(&snapshot) && snapshot.values() == change.values,
+                            "Change could not be verified. Check the app and refresh"
+                        );
+                        let undo = (old.reversible
+                            && snapshot.reversible
+                            && change.mode == ChangeMode::Edit)
+                            .then(|| old.values());
+                        (snapshot, undo)
+                    }
+                    _ => bail!("Unexpected receipt. Check the app and refresh"),
+                };
                 ensure!(
-                    old.same_target(&snapshot) && values == snapshot.values(),
-                    "Change could not be verified. Check the app and refresh"
+                    old.same_schema(&snapshot) && old.revision != snapshot.revision,
+                    "Target changed. Check the app and refresh"
                 );
-                let undo =
-                    (old.reversible && snapshot.reversible && !restoring).then(|| old.values());
-                self.show_binding(app, Binding { snapshot, undo }, true)?;
+                self.show_binding(app, Binding::new(snapshot, undo), true)?;
             }
             _ => bail!("Unexpected provider response"),
         }
         Ok(())
-    }
-    fn show_binding(&mut self, app: App, binding: Binding, reuse: bool) -> Result<()> {
-        // Only validated identifiers appear in model-facing source. Selection
-        // descriptions, values, labels and review tokens remain local.
-        let mut default = String::from("<aside aria-label=\"App controls\">");
-        if binding.snapshot.controls.is_empty() {
-            default.push_str("<p>Read-only view</p>");
-        }
-        for c in &binding.snapshot.controls {
-            default.push_str(&format!("<input data-bind=\"{}\">", c.name));
-        }
-        default.push_str("</aside>");
-        let source = if reuse {
-            self.layer(app).context("Missing panel")?.source.clone()
-        } else {
-            default.clone()
-        };
-        let mut panel =
-            folio_html::parse_bound(&source, &binding.numbers())?.context("Missing panel")?;
-        if source == default {
-            panel.title.clone_from(&binding.snapshot.title);
-            for m in &binding.snapshot.metrics {
-                panel.add_local_metric(&m.expression, m.label.clone())?;
-            }
-        }
-        self.publish(app, source, Some(panel));
-        let layer = self.layers.get_mut(&app).unwrap();
-        layer.values = folio_html::Values::new(&layer.panel, None);
-        layer.binding = Some(binding);
-        self.context = app;
-        self.windows.activate(self.panel_target(app));
-        Ok(())
-    }
-    pub(super) fn parse_proposal(&self, app: App, html: &str) -> Result<Option<Panel>> {
-        if let Some(binding) = self.binding(app) {
-            folio_html::parse_bound(html, &binding.numbers())
-        } else {
-            folio_html::parse(app.capabilities(), html)
-        }
-    }
-    pub(super) fn accept_proposal(&mut self, app: App, src: String, panel: Option<Panel>) {
-        let binding = self.layers.get_mut(&app).and_then(|l| l.binding.take());
-        self.publish(app, src, panel);
-        if let Some(layer) = self.layers.get_mut(&app) {
-            layer.binding = binding.filter(|b| {
-                b.snapshot
-                    .controls
-                    .iter()
-                    .any(|c| layer.values.get(&c.name).is_some())
-            });
-        }
     }
     /// Snapshot exports have no asynchronous shell poll loop.
     pub fn inspect_for_export(&mut self, app: App) -> Result<()> {
@@ -461,16 +410,112 @@ mod tests {
         )?;
         d.command(owner, "confirm-change", "")?;
         d.command(owner, "cancel", "")?;
-        assert!(matches!(
-            d.dialog,
-            Some(Dialog::Waiting(_, Job::Apply { .. }))
-        ));
+        assert!(matches!(d.dialog, Some(Dialog::Waiting(_, Job::Apply(_)))));
         let Reply::Snapshot(mut unchanged) = snapshot()? else {
             unreachable!()
         };
         unchanged.revision = "next".into();
         assert!(exchange(&mut d, &socket, Reply::Snapshot(unchanged)).is_err());
         assert!(d.binding(owner).unwrap().undo.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn documented_proof_layout_uses_the_example_apps_grants() -> Result<()> {
+        let snapshot: Snapshot =
+            serde_json::from_str(include_str!("../../../../examples/interaction.json"))?;
+        snapshot.validate()?;
+        let grants = Binding::new(snapshot, None).grants();
+        let panel =
+            folio_html::parse_granted(include_str!("../../../../examples/proof.html"), &grants)?
+                .context("Expected a proof panel")?;
+        let names: Vec<_> = panel
+            .blocks
+            .iter()
+            .filter_map(|block| block.binding_name())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "job", "paper", "duplex", "copies", "sections", "proof", "proofs"
+            ]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn generated_layout_only_exposes_granted_arguments_and_keeps_row_content_private() -> Result<()>
+    {
+        use folio_interaction::Value;
+        let (mut d, owner, socket) = setup()?;
+        d.inspect(owner)?;
+        let reply = serde_json::from_str(
+            r#"{
+           "op":"snapshot","revision":"private-revision","title":"Private title","context":"Private context",
+           "properties":[
+             {"type":"boolean","name":"color","label":"Full colour","value":true},
+             {"type":"text","name":"name","label":"Project","value":"Private name","max_length":32}],
+           "collections":[{"name":"pages","label":"Pages","items":[{"id":"private-id","label":"<script>private page</script>"}],"selection":{"mode":"multiple","selected":[]}}],
+           "actions":[{"name":"proof","label":"Proof preview","inputs":["pages"]}]
+        }"#,
+        )?;
+        exchange(&mut d, &socket, reply)?;
+        let binding = d.binding(owner).unwrap();
+        let source = &d.layer(owner).unwrap().source;
+        let instructions = folio_html::Instructions::for_grants(&binding.grants());
+        for private in ["private", "Private", "Full colour", "Proof preview"] {
+            assert!(!instructions.system.contains(private));
+            assert!(!source.contains(private));
+        }
+        let page = crate::view::page(&d);
+        assert!(page.contains("&lt;script&gt;private page&lt;/script&gt;"));
+        assert!(!page.contains("private-id"));
+        d.panel_command(owner, "toggle:color", "")?;
+        d.panel_command(owner, "pick:pages:0", "")?;
+        let html = r#"<aside aria-label="Proof"><ol data-bind="pages"></ol><button data-invoke="proof"></button></aside>"#;
+        assert!(
+            d.parse_proposal(App::Guest(WindowId::first(1)), html)
+                .is_err()
+        );
+        d.command(owner, "ask", "")?;
+        d.pending = Some((owner, 71));
+        d.receive(Message::Model(71, owner, Ok(html.into())))?;
+        d.command(owner, "accept", "")?;
+        assert!(d.plugins[&owner].busy.is_none());
+        assert!(d.panel_command(owner, "toggle:color", "").is_err());
+        let b = d.binding(owner).unwrap();
+        let proposed = b.proposed(d.layer(owner).unwrap());
+        assert_eq!(proposed["color"], Value::Boolean(true));
+        assert_eq!(
+            proposed["pages"],
+            Value::Selection(vec!["private-id".into()])
+        );
+        d.panel_command(owner, "invoke:proof", "")?;
+        exchange(
+            &mut d,
+            &socket,
+            Reply::Prepared {
+                revision: "private-revision".into(),
+                token: "single".into(),
+                note: "Generate only".into(),
+            },
+        )?;
+        let Some(Dialog::Proposal(proposal)) = &d.dialog else {
+            panic!("Expected review")
+        };
+        assert_eq!(proposal.change.values.len(), 1);
+        assert_eq!(proposal.change.values["pages"], proposed["pages"]);
+        d.command(owner, "cancel", "")?;
+        assert!(d.command(owner, "confirm-change", "").is_err());
+        d.command(owner, "ask", "")?;
+        d.pending = Some((owner, 72));
+        d.receive(Message::Model(
+            72,
+            owner,
+            Ok(r#"<aside aria-label="Subset"><ol data-bind="pages"></ol></aside>"#.into()),
+        ))?;
+        d.command(owner, "accept", "")?;
+        assert!(d.panel_command(owner, "invoke:proof", "").is_err());
         Ok(())
     }
 }

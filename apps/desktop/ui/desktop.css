@@ -408,7 +408,21 @@ folio-window .panel.popup {
 
 .provider {display:flex;flex-direction:column;gap:4px;padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--rule);overflow-wrap:anywhere}
 .provider strong {font-size:14px}
-.provider-actions {margin-top:14px;margin-bottom:0}
+.provider-actions {margin-top:10px;margin-bottom:0}
 .provider-actions .primary {color:white;background:#5859a4}
 .modal > small {display:block;margin-bottom:8px;color:var(--muted)}
 .modal > strong,.modal > small,.modal > p {overflow-wrap:anywhere}
+
+/* Controls are rendered from grants. Only the host supplies commands. */
+.property,.collection-label {display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;font-size:14px;overflow-wrap:anywhere}
+.property,.collection {margin-bottom:7px}
+.property button,.invoke {font-size:13px;padding:7px 10px;background:#edf0fa;color:#42487b;overflow-wrap:anywhere}
+.property button[aria-pressed=true] {background:#555a9d;color:white}
+.property .switch {min-width:48px}
+.property .editable {max-width:65%;text-align:left}
+.property .options {display:flex;gap:3px;flex-wrap:wrap}
+.collection-label {font-weight:bold;margin-bottom:4px}
+.collection .name-row {padding:4px 2px}
+.collection .tick {display:flex;align-items:center;justify-content:center}
+.invoke {display:flex;align-items:center;justify-content:space-between;width:100%;margin:8px 0;min-height:34px;font-weight:bold}
+.invoke svg {width:15px;height:15px}

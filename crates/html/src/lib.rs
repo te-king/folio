@@ -1,8 +1,10 @@
 //! The untrusted part of a Folio document. Validate tokens before any browser
 //! error recovery, then let the host render only typed, app-scoped content.
 mod bindings;
+mod grants;
 use anyhow::{Context, Result, bail, ensure};
 pub use bindings::{Expression, Number, Values};
+pub use grants::Grant;
 use html5ever::tokenizer::{BufferQueue, StartTag, Token, TokenSink, TokenSinkResult, Tokenizer};
 use std::{cell::RefCell, collections::BTreeMap};
 
@@ -59,6 +61,9 @@ impl Capabilities {
 pub enum Block {
     Paragraph(String),
     Number(Number),
+    Property(String),
+    Collection(String),
+    Invoke(String),
     Calculation(Expression, String),
     Conditional(Expression, String),
     BoundList(Feed, String),
@@ -110,18 +115,6 @@ pub struct Instructions {
 pub fn prompt(request: &str, current: Option<&str>) -> String {
     let current = current.unwrap_or("none");
     format!("Current panel definition: {current}\nRequest: {request}")
-}
-impl Instructions {
-    /// Only names from a validated grant may be included in this prompt.
-    pub fn for_bindings(names: &[&str]) -> Self {
-        let keys = names.join(", ");
-        Self {
-            system: format!(
-                r#"Return one <aside aria-label="Estimate"> with up to 16 children. Available app input names: {keys}. Bind using <input data-bind="NAME"> with an exact listed name. Use each once. Keep existing bindings unless asked to remove them. Use earlier inputs in <output data-calc="NAME * 2">Double</output> or <p data-if="NAME > 50">Large</p>. Integer + - * / and comparisons only. The host fills in labels, constraints and values and handles review and apply. No data access, actions, scripts, links, styles or Markdown. Return <aside hidden></aside> to dismiss or REFUSE for unsupported requests."#
-            ),
-            format: None,
-        }
-    }
 }
 impl Capabilities {
     pub fn instructions(self) -> Instructions {
@@ -260,14 +253,19 @@ pub fn parse(app: Capabilities, html: &str) -> Result<Option<Panel>> {
 /// Bind names only against the capabilities of this specific app snapshot.
 /// Labels, defaults and constraints are exclusively supplied by the host.
 pub fn parse_bound(html: &str, controls: &[Number]) -> Result<Option<Panel>> {
-    let mut names = std::collections::HashSet::new();
-    ensure!(
-        controls.len() <= 8 && controls.iter().all(|n| n.valid() && names.insert(&n.name)),
-        "Invalid controls"
-    );
-    parse_fragment(Capabilities::Local, html, controls)
+    ensure!(controls.len() <= 8, "Too many controls");
+    let grants = controls
+        .iter()
+        .cloned()
+        .map(Grant::Number)
+        .collect::<Vec<_>>();
+    parse_granted(html, &grants)
 }
-fn parse_fragment(app: Capabilities, html: &str, controls: &[Number]) -> Result<Option<Panel>> {
+pub fn parse_granted(html: &str, grants: &[Grant]) -> Result<Option<Panel>> {
+    Grant::validate(grants)?;
+    parse_fragment(Capabilities::Local, html, grants)
+}
+fn parse_fragment(app: Capabilities, html: &str, grants: &[Grant]) -> Result<Option<Panel>> {
     let mut f = Fragment::new(html)?;
     let mut attrs = f.open("aside")?;
     let panel = if attrs.len() == 1 && attrs.get("hidden").is_some_and(String::is_empty) {
@@ -287,10 +285,46 @@ fn parse_fragment(app: Capabilities, html: &str, controls: &[Number]) -> Result<
         let title = only(attrs, "aria-label")?;
         let mut blocks = Vec::new();
         let mut seen = std::collections::HashSet::new();
+        let mut bound = std::collections::HashSet::new();
         while let Some(Part::Open(tag, _)) = f.0.peek() {
             let tag = tag.clone();
             ensure!(blocks.len() < 16, "Too many controls");
             let mut attrs = f.open(&tag)?;
+            if attrs.contains_key("data-bind") || attrs.contains_key("data-invoke") {
+                let key = only(
+                    attrs,
+                    if tag == "button" {
+                        "data-invoke"
+                    } else {
+                        "data-bind"
+                    },
+                )?;
+                ensure!(!bound.contains(&key), "Repeated binding");
+                let grant = grants
+                    .iter()
+                    .find(|g| g.name() == key)
+                    .context("No grant for this binding")?;
+                let block = match (tag.as_str(), grant) {
+                    ("input", Grant::Number(n)) => Block::Number(n.clone()),
+                    ("input", Grant::Property { .. }) => Block::Property(key.clone()),
+                    ("ol", Grant::Collection { .. }) => {
+                        f.close("ol")?;
+                        Block::Collection(key.clone())
+                    }
+                    ("button", Grant::Action { inputs, .. }) => {
+                        ensure!(
+                            inputs.iter().all(|k| bound.contains(k)),
+                            "Missing action input"
+                        );
+                        f.close("button")?;
+                        Block::Invoke(key.clone())
+                    }
+                    _ => bail!("Wrong element for grant"),
+                };
+                bound.insert(key);
+                blocks.push(block);
+                continue;
+            }
             if tag != "label"
                 && tag != "input"
                 && !attrs.contains_key("data-calc")
@@ -299,25 +333,13 @@ fn parse_fragment(app: Capabilities, html: &str, controls: &[Number]) -> Result<
                 ensure!(seen.insert(tag.clone()), "Repeated <{tag}>");
             }
             blocks.push(match tag.as_str() {
-                "input" => {
-                    let name = only(attrs, "data-bind")?;
-                    let number = controls
-                        .iter()
-                        .find(|n| n.name == name)
-                        .context("No grant for this binding")?;
-                    ensure!(
-                        bindings::field(&blocks, &name).is_none(),
-                        "Repeated binding"
-                    );
-                    Block::Number(number.clone())
-                }
                 "label" if attrs.is_empty() => {
                     let Some(Part::Text(text)) = f.0.next() else {
                         bail!("Expected a field label")
                     };
                     let number = Number::parse(clean(&text, 40)?, f.open("input")?, app, &blocks)?;
                     ensure!(
-                        !controls.iter().any(|n| n.name == number.name),
+                        !grants.iter().any(|g| g.name() == number.name),
                         "A local field cannot shadow a binding"
                     );
                     f.close("label")?;

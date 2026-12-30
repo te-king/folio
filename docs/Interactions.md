@@ -13,10 +13,14 @@ On Debian or Ubuntu, install `python3-gi gir1.2-gtk-3.0` for [Print Studio](../e
 
 | App-provided API | AT-SPI adapter |
 | --- | --- |
-| ![Booklet estimate with an app-specific paper calculation](../previews/print-interaction.png) | ![The same Copies slider through AT-SPI](../previews/atspi-interaction.png) |
-| The app supplies `copies` and the eight-sheets-per-copy calculation. | The adapter discovers a labelled slider and exposes it as `value1`. |
+| ![Typed Print Studio panel](../previews/print-interaction.png) | ![The same Copies slider through AT-SPI](../previews/atspi-interaction.png) |
+| The app supplies typed settings, selectable sections, the latest proof and a proof action. | The adapter discovers a labelled slider and exposes it as `value1`. |
 
 Increase Copies. The native slider stays at 12 until you select **Review changes** and then **Apply in app**. Try **Review undo** to put it back. This example never prints anything.
+
+With the app API, change the project, paper, double-sided setting and sections. Try **Create proof** with a draft of 13 copies. Review the proposed 104 sheets and choose **Run in app** to make a local proof, or cancel to leave the app untouched. The latest proof appears as a read-only collection. This action leaves the print settings alone.
+
+![Review of a proof with all five typed arguments](../previews/proof-review.png)
 
 All Folio options precede the first `--embed`. Each `--plugin N=...` is a separate grant to the first toplevel of the Nth launch, counting from 1. Pair different programs with different providers in one session.
 
@@ -46,7 +50,7 @@ The [AT-SPI adapter](../plugins/folio-atspi) targets the exact launched PID. Pro
 
 ## Implement a plugin
 
-Use [Print Studio](../examples/print-studio) as the smallest working example. It has no Folio dependency when launched normally. The [Python helper](../plugins/folio_plugin.py) manages revisions, review tokens, range checks and readback. Implement three methods.
+Use [Print Studio](../examples/print-studio) as the smallest working example. It has no Folio dependency when launched normally. The [Python helper](../plugins/folio_plugin.py) manages revisions, review tokens, range checks and readback. For settings edits implement three methods. For actions add the [two named action handlers](#named-actions).
 
 1. `read(pid)` returns a `Reading`. Include stable private identity such as the document, selection and object references. Return fresh data each time. Keep identifiers short and independent of private content.
 2. `preview(reading, values)` validates the complete proposal without making changes and returns a short user-facing note. Raise `Rejected` for an unsupported change.
@@ -64,7 +68,7 @@ Use `serve_glib(GLib, Session(provider))` on a GTK main loop or `serve(provider)
 
 Use one UTF-8 JSON object per line, up to 32 KiB including the newline. Flush after each reply. There is one outstanding request per connection. Echo `version` and the unsigned request `id`. Unknown fields, invalid replies, an unexpected message or an eight-second timeout close the channel. Keep errors recoverable with `{"op":"error","message":"Choose a range and refresh."}` as the reply body.
 
-Each adjacent pair below is one host request followed by the provider's reply. Identifiers are abbreviated for readability.
+This example uses the original integer controls. Each adjacent pair below is one host request followed by the provider's reply. Identifiers are abbreviated for readability.
 
 ```jsonl
 {"version":1,"id":1,"body":{"op":"inspect","pid":4250}}
@@ -78,18 +82,83 @@ Each adjacent pair below is one host request followed by the provider's reply. I
 * A snapshot needs `title` (48 characters), `context` (128) and an opaque `revision` (128). Text is nonempty, with no control or bidirectional override characters. A read-only snapshot may omit controls.
 * Supply up to eight controls. Unique names match `[a-z][a-z0-9_]{0,23}` and exclude `query`, `title` and `prefix`. Labels are at most 40 characters. Use integers from −1,000,000 to 1,000,000. Require `min < max` and positive `step`. Both current and maximum values must be reachable from `min` in whole steps.
 * Optional `facts` holds up to eight strings of 120 characters. Optional `metrics` holds up to four labelled calculations with 96-character ASCII expressions in the [local arithmetic language](HTML.md). Metric labels have the same limit as control labels. Folio evaluates them only for the default panel. No provider markup runs.
-* Recheck identity, revision, current values and restrictions during both preparation and application. `prepare` contains every control, including unchanged values. Issue a fresh opaque token of up to 128 characters, bound to those exact values and revision, with a note of up to 240 characters. Error messages have the same limit. Consume the token once and invalidate it on any intervening request. Cancellation in Folio drops the review and sends no apply request.
+* Recheck identity, revision, current values and restrictions during both preparation and application. `prepare` contains every writable input, including unchanged values. Issue a fresh opaque token of up to 128 characters, bound to those exact values and revision, with a note of up to 240 characters. Error messages have the same limit. Consume the token once and invalidate it on any intervening request. Cancellation in Folio drops the review and sends no apply request.
 * After a successful write, return a fresh revision, the same target and control definitions, and the actual resulting values. Folio compares the result with the proposal. It never retries an uncertain write automatically. When `reversible` is true on both snapshots, undo uses a new prepare, confirmation and apply with the previous values.
+
+## Typed interaction API
+
+The [example snapshot](../examples/interaction.json) is the data inside a `snapshot` reply, excluding the `op` tag. A provider grants a **schema** for one window and one revision. A property exposes one value, a collection supplies rows, and an action names a specific operation on zero or more declared inputs. [Rust types and validation](../crates/interaction/src/schema.rs) define the contract.
+
+### Properties
+
+```json
+{"type":"choice","name":"paper","label":"Paper","value":"A5","options":[{"id":"A5","label":"A5"},{"id":"A4","label":"A4"}]}
+```
+
+| Type | JSON value | Constraints |
+| --- | --- | --- |
+| `integer` | integer | `min`, `max` and positive `step`. Both bounds within ±1,000,000. Maximum and current value must be reachable from the minimum. |
+| `boolean` | `true` or `false` | Numeric 0 and 1 are rejected. |
+| `text` | string | Single line, `max_length` from 1 to 160 characters. Empty text is allowed. Whitespace-only, control and bidirectional override characters are rejected. |
+| `choice` | string ID | One of 1–8 `options` with unique IDs and labels. |
+
+Every property may set `readonly: true`. Folio displays its value and excludes it from edits and action inputs. The app and plugin must still enforce their own permissions.
+
+### Collections and selections
+
+```json
+{"name":"sections","label":"Sections","items":[{"id":"cover","label":"Cover"},{"id":"pages","label":"Pages"}],"selection":{"mode":"multiple","selected":["pages"]}}
+```
+
+Each collection contains up to 32 ordered items. Give each row a stable opaque `id` (up to 64 characters), `label` (60) and optional `detail` (100). IDs and labels must each be unique within a collection. Omit `selection` for a read-only list. `single` requires exactly one selected ID. `multiple` allows zero or more. Selections are arrays of distinct IDs in collection order. Unknown IDs and reordering are rejected. Row positions never travel back to the plugin.
+
+A normal `prepare` carries a complete `values` object with **all writable properties and selectable collections**. Folio fills omitted fields with their snapshot values. A change to the app, selection or collection membership during review invalidates the review. A successful settings write must return the reviewed values, the original selectable rows, the same schema and a fresh revision. Read-only results may update.
+
+### Named actions
+
+```json
+{"name":"proof","label":"Create proof","inputs":["copies","job","paper","duplex","sections"]}
+```
+
+An action takes exactly the referenced writable properties and selections. The provider can declare an empty input list. The action is independent of the settings write. For example, a draft for 13 copies can create a proof while Print Studio's Copies slider remains at 12.
+
+1. The user clicks the trusted action button. Folio sends `prepare_action`. The provider validates identity, revision, action, arguments and current state. Its `preview_action(reading, action, arguments)` returns an effect summary without changing the app.
+2. The provider sends `prepared` with a fresh single-use token scoped to that operation, revision and argument set. Folio shows the action label, every argument using its display label, and the summary. Closing this dialog sends no command.
+3. **Run in app** sends `apply_action` with the same action, revision and token. The provider must reject stale, reused or mismatched tokens. `commit_action(reading, action, arguments)` receives the previously reviewed arguments.
+4. Return `executed` with the action name, matching token and a nested snapshot with a fresh revision. That nested object has the [snapshot shape](../examples/interaction.json) without an `op`. Membership may change after an action. The target and schema must stay stable. Folio replaces the draft with the new snapshot. Refresh to discover a different schema.
+
+The first three messages of a proof request look like this.
+
+```jsonl
+{"version":1,"id":4,"body":{"op":"prepare_action","revision":"r1","action":"proof","arguments":{"copies":13,"job":"Field notes","paper":"A5","duplex":true,"sections":["cover","pages"]}}}
+{"version":1,"id":4,"body":{"op":"prepared","revision":"r1","token":"t2","note":"104 sheets. Creates a local proof."}}
+{"version":1,"id":5,"body":{"op":"apply_action","revision":"r1","action":"proof","token":"t2"}}
+```
+
+A receipt confirms what the trusted provider reports. Folio cannot independently verify arbitrary side effects. Named actions have no automatic undo or retry. Offer an explicit compensating action when needed. A lost connection during a write requires checking the app.
+
+### Compatibility and limits
+
+Wire version 1 keeps the original integer-only `controls` array as an alias for `properties`. Existing providers can keep sending that shape, and receive the original `inspect`, `prepare` and `apply` requests. Use one array or the other. A provider opts into the new action operations by advertising `actions`. There is no automatic upgrade of an old host.
+
+Names are unique across all grants and match `[a-z][a-z0-9_]{0,23}`, excluding `query`, `title` and `prefix`. Display labels are unique and at most 40 characters. Each snapshot allows up to eight properties, four collections, four actions and four metrics, with at most 16 total. The 32 KiB limit applies to the complete envelope. Page or filter larger datasets inside the app.
 
 ### Generated panels
 
-With `--model` enabled, inspect a window first and then ask for a new layout, for example “Use the copies input to show how many pages I need at 32 pages per copy.” The model gets the validated binding names, the current panel definition and the user's request. The default definition contains names only. Provider values, labels, facts, metrics, review tokens and private identity are kept out of that definition. Content you type yourself is part of the request.
+A model can arrange the granted elements in a fragment like [proof.html](../examples/proof.html).
 
 ```html
-<aside aria-label="Page estimate">
+<aside aria-label="Booklet proof">
+  <input data-bind="job">
+  <input data-bind="paper">
+  <input data-bind="duplex">
   <input data-bind="copies">
-  <output data-calc="copies * 32">Pages</output>
+  <ol data-bind="sections"></ol>
+  <button data-invoke="proof"></button>
+  <ol data-bind="proofs"></ol>
 </aside>
 ```
 
-Folio validates this against the current window's grant. Accepting the layout changes only the popup. An app write still requires a separate host review showing the original and proposed values. Omitting all bindings removes the panel's app controls. Open **App controls** again to start over.
+With `--model` enabled, inspect Print Studio first. Ask for a panel that puts project and paper first, with the proof action after its inputs. Only keys, widget kinds, argument names, the previous panel definition and the user request go into the model prompt. Folio keeps actual values, options, row IDs, contents, provider labels, facts, review notes and tokens local. Information you put in your own prompt is part of the request.
+
+Each grant may be referenced once. Declare every required input before the corresponding action button. The host supplies the widgets, button caption and argument values. Additional attributes, literal items, button contents, hidden arguments and arbitrary commands are rejected. Calculations can reference earlier writable integer inputs. Accepting a model panel never runs an action. An omitted field loses its draft. A panel with no grant references loses the binding. Open **App controls** again to start over.

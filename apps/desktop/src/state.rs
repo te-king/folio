@@ -1,5 +1,5 @@
 pub mod interaction;
-use interaction::{Binding, Job, Plugin, Proposal, Registrations};
+use interaction::{Binding, ChangeMode, Job, Plugin, Proposal, Registrations};
 mod presentation;
 pub use presentation::{Anchor, Presentation};
 mod actions;
@@ -72,6 +72,12 @@ impl Layer {
     }
 }
 pub enum Dialog {
+    Property {
+        name: String,
+        label: String,
+        value: String,
+        max_length: usize,
+    },
     Waiting(u64, Job),
     Proposal(Proposal),
     Closed,
@@ -309,15 +315,7 @@ impl Desktop {
         self.revision += 1;
         self.pending = Some((app, id));
         let guide = match self.binding(app) {
-            Some(binding) if !binding.snapshot.controls.is_empty() => {
-                let names = binding
-                    .snapshot
-                    .controls
-                    .iter()
-                    .map(|c| c.name.as_str())
-                    .collect::<Vec<_>>();
-                folio_html::Instructions::for_bindings(&names)
-            }
+            Some(binding) => folio_html::Instructions::for_grants(&binding.grants()),
             _ => app.capabilities().instructions(),
         };
         std::thread::spawn(move || {
@@ -386,7 +384,11 @@ impl Desktop {
         let target = app.owner();
         match action {
             A::Inspect => self.inspect(app)?,
-            A::Preview(undo) => self.prepare_change(app, undo)?,
+            A::Preview(mode) => self.prepare_change(app, mode)?,
+            A::EditProperty(name, edit) => self.edit_property(app, &name, edit)?,
+            A::OpenProperty(name) => self.open_property(app, name)?,
+            A::SaveProperty => self.save_property(app, value)?,
+
             A::Confirm => self.apply_change(app)?,
             A::Place(mode) => self.place_panel(app, mode)?,
             A::CycleAnchor => {

@@ -47,6 +47,9 @@ fn matches_panel(app: App, p: &folio_html::Panel, expected: &Panel) -> bool {
     for block in &p.blocks {
         match block {
             Block::Paragraph(_)
+            | Block::Property(_)
+            | Block::Collection(_)
+            | Block::Invoke(_)
             | Block::Number(_)
             | Block::BoundList(..)
             | Block::Conditional(..)

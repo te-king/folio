@@ -1,0 +1,26 @@
+{
+  "title": "Print settings",
+  "context": "Booklet · Print Studio",
+  "revision": "r1",
+  "properties": [
+    {"name":"copies","label":"Copies","type":"integer","min":1,"max":100,"step":1,"value":12},
+    {"name":"job","label":"Project","type":"text","max_length":40,"value":"Field notes"},
+    {"name":"paper","label":"Paper","type":"choice","value":"A5","options":[
+      {"id":"A5","label":"A5"},
+      {"id":"A4","label":"A4"}
+    ]},
+    {"name":"duplex","label":"Double-sided","type":"boolean","value":true}
+  ],
+  "collections": [
+    {
+      "name":"sections","label":"Sections",
+      "items":[{"id":"cover","label":"Cover"},{"id":"pages","label":"Pages"}],
+      "selection":{"mode":"multiple","selected":["cover","pages"]}
+    },
+    {"name":"proofs","label":"Latest proof","items":[]}
+  ],
+  "actions": [
+    {"name":"proof","label":"Create proof","inputs":["copies","job","paper","duplex","sections"]}
+  ],
+  "reversible": true
+}

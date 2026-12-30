@@ -55,7 +55,7 @@ See the [phone layout](previews/rename-mobile.png), [standalone forecast](previe
 
 ## Connect native app controls
 
-An app can implement the [interaction API](docs/Interactions.md) directly or use an adapter. Each launch opts in separately. The same popup handles inspection, local calculations, review, apply and reviewed undo. Only launch trusted plugins. They run with your user permissions.
+An app can implement the [interaction API](docs/Interactions.md) directly or use an adapter. Each launch opts in separately. A popup can combine integer, boolean, text and choice fields with collections, selections and named actions. Folio reviews each write and supports undo for reversible settings edits. Only launch trusted plugins. They run with your user permissions.
 
 ```sh
 # GTK app with its own integration
@@ -67,6 +67,8 @@ cargo run --locked -p folio-desktop -- --plugin 1=./plugins/folio-atspi --inspec
 # Unsaved Calc example using LibreOffice UNO
 cargo run --locked -p folio-desktop -- --plugin 1=app --inspect 1 --embed ./plugins/folio-calc
 ```
+
+In Print Studio, try **Create proof** after changing Copies to 13. Review the exact settings and choose **Run in app**. The app records an in-memory proof without sending a print job or updating its settings. [See the typed popup](previews/print-interaction.png) and [review dialog](previews/proof-review.png).
 
 See [dependencies, protocol and examples](docs/Interactions.md). Omit `--inspect 1` to open the popup later from **Ask Folio → App controls**. Use **Refresh** after changing the selection. **Apply in app** modifies the live application. Save spreadsheets in Calc before exiting Folio.
 

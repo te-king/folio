@@ -8,7 +8,10 @@ use folio_wayland::WindowId as Guest;
 #[derive(Debug)]
 pub enum Action {
     Inspect,
-    Preview(bool),
+    Preview(ChangeMode),
+    EditProperty(String, interaction::Edit),
+    OpenProperty(String),
+    SaveProperty,
     Confirm,
     Cancel,
     Show(App),
@@ -96,8 +99,15 @@ impl Action {
             ["close"] => Close,
             ["ask"] => Ask,
             ["inspect"] if matches!(app, App::Guest(_)) => Inspect,
-            ["preview-change"] => Preview(false),
-            ["restore-change"] => Preview(true),
+            ["preview-change"] => Preview(ChangeMode::Edit),
+            ["restore-change"] => Preview(ChangeMode::Undo),
+            ["invoke", name] => Preview(ChangeMode::Action((*name).into())),
+            ["toggle", name] => EditProperty((*name).into(), interaction::Edit::Toggle),
+            ["pick", name, index] => {
+                EditProperty((*name).into(), interaction::Edit::Pick(index.parse()?))
+            }
+            ["edit-property", name] => OpenProperty((*name).into()),
+            ["save-property"] => SaveProperty,
             ["confirm-change"] => Confirm,
             ["inline"] => Place(Presentation::Inline),
             ["popup"] => Place(Presentation::Popup),
@@ -183,8 +193,9 @@ impl Action {
 impl Dialog {
     pub fn allows(&self, command: &Action) -> bool {
         use Action::*;
-        (matches!(command, Cancel) && !matches!(self, Self::Waiting(_, Job::Apply { .. })))
+        (matches!(command, Cancel) && !matches!(self, Self::Waiting(_, Job::Apply(_))))
             || match self {
+                Self::Property { .. } => matches!(command, SaveProperty),
                 Self::Search => matches!(command, Filter),
                 Self::Ask => matches!(command, Generate | Preset(_) | Inspect),
                 Self::Waiting(..) => false,

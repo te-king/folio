@@ -13,14 +13,16 @@ pub struct Number {
     pub step: i64,
     pub initial: i64,
 }
+pub(super) fn valid_name(n: &str) -> bool {
+    (1..=24).contains(&n.len())
+        && n.as_bytes()[0].is_ascii_lowercase()
+        && n.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && !matches!(n, "prefix" | "title" | "query")
+}
 impl Number {
     pub fn valid(&self) -> bool {
-        let n = &self.name;
-        (1..=24).contains(&n.len())
-            && n.as_bytes()[0].is_ascii_lowercase()
-            && n.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-            && !matches!(n.as_str(), "prefix" | "title" | "query")
+        valid_name(&self.name)
             && !self.label.trim().is_empty()
             && self.label.chars().count() <= 40
             && !self.label.chars().any(char::is_control)

@@ -34,7 +34,10 @@ fn exercise(program: &str, plugin: &str, key: &str, initial: i64) -> Result<()> 
     c.click("[data-action=inspect]");
     wait_for_provider(&mut c);
     assert!(c.state.popup(owner));
-    let value = |c: &Client| c.state.binding(owner).unwrap().snapshot.values()[key];
+    let value = |c: &Client| match c.state.binding(owner).unwrap().snapshot.values()[key] {
+        folio_interaction::Value::Integer(n) => n,
+        _ => panic!("expected number"),
+    };
     assert_eq!(value(&c), initial);
     assert!(c.state.command(owner, "confirm-change", "").is_err());
     c.click(&format!("[data-action='increase:{key}']"));
@@ -118,5 +121,112 @@ Gtk.main()"#;
         client: 0,
         number: 1
     })));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires GTK3 and PyGObject"]
+fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
+    use crate::state::interaction::ChangeMode;
+    use folio_interaction::Value;
+    let mut c = client(Mode::Calendar, 1400, 1050);
+    c.state.windows.launch(["Print Studio".into()], false);
+    c.state.registrations = Registrations::parse(vec!["1=app".into()], None, 1)?;
+    c.update();
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/print-studio");
+    c.embed(&[&[program.into()]])?;
+    c.session.as_ref().unwrap().snapshot()?;
+    c.read_guest();
+    c.dom.resolve_at_time_origin();
+    let app = App::Guest(FIRST);
+    c.click(".ask");
+    c.click("[data-action=inspect]");
+    wait_for_provider(&mut c);
+    let original = c.state.binding(app).unwrap().snapshot.values();
+    assert!(c.state.panel_command(app, "toggle:copies", "").is_err());
+    assert!(c.state.panel_command(app, "pick:paper:4", "").is_err());
+    assert!(c.state.panel_command(app, "invoke:print", "").is_err());
+    c.click("[data-action='edit-property:job']");
+    assert!(matches!(c.state.dialog, Some(Dialog::Property { .. })));
+    c.click("#editor");
+    c.send(UiEventData::Paste("Local".into()));
+    c.click("[data-action=save-property]");
+    assert!(c.state.dialog.is_none());
+    c.click("[data-action='toggle:duplex']");
+    c.click("[data-action='pick:paper:1']");
+    c.click("[data-action='pick:sections:0']");
+    c.click("[data-action='increase:copies']");
+    let binding = c.state.binding(app).unwrap();
+    let proposed = binding.proposed(c.state.layer(app).unwrap());
+    assert_eq!(proposed["paper"], Value::Text("A4".into()));
+    assert_eq!(proposed["duplex"], Value::Boolean(false));
+    assert_eq!(proposed["sections"], Value::Selection(vec!["pages".into()]));
+    assert_eq!(proposed["copies"], Value::Integer(13));
+    assert!(matches!(&proposed["job"],Value::Text(t) if t.contains("Local")));
+    assert_eq!(binding.snapshot.values(), original);
+    c.click("[data-action=preview-change]");
+    wait_for_provider(&mut c);
+    c.click("[data-action=confirm-change]");
+    wait_for_provider(&mut c);
+    assert_eq!(c.state.binding(app).unwrap().snapshot.values(), proposed);
+    c.click("[data-action=restore-change]");
+    wait_for_provider(&mut c);
+    c.click("[data-action=confirm-change]");
+    wait_for_provider(&mut c);
+    assert_eq!(c.state.binding(app).unwrap().snapshot.values(), original);
+    c.click("[data-action='increase:copies']");
+    c.click("[data-action='invoke:proof']");
+    wait_for_provider(&mut c);
+    let Some(Dialog::Proposal(p)) = &c.state.dialog else {
+        panic!("Missing proposal")
+    };
+    assert!(matches!(&p.change.mode,ChangeMode::Action(name) if name=="proof"));
+    assert_eq!(p.change.values["copies"], Value::Integer(13));
+    assert!(p.note.contains("104 sheets"));
+    if let Some(path) = std::env::var_os("FOLIO_PROOF_PREVIEW") {
+        // Provider responses and Wayland redraws travel independently.
+        // Drain any pending repaints before capturing the reviewed draft.
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < deadline {
+            c.read_guest();
+            if !c
+                .session
+                .as_ref()
+                .unwrap()
+                .display
+                .wait_for_updates(Duration::from_millis(80))
+            {
+                break;
+            }
+        }
+        image::save_buffer_with_format(
+            path,
+            &render(&mut c.dom, 1400, 1050),
+            1400,
+            1050,
+            image::ColorType::Rgba8,
+            image::ImageFormat::Png,
+        )?;
+    }
+    c.click("[data-action=cancel]");
+    c.click("[data-action=inspect]");
+    wait_for_provider(&mut c);
+    assert!(
+        c.state.binding(app).unwrap().snapshot.collections[1]
+            .items
+            .is_empty()
+    );
+    c.click("[data-action='increase:copies']");
+    c.click("[data-action='invoke:proof']");
+    wait_for_provider(&mut c);
+    c.click("[data-action=confirm-change]");
+    wait_for_provider(&mut c);
+    let binding = c.state.binding(app).unwrap();
+    assert_eq!(binding.snapshot.values(), original);
+    assert!(binding.undo.is_none());
+    let proof = &binding.snapshot.collections[1].items[0];
+    assert_eq!(proof.label, "1 · Field notes");
+    assert!(proof.detail.as_ref().unwrap().contains("104 sheets"));
+    assert!(c.state.command(app, "confirm-change", "").is_err());
     Ok(())
 }

@@ -1,4 +1,6 @@
+mod interaction;
 use super::*;
+use crate::state::interaction::ChangeMode;
 use folio_files::storage::Kind;
 use folio_html::{Block, Feed};
 fn rows(s: &Desktop, app: App, feed: Feed, limit: usize) -> (usize, Vec<(String, String, String)>) {
@@ -79,6 +81,7 @@ pub struct PanelView {
 #[derive(PartialEq)]
 pub enum PanelBlock {
     Heading(String, Presentation, bool),
+    Widget(interaction::Widget),
     Context(String, Vec<String>),
     Interaction {
         changed: bool,
@@ -117,6 +120,7 @@ pub enum PanelBlock {
 impl PanelBlock {
     pub fn html(&self) -> Markup {
         match self {
+            Self::Widget(widget) => widget.html(),
             Self::Context(context, facts) => html! {div.provider{
                 strong{(context)}
                 @for fact in facts{small{(fact)}}
@@ -256,6 +260,16 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
     let count = |feed| rows(s, app, feed, 0).0;
     for block in &p.blocks {
         let rendered = match block {
+            Block::Property(key) | Block::Collection(key) | Block::Invoke(key) => {
+                let Some(widget) = layer
+                    .binding
+                    .as_ref()
+                    .and_then(|b| interaction::Widget::resolve(b, key))
+                else {
+                    continue;
+                };
+                PanelBlock::Widget(widget)
+            }
             Block::Number(n) => PanelBlock::Number {
                 label: n.label.clone(),
                 name: n.name.clone(),
@@ -372,7 +386,8 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                 strong{
                     @match dialog{
                         Dialog::Waiting(..)=>{"App controls"}
-                        Dialog::Proposal(p)=>{(if p.restoring{"Review undo"}else{"Review changes"})}
+                        Dialog::Proposal(p)=>{(match p.change.mode{ChangeMode::Undo=>"Review undo",ChangeMode::Action(_)=>"Review action",ChangeMode::Edit=>"Review changes"})}
+                        Dialog::Property{label,..}=>{(label)}
                         Dialog::Closed=>{"Window closed"}
                         Dialog::Ask=>{"Ask Folio"}
                         Dialog::Search=>{"Search " (if cal{"Calendar"}else{"Files"})}
@@ -383,27 +398,25 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         Dialog::Review(_,_)=>{"Review suggestion"}
                     }
                 }
-                @if !matches!(dialog,Dialog::Waiting(_,crate::state::interaction::Job::Apply{..})){
+                @if !matches!(dialog,Dialog::Waiting(_,crate::state::interaction::Job::Apply(_))){
                     button data-action="cancel" aria-label="Cancel"{(dark("close"))}
                 }
             }
             @match dialog{
                 Dialog::Waiting(_,job)=>p{(match job{
                     crate::state::interaction::Job::Inspect=>"Reading this window…",
-                    crate::state::interaction::Job::Prepare{..}=>"Checking the selection…",
-                    crate::state::interaction::Job::Apply{..}=>"Applying reviewed changes…",
+                    crate::state::interaction::Job::Prepare(_)=>"Checking the selection…",
+                    crate::state::interaction::Job::Apply(_)=>"Applying reviewed changes…",
                 })},
                 Dialog::Proposal(proposal)=>@if let Some(binding)=s.binding(s.context){
                     @if let App::Guest(id) = s.context {
                         small{"Application · "(s.windows.names[&id])}
                     }
-                    strong{(binding.snapshot.title)" · "(binding.snapshot.context)}
-                    @for c in &binding.snapshot.controls{
-                        @if let Some(value)=proposal.values.get(&c.name) && *value!=c.value{
-                            p{(c.label)"  "(c.value)" → "strong{(value)}}
-                    }}
-                    p{(proposal.note)}
-                    button.primary data-action="confirm-change"{(if proposal.restoring{"Undo in app"}else{"Apply in app"})}
+                    (interaction::review(&binding.snapshot,proposal))
+                }
+                Dialog::Property{value,max_length,..}=>{
+                    p{"Up to "(max_length)" characters. This changes the draft."}
+                    (editor(value,"Enter text","save-property","Update draft"))
                 }
                 Dialog::Closed=>{p{"This request ended when its window closed."}}
                 Dialog::Ask=>{
