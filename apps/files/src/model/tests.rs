@@ -31,7 +31,7 @@ fn bounded_feeds_match_a_full_stable_sort() -> Result<()> {
                 .iter()
                 .enumerate()
                 .filter(|(_, e)| {
-                    feed.accepts(e) && e.name.to_lowercase().contains(&query.to_lowercase())
+                    e.matches_feed(feed) && e.name.to_lowercase().contains(&query.to_lowercase())
                 })
                 .map(|(id, _)| id)
                 .collect();

@@ -11,13 +11,13 @@ pub const MAX_LIST_ROWS: u32 = 10;
 pub struct Panel<F, I> {
     pub owner: String,
     pub title: String,
-    pub(crate) children: Vec<Element<F>>,
-    pub(crate) controls: Vec<Control<I>>,
-    pub(crate) requests: Vec<(F, usize)>,
-    pub(crate) forms: Vec<I>,
+    pub children: Vec<Element<F>>,
+    pub controls: Vec<Control<I>>,
+    pub requests: Vec<(F, usize)>,
+    pub forms: Vec<I>,
 }
 #[derive(Debug, PartialEq)]
-pub(crate) struct Element<F> {
+pub struct Element<F> {
     pub key: Identity,
     pub widget: Widget<F>,
     pub basis: Option<u16>,
@@ -25,7 +25,7 @@ pub(crate) struct Element<F> {
 }
 
 #[derive(Debug, PartialEq)]
-pub(crate) enum Widget<F> {
+pub enum Widget<F> {
     Group {
         row: bool,
         gap: u32,
@@ -47,30 +47,30 @@ pub(crate) enum Widget<F> {
     Control(usize),
 }
 #[derive(Debug, PartialEq, Clone, PartialOrd, Ord, Eq, Hash)]
-pub(crate) struct Identity {
+pub struct Identity {
     pub owner: String,
     pub id: String,
 }
 #[derive(Debug, PartialEq)]
-pub(crate) struct Control<I> {
+pub struct Control<I> {
     pub key: Identity,
     pub label: String,
     pub form: Option<usize>,
     pub kind: Kind<I>,
 }
 #[derive(Debug, PartialEq)]
-pub(crate) enum Kind<I> {
+pub enum Kind<I> {
     Field { name: String, field: Field },
     Button { action: Action<I>, primary: bool },
 }
 #[derive(Debug, PartialEq)]
-pub(crate) enum Action<I> {
+pub enum Action<I> {
     Submit,
     Reset,
     Invoke(I),
 }
 #[derive(Debug, PartialEq)]
-pub(crate) enum Field {
+pub enum Field {
     Input { placeholder: String, required: bool },
     Choice(Vec<String>),
     Toggle(bool),
@@ -402,7 +402,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
 }
 
 // Plan requests once at validation. Redraws only fetch current data.
-pub(crate) fn feed_requests<F: Copy + Eq>(children: &[Element<F>]) -> Vec<(F, usize)> {
+pub fn feed_requests<F: Copy + Eq>(children: &[Element<F>]) -> Vec<(F, usize)> {
     fn requests<F: Copy + Eq>(children: &[Element<F>], out: &mut Vec<(F, usize)>) {
         for child in children {
             let (key, limit) = match &child.widget {

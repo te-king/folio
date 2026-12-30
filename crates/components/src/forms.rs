@@ -1,5 +1,5 @@
 //! Local form drafts outlive a layout pass. Values are never evaluated as FIS.
-use crate::{Interface, Schema, widgets::*};
+use crate::{Answer, Interface, Invocation, Schema, Values, widgets::*};
 use anyhow::{Context, Result, bail, ensure};
 use folio_ui::{Edit, TextEditor};
 mod access;
@@ -126,36 +126,6 @@ pub enum Target {
     Scroll(i32),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Answer {
-    Text(String),
-    Choice(String),
-    Toggle(bool),
-}
-pub type Values = BTreeMap<String, Answer>;
-#[derive(Debug, PartialEq)]
-pub struct Invocation<I> {
-    pub action: I,
-    pub values: Values,
-}
-impl<I> Invocation<I> {
-    pub fn text(&self, name: &str) -> &str {
-        match self.values.get(name) {
-            Some(Answer::Text(s)) => s.trim(),
-            _ => "",
-        }
-    }
-    pub fn choice(&self, name: &str) -> Option<&str> {
-        match self.values.get(name) {
-            Some(Answer::Choice(s)) => Some(s),
-            _ => None,
-        }
-    }
-    pub fn checked(&self, name: &str) -> bool {
-        matches!(self.values.get(name), Some(Answer::Toggle(true)))
-    }
-}
-
 #[derive(Default)]
 pub struct FormState {
     access: access::Nodes,
@@ -271,36 +241,18 @@ impl FormState {
         }))
     }
 }
-impl<I> Control<I> {
-    fn options(&self) -> Option<&[String]> {
-        match &self.kind {
-            Kind::Field {
-                field: Field::Choice(values),
-                ..
-            } => Some(values),
-            _ => None,
-        }
-    }
-
-    fn accepts(&self, value: &Answer) -> bool {
-        let Kind::Field { field, .. } = &self.kind else {
-            return false;
-        };
-        match (field, value) {
-            (Field::Choice(opts), Answer::Choice(v)) => opts.contains(v),
-            (Field::Input { .. }, Answer::Text(_)) | (Field::Toggle(_), Answer::Toggle(_)) => true,
-            _ => false,
-        }
-    }
-}
-
 impl<S: Schema> Interface<S> {
     pub fn answer(&self, id: &str) -> Option<Answer> {
-        let panel = self.layout.panel.as_ref()?;
+        let panel = self.runtime.layout.panel.as_ref()?;
         self.forms.value(&panel.controls[panel.control(id)?])
     }
     pub fn activate(&mut self, target: Target) -> Result<Option<Invocation<S::Intent>>> {
-        let panel = self.layout.panel.as_ref().context("panel dismissed")?;
+        let panel = self
+            .runtime
+            .layout
+            .panel
+            .as_ref()
+            .context("panel dismissed")?;
         let state = &mut self.forms;
         let index = match target {
             Target::Scroll(n) => {
@@ -365,7 +317,7 @@ impl<S: Schema> Interface<S> {
                     .is_some_and(|p| !p.controls.is_empty()))
     }
     pub fn form_edit(&mut self, edit: Edit) {
-        let Some(panel) = &self.layout.panel else {
+        let Some(panel) = &self.runtime.layout.panel else {
             return;
         };
         let state = &mut self.forms;
@@ -385,7 +337,12 @@ impl<S: Schema> Interface<S> {
     }
     pub fn form_key(&mut self, k: &Key) -> Result<Option<Invocation<S::Intent>>> {
         use NamedKey::*;
-        let panel = self.layout.panel.as_ref().context("panel dismissed")?;
+        let panel = self
+            .runtime
+            .layout
+            .panel
+            .as_ref()
+            .context("panel dismissed")?;
         let state = &mut self.forms;
         let current = panel.controls.iter().position(|c| state.focused(c));
         if state.editor.composing() {

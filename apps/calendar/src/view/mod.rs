@@ -17,9 +17,10 @@ pub fn draw(app: &mut CalendarApp, c: &mut Canvas, w: f64, h: f64) {
         hits: &mut app.hits,
     };
 
-    let layout = &app.ui.layout;
+    let (runtime, forms, panel_layout) = app.ui.render_parts();
+    let layout = &runtime.layout;
     let data = &app.data;
-    let focus = app.ui.has("focus");
+    let focus = runtime.has("focus");
     let frame = Frame::paint(
         &mut u,
         w,
@@ -56,9 +57,9 @@ pub fn draw(app: &mut CalendarApp, c: &mut Canvas, w: f64, h: f64) {
             stacked,
             overlay::PanelState {
                 page: &mut app.page,
-                compact: app.ui.has("compact"),
-                forms: &mut app.ui.forms,
-                layout: &mut app.ui.panel_layout,
+                compact: runtime.has("compact"),
+                forms,
+                layout: panel_layout,
                 data,
             },
         );

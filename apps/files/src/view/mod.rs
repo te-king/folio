@@ -158,7 +158,8 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
 pub fn paint(app: &mut Files, c: &mut Canvas, w: f64, h: f64) {
     let mut hits = std::mem::take(&mut app.hits);
     let mut u = Ui { c, hits: &mut hits };
-    let layout = &app.ui.layout;
+    let (runtime, forms, panel_layout) = app.ui.render_parts();
+    let layout = &runtime.layout;
     let d = &app.data;
     let frame = Frame::paint(
         &mut u,
@@ -183,10 +184,10 @@ pub fn paint(app: &mut Files, c: &mut Canvas, w: f64, h: f64) {
             stacked,
             p,
             PanelControls {
-                compact: (p.owner == "images").then_some((app.ui.has("compact"), Action::Compact)),
+                compact: (p.owner == "images").then_some((runtime.has("compact"), Action::Compact)),
                 dismiss: Action::Dismiss,
-                forms: &mut app.ui.forms,
-                layout: &mut app.ui.panel_layout,
+                forms,
+                layout: panel_layout,
                 target: Action::Control,
                 page: &mut app.panel_page,
                 turn: Action::Page,

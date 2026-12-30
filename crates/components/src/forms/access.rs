@@ -140,14 +140,16 @@ impl FormState {
 
 impl<S: Schema> Interface<S> {
     pub(crate) fn form_target(&self, id: NodeId) -> Option<Target> {
-        self.forms.access.target(self.layout.panel.as_ref()?, id)
+        self.forms
+            .access
+            .target(self.runtime.layout.panel.as_ref()?, id)
     }
     pub(crate) fn form_access(
         &mut self,
         target: Target,
         request: &ActionRequest,
     ) -> Result<Option<Invocation<S::Intent>>> {
-        let Some(panel) = self.layout.panel.as_ref() else {
+        let Some(panel) = self.runtime.layout.panel.as_ref() else {
             return Ok(None);
         };
         let index = match target {

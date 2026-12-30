@@ -2,7 +2,7 @@
 //! property validation and transaction boundary are common to all clients.
 use crate::{Fields, Panel};
 use anyhow::{Context, Result, bail, ensure};
-use folio_fis::{Node, Sheet, Tree, Value};
+use folio_fis::{Node, Tree, Value};
 
 /// Consumers can downcast validation failures without parsing display text.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -42,7 +42,7 @@ impl SchemaError {
 
 pub trait Schema: Sized {
     type Tool;
-    type Intent: Copy;
+    type Intent: Copy + Eq;
     fn intent(name: &str, form: Option<&Fields>) -> Result<Self::Intent>;
     type Sidebar;
     type Body;
@@ -138,7 +138,7 @@ pub(crate) fn label(n: &Node, k: &str) -> Result<String> {
     Ok(s.clone())
 }
 
-fn compile<S: Schema>(tree: &Tree) -> Result<Layout<S>> {
+pub(crate) fn compile<S: Schema>(tree: &Tree) -> Result<Layout<S>> {
     // Tree::resolve guarantees one root and parent-before-child ordering.
     let window = tree.nodes().next().context("missing window")?;
     ensure!(window.kind == "window", "expected window");
@@ -179,6 +179,7 @@ fn compile<S: Schema>(tree: &Tree) -> Result<Layout<S>> {
     let nav = single(window, "sidebar")?;
     children(nav, &[])?;
     let row = single(window, "row")?;
+    ensure!(row.id == "workspace", "expected row#workspace");
     properties(row, &["surface"], &[])?;
     ensure!(
         row.props["surface"] == Value::Name("paper".into()),
@@ -186,6 +187,7 @@ fn compile<S: Schema>(tree: &Tree) -> Result<Layout<S>> {
     );
     children(row, &[S::CONTENT, "panel"])?;
     let body = single(row, S::CONTENT)?;
+    ensure!(body.id == "grid", "expected {}#grid", S::CONTENT);
     children(body, &[])?;
     let mut panel = None;
     for p in tree.children(&row.id).filter(|n| n.kind == "panel") {
@@ -200,84 +202,4 @@ fn compile<S: Schema>(tree: &Tree) -> Result<Layout<S>> {
         body: S::body(body)?,
         panel,
     })
-}
-
-/// The old layout and its revision survive any failed parse or validation.
-pub struct Interface<S: Schema> {
-    pub revision: u64,
-    pub forms: crate::FormState,
-    pub panel_layout: crate::chrome::PanelLayout,
-    sheet: Sheet,
-    pub layout: Layout<S>,
-}
-impl<S: Schema> Interface<S> {
-    pub fn new(base: &str) -> Result<Self> {
-        let sheet = Sheet::new(base)?;
-        Ok(Self {
-            revision: 0,
-            forms: Default::default(),
-            panel_layout: Default::default(),
-            layout: compile(&sheet.tree)?,
-            sheet,
-        })
-    }
-    pub fn apply(&mut self, patch: &str) -> Result<()> {
-        self.transaction(&[patch])
-    }
-    pub fn transaction(&mut self, patches: &[&str]) -> Result<()> {
-        if patches.is_empty() {
-            return Ok(());
-        }
-        // Track uninterrupted layer lifetimes even when a transaction
-        // drops and reintroduces the same layer name.
-        let mut retained: std::collections::BTreeSet<_> =
-            self.sheet.names().map(str::to_owned).collect();
-        let mut sheet = self.sheet.clone();
-        for source in patches {
-            sheet = sheet.with(source)?;
-            retained.retain(|name| sheet.names().any(|live| live == name));
-        }
-        let layout = compile(&sheet.tree)?;
-        self.panel_layout
-            .committed(self.layout.panel.as_ref(), layout.panel.as_ref(), &retained);
-        self.forms.reconcile(layout.panel.as_ref(), &retained);
-        self.sheet = sheet;
-        self.layout = layout;
-        self.revision += 1;
-        Ok(())
-    }
-    pub fn has(&self, name: &str) -> bool {
-        self.sheet.names().any(|s| s == name)
-    }
-    pub fn layers(&self) -> String {
-        self.sheet.names().collect::<Vec<_>>().join(" → ")
-    }
-    /// Swap a panel and its optional built-in modifier in one transaction.
-    /// A user-created dependent layer prevents the swap until removed.
-    pub fn panel(
-        &mut self,
-        target: Option<(&str, &str)>,
-        modifier: Option<(&str, &str)>,
-    ) -> Result<()> {
-        let current = self.layout.panel.as_ref().map(|p| p.owner.as_str());
-        let mut steps = Vec::new();
-        let (undo, drop);
-        if let Some(owner) = current {
-            if let Some((parent, name)) = modifier
-                && owner == parent
-                && self.has(name)
-            {
-                undo = format!("@drop {name};");
-                steps.push(undo.as_str());
-            }
-            drop = format!("@drop {owner};");
-            steps.push(drop.as_str());
-        }
-        if let Some((name, patch)) = target
-            && current != Some(name)
-        {
-            steps.push(patch);
-        }
-        self.transaction(&steps)
-    }
 }

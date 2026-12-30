@@ -209,7 +209,7 @@ pub(super) fn collection(
             line,
         );
         let selected = d.selection == Some(id);
-        let marked = highlight.is_some_and(|h| h.accepts(e));
+        let marked = highlight.is_some_and(|h| e.matches_feed(h));
         let inner = inset(b, if grid && line > 100. { 4. } else { 1. });
         let rad = if grid { 14. } else { 7. };
         if selected || marked {

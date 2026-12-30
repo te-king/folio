@@ -1,13 +1,15 @@
 //! FIS desktop components shared by native Folio clients.
-mod schema;
-pub use schema::*;
+mod interface;
+use folio_runtime::widgets;
+pub use folio_runtime::{
+    Answer, Fields, Invocation, Layout, MAX_LIST_ROWS, Panel, Schema, SchemaError, Type, Values,
+};
+pub use interface::Interface;
 pub mod agent;
 pub mod chrome;
 mod launch;
 pub use launch::{Launch, Preset};
-mod widgets;
-pub use widgets::{Fields, MAX_LIST_ROWS, Panel, Type};
 mod forms;
-pub use forms::{Answer, FormState, Invocation, Target, Values};
+pub use forms::{FormState, Target};
 mod input;
 pub use input::{HitMap, InputScope, Route};

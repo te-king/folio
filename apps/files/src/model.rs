@@ -1,8 +1,6 @@
-use crate::{
-    sheet::{Feed, Place, View},
-    storage::{Entry, Kind, Source, display},
-};
+use crate::storage::{Entry, Kind, Source, display};
 use anyhow::{Context, Result};
+use folio_files_profile::{Feed, Place, View};
 use std::{
     cell::OnceCell,
     cmp::Reverse,
@@ -261,13 +259,13 @@ impl Browser {
         }
     }
 }
-impl Feed {
-    pub fn accepts(self, e: &Entry) -> bool {
-        match self {
-            Self::Entries => true,
-            Self::Largest => e.kind != Kind::Folder,
-            Self::Images => e.kind == Kind::Image,
-            Self::Folders => e.kind == Kind::Folder,
+impl Entry {
+    pub fn matches_feed(&self, feed: Feed) -> bool {
+        match feed {
+            Feed::Entries => true,
+            Feed::Largest => self.kind != Kind::Folder,
+            Feed::Images => self.kind == Kind::Image,
+            Feed::Folders => self.kind == Kind::Folder,
         }
     }
 }

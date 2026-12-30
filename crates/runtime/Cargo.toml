@@ -1,0 +1,10 @@
+[package]
+name = "folio-runtime"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+folio-fis.workspace = true
+thiserror.workspace = true

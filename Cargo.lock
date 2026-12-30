@@ -1035,10 +1035,19 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "folio-calendar-profile",
  "folio-components",
- "folio-fis",
  "folio-ui",
  "jiff",
+]
+
+[[package]]
+name = "folio-calendar-profile"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "folio-fis",
+ "folio-runtime",
 ]
 
 [[package]]
@@ -1048,9 +1057,9 @@ dependencies = [
  "anyhow",
  "clap",
  "folio-fis",
+ "folio-runtime",
  "folio-ui",
  "serde_json",
- "thiserror 2.0.27",
  "ureq",
 ]
 
@@ -1061,11 +1070,20 @@ dependencies = [
  "anyhow",
  "clap",
  "folio-components",
- "folio-fis",
+ "folio-files-profile",
  "folio-ui",
  "image",
  "jiff",
  "rustix 1.1.7",
+]
+
+[[package]]
+name = "folio-files-profile"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "folio-fis",
+ "folio-runtime",
 ]
 
 [[package]]
@@ -1075,6 +1093,15 @@ dependencies = [
  "anyhow",
  "chumsky",
  "proptest",
+ "thiserror 2.0.27",
+]
+
+[[package]]
+name = "folio-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "folio-fis",
  "thiserror 2.0.27",
 ]
 

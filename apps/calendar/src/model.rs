@@ -5,21 +5,7 @@ pub use jiff::civil::Date;
 pub const FIRST: u8 = 9;
 pub const END: u8 = 17;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum View {
-    Day,
-    Week,
-    Month,
-}
-impl View {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Day => "Day",
-            Self::Week => "Week",
-            Self::Month => "Month",
-        }
-    }
-}
+pub use folio_calendar_profile::View;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
     Work,

@@ -55,7 +55,7 @@ fn external_layers_and_transaction_rollback() {
     a.perform(Action::Dismiss);
     assert_eq!(a.ui.layers(), "base → focus → mine → compact");
     a.patch(RESTORE).unwrap();
-    let panel = a.ui.layout.panel.unwrap();
+    let panel = a.ui.layout.panel.as_ref().unwrap();
     assert_eq!(panel.title, "My time");
     assert_eq!(panel.list(), Some((3, Feed::Gaps)));
 }
