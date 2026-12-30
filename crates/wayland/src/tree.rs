@@ -61,7 +61,11 @@ impl Tree {
     // Called once after dispatching the whole batch, so a synchronized child
     // and its parent appear in the same frame. Offsets and stacking can change
     // on a parent commit even when no new buffer is attached.
-    pub fn frame(&mut self, root: &WlSurface) -> Option<Frame> {
+    pub fn frame(
+        &mut self,
+        root: &WlSurface,
+        popups: impl IntoIterator<Item = (WlSurface, Size)>,
+    ) -> Option<Frame> {
         self.order.clear();
         self.dirty = false;
         let base = self.buffers.get(root)?;
@@ -70,9 +74,41 @@ impl Tree {
             size: base.size(),
             layers: Vec::new(),
         };
+        self.append(root, (0, 0), &mut frame);
+        for (popup, (x, y)) in popups {
+            let Some(layer) = self.buffers.get(&popup) else {
+                continue;
+            };
+            let at = (
+                frame
+                    .origin
+                    .0
+                    .saturating_add(x)
+                    .saturating_sub(layer.origin.0),
+                frame
+                    .origin
+                    .1
+                    .saturating_add(y)
+                    .saturating_sub(layer.origin.1),
+            );
+            self.append(&popup, at, &mut frame);
+        }
+        Some(frame)
+    }
+
+    pub fn mapped(&self, surface: &WlSurface) -> bool {
+        self.buffers.contains_key(surface)
+    }
+    pub fn remove_branch(&mut self, root: &WlSurface) {
+        self.buffers.retain(|s, _| !belongs_to(s.clone(), root));
+        self.order.retain(|(s, _)| self.buffers.contains_key(s));
+        self.dirty = true;
+    }
+
+    fn append(&mut self, root: &WlSurface, at: Size, frame: &mut Frame) {
         with_surface_tree_upward(
             root,
-            (0, 0),
+            at,
             |surface, states, parent| {
                 if self.buffers.contains_key(surface) {
                     TraversalAction::DoChildren(offset(*parent, states))
@@ -94,7 +130,6 @@ impl Tree {
             },
             |_, _, _| true,
         );
-        Some(frame)
     }
 
     pub fn hit(&self, x: f64, y: f64) -> Option<(WlSurface, Point<f64, Logical>)> {

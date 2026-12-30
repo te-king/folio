@@ -1,6 +1,8 @@
 //! The shell and the snapshot renderer share the parser, resources and widgets.
 mod embedded;
+use crate::windows::Window;
 use embedded::Session;
+use folio_wayland::{Update, WindowId};
 
 use crate::{App, icons, state::Desktop, view};
 use anyhow::Result;
@@ -72,16 +74,41 @@ fn parse(page: &str, w: u32, h: u32) -> HtmlDocument {
     attach(&mut doc);
     doc
 }
-pub fn snapshot(page: &str, w: u32, h: u32, path: &Path, argv: &[OsString]) -> Result<()> {
-    let mut doc = parse(page, w, h);
-    let _session = if argv.is_empty() {
-        None
+pub fn snapshot(
+    mut state: Desktop,
+    w: u32,
+    h: u32,
+    path: &Path,
+    argv: &[&[OsString]],
+) -> Result<()> {
+    let pixels = if argv.is_empty() {
+        render(&mut parse(&view::page(&mut state), w, h), w, h)
     } else {
-        let session = Session::start(&mut doc, argv, || {})?;
-        session.snapshot()?;
-        Some(session)
+        let mut client = Client::new(state, w, h);
+        client.embed(argv)?;
+        client.session.as_ref().unwrap().snapshot()?;
+        // Reconcile additional toplevels and their resize replies using the
+        // same CSS bounds as the live host. Animation or a fixed-size client
+        // cannot hold a snapshot open indefinitely.
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            client.read_guest();
+            client.dom.resolve_at_time_origin();
+            let session = client.session.as_mut().unwrap();
+            let ready = session.sync_layout(&client.dom);
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            let wait = if ready {
+                remaining.min(Duration::from_millis(50))
+            } else {
+                remaining
+            };
+            if wait.is_zero() || !session.display.wait_for_updates(wait) {
+                break;
+            }
+        }
+        render(&mut client.dom, w, h)
     };
-    let pixels = render(&mut doc, w, h);
     image::save_buffer_with_format(
         path,
         &pixels,
@@ -170,31 +197,80 @@ impl Client {
             previous,
         }
     }
-    fn embed(&mut self, argv: &[OsString]) -> Result<()> {
+    fn embed(&mut self, argv: &[&[OsString]]) -> Result<()> {
         let wake = self.state.wake.clone();
-        self.session = Some(Session::start(&mut self.dom, argv, move || wake.wake())?);
+        let mut session = Session::start(&mut self.dom, argv, move || wake.wake())?;
+        session.focus(&mut self.dom, self.state.windows.guest());
+        self.session = Some(session);
         Ok(())
     }
     fn read_guest(&mut self) -> bool {
-        let Some(session) = &self.session else {
+        let Some(session) = &mut self.session else {
             return false;
         };
-        use folio_wayland::Update;
-        match session.take() {
-            Update::Idle => false,
-            Update::Present(frame) => {
-                session.present(frame);
-                true
-            }
-            Update::Exited(result) => {
-                self.session = None;
-                self.state.guest_exited();
-                if let Err(reason) = result {
-                    self.state.error = Some(reason);
+        let updates = session.display.take();
+        let repaint = !updates.windows.is_empty();
+        let mut rebuild = false;
+        for (id, update) in updates.windows {
+            match update {
+                Update::Present(frame) => {
+                    if !self.state.windows.names.contains_key(&id) {
+                        let Some(image) = &frame else { continue };
+                        let title = self
+                            .state
+                            .windows
+                            .names
+                            .get(&WindowId::first(id.client))
+                            .map_or("Application", String::as_str);
+                        let title = format!("{title} · {}", id.number + 1);
+                        let activate = self.state.dialog.is_none()
+                            && self
+                                .state
+                                .windows
+                                .guest()
+                                .is_some_and(|w| w.client == id.client);
+                        self.state.windows.open(id, title, activate);
+                        session.add(id, image.size);
+                        rebuild = true;
+                    }
+                    session.present(id, frame);
                 }
-                self.update()
+                Update::Closed => {
+                    session.remove(id);
+                    self.state.guest_exited(id);
+                    rebuild = true;
+                }
             }
         }
+        for id in updates.minimized {
+            self.state.windows.hide(Window::Native(id));
+            if let Some(Window::Builtin(app)) = self.state.windows.active {
+                self.state.active = app;
+            }
+            rebuild = true;
+        }
+        for (index, result) in updates.exits {
+            let ids: Vec<_> = self
+                .state
+                .windows
+                .names
+                .keys()
+                .filter(|id| id.client == index)
+                .copied()
+                .collect();
+            for id in ids {
+                session.remove(id);
+                self.state.guest_exited(id);
+            }
+            if let Err(reason) = result {
+                self.state.error = Some(reason);
+            }
+            rebuild = true;
+        }
+        if rebuild {
+            self.update();
+        }
+        rebuild || repaint
     }
     fn update(&mut self) -> bool {
         let parts = view::parts(&mut self.state);
@@ -238,6 +314,14 @@ impl Client {
             }
             changed = true;
         }
+        if let Some(session) = &mut self.session {
+            let target = if self.state.dialog.is_some() {
+                None
+            } else {
+                self.state.windows.guest()
+            };
+            session.focus(&mut self.dom, target);
+        }
         self.previous = parts;
         changed
     }
@@ -256,7 +340,7 @@ impl Document for Client {
         self.read_guest();
         self.dom.resolve_and_settle(now, waker);
         if let Some(session) = &mut self.session {
-            session.sync_visibility(&self.dom);
+            session.sync_layout(&self.dom);
         }
     }
     fn handle_ui_event(&mut self, event: UiEvent) {
@@ -267,9 +351,10 @@ impl Document for Client {
             if matches!(
                 event.data,
                 blitz_traits::events::UiEventData::PointerDown(_)
-            ) && !self.state.guest_active()
+            ) && let Some(id) = session.focused
+                && self.state.windows.guest() != Some(id)
             {
-                let _ = self.state.command(self.state.active, "guest-focus", "");
+                self.state.windows.activate(Window::Native(id));
                 self.update();
             }
             return;
@@ -296,8 +381,11 @@ impl Document for Client {
         EventDriver::new(&mut self.dom, Input(&mut action)).handle_ui_event(event);
         if let Some((app, cmd, value)) = action {
             if let Some(session) = &mut self.session {
-                if cmd == "guest-close" && self.state.dialog.is_none() {
-                    session.close();
+                if let Some(key) = cmd.strip_prefix("guest-close:")
+                    && self.state.dialog.is_none()
+                    && let Some(id) = self.state.windows.id(key)
+                {
+                    session.display.control(id).close();
                     return;
                 }
                 session.blur();
@@ -326,7 +414,7 @@ impl Document for Client {
         (self.state.poll() && self.update()) || guest_changed || changed
     }
 }
-pub fn launch(state: Desktop, w: u32, h: u32, argv: &[OsString]) -> Result<()> {
+pub fn launch(state: Desktop, w: u32, h: u32, argv: &[&[OsString]]) -> Result<()> {
     let event_loop = create_default_event_loop();
     let (proxy, receiver) = BlitzShellProxy::new(event_loop.create_proxy());
     let mut shell = BlitzApplication::new(proxy, receiver);

@@ -37,6 +37,7 @@ pub fn glyph(name: &str, color: &str) -> Markup {
         "wifi" => "M2 8Q12 0 22 8M5 12q7-6 14 0M8 16q4-4 8 0M12 20h.1",
         "sound" => "M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8M19 5q7 7 0 14",
         "battery" => "M2 6h17v12H2zM22 10v4M5 9h10v6H5zM6 12h8",
+        "terminal" => "M3 4h18v16H3zM7 9l3 3-3 3M13 15h4",
         "application" => "M3 4h18v16H3zM3 9h18M6 6.5h1",
         "split" => "M2 5h8v14H2zM14 5h8v14h-8z",
         "plus" => "M4 12h16M12 4v16",

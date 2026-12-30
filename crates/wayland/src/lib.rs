@@ -1,5 +1,5 @@
-//! A private, single-client nested compositor. There is no public display
-//! socket. Only the process started by the caller receives the client end.
+//! A nested Wayland display for independently launched applications.
+mod popup;
 mod server;
 mod shm;
 mod tree;
@@ -8,6 +8,7 @@ use anyhow::{Context, Result, ensure};
 use command_fds::{CommandFdExt, FdMapping};
 use smithay::reexports::calloop::channel::{self, Sender};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     os::unix::net::UnixStream,
     process::{Child, Command, Stdio},
@@ -52,92 +53,159 @@ pub enum Input {
     Focus(bool),
 }
 
+/// Scoped to one compositor lifetime. A destroyed surface ID is never reused.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct WindowId {
+    pub client: usize,
+    pub number: u32,
+}
+impl WindowId {
+    pub const fn first(client: usize) -> Self {
+        Self { client, number: 0 }
+    }
+}
+impl std::fmt::Display for WindowId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}-{}", self.client, self.number)
+    }
+}
+
 #[derive(Debug)]
 enum Request {
-    Input(Input),
-    Size(Size),
-    Visible(bool),
-    Close,
+    Input(WindowId, Input),
+    Size(WindowId, Size),
+    Visible(WindowId, bool),
+    Close(WindowId),
     Shutdown,
 }
 
-#[derive(Default)]
 pub enum Update {
-    #[default]
-    Idle,
     Present(Option<Frame>),
-    Exited(Result<(), String>),
+    Closed,
 }
-
-/// Only the latest pending buffer is retained if the UI thread falls behind.
+/// Coalesce frames per window. A disconnect or a window disappearing cannot
+/// be lost to another surface's animation.
+#[derive(Default)]
+pub struct Changes {
+    pub windows: BTreeMap<WindowId, Update>,
+    pub minimized: BTreeSet<WindowId>,
+    pub exits: BTreeMap<usize, Result<(), String>>,
+}
+impl Changes {
+    pub fn is_empty(&self) -> bool {
+        self.windows.is_empty() && self.exits.is_empty() && self.minimized.is_empty()
+    }
+}
 struct Mailbox {
-    latest: Mutex<Update>,
+    latest: Mutex<Changes>,
     ready: Condvar,
     wake: Box<dyn Fn() + Send + Sync>,
 }
 impl Mailbox {
-    fn update(&self, update: Update) {
-        *self.latest.lock().unwrap() = update;
-        self.ready.notify_one();
+    fn publish(&self, change: impl FnOnce(&mut Changes)) {
+        change(&mut self.latest.lock().unwrap());
+        self.ready.notify_all();
         (self.wake)();
     }
+    fn update(&self, id: WindowId, update: Update) {
+        self.publish(|c| {
+            c.windows.insert(id, update);
+        });
+    }
+    fn exited(&self, client: usize, result: Result<(), String>) {
+        self.publish(|c| {
+            c.exits.insert(client, result);
+        });
+    }
 }
-
 #[derive(Clone)]
-pub struct Control(Sender<Request>);
+pub struct Control(Sender<Request>, WindowId);
 impl Control {
     pub fn close(&self) {
-        let _ = self.0.send(Request::Close);
+        let _ = self.0.send(Request::Close(self.1));
     }
     pub fn set_visible(&self, visible: bool) {
-        let _ = self.0.send(Request::Visible(visible));
+        let _ = self.0.send(Request::Visible(self.1, visible));
     }
     pub fn input(&self, event: Input) {
-        let _ = self.0.send(Request::Input(event));
+        let _ = self.0.send(Request::Input(self.1, event));
     }
     pub fn resize(&self, size: Size) {
         if size.0 > 0 && size.1 > 0 {
-            let _ = self.0.send(Request::Size(size));
+            let _ = self.0.send(Request::Size(self.1, size));
         }
     }
 }
 
-pub struct Guest {
-    control: Control,
+pub struct Launch<'a> {
+    pub argv: &'a [OsString],
+    pub size: Size,
+}
+struct Connected {
+    index: usize,
+    socket: UnixStream,
+    child: ManagedProcess,
+    size: Size,
+}
+fn spawn(index: usize, Launch { argv, size }: &Launch<'_>) -> Result<Connected> {
+    let (program, args) = argv.split_first().context("Missing Wayland program")?;
+    ensure!(size.0 > 0 && size.1 > 0, "The embedded surface has no area");
+    let (socket, remote) = UnixStream::pair()?;
+    socket.set_nonblocking(true)?;
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .env("WAYLAND_SOCKET", "3")
+        .env("WAYLAND_DISPLAY", "folio-private")
+        .env_remove("DISPLAY")
+        .env("GDK_BACKEND", "wayland")
+        .env("QT_QPA_PLATFORM", "wayland")
+        .stdin(Stdio::null())
+        .fd_mappings(vec![FdMapping {
+            parent_fd: remote.into(),
+            child_fd: 3,
+        }])?;
+    let child = ManagedProcess(
+        command
+            .spawn()
+            .with_context(|| format!("Launching {}", program.to_string_lossy()))?,
+    );
+    Ok(Connected {
+        index,
+        socket,
+        child,
+        size: *size,
+    })
+}
+
+/// A shared display and seat. Each child receives its own inherited socket.
+pub struct Compositor {
+    tx: Sender<Request>,
     mailbox: Arc<Mailbox>,
     thread: Option<JoinHandle<()>>,
 }
-impl Guest {
-    pub fn start(
-        argv: &[OsString],
-        size: Size,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> Result<Self> {
-        let (program, args) = argv.split_first().context("Missing Wayland program")?;
-        ensure!(size.0 > 0 && size.1 > 0, "The embedded surface has no area");
-        let (socket, remote) = UnixStream::pair()?;
-        socket.set_nonblocking(true)?;
-        let mut command = Command::new(program);
-        command
-            .args(args)
-            .env("WAYLAND_SOCKET", "3")
-            .env("WAYLAND_DISPLAY", "folio-private")
-            .env_remove("DISPLAY")
-            .env("GDK_BACKEND", "wayland")
-            .env("QT_QPA_PLATFORM", "wayland")
-            .stdin(Stdio::null())
-            .fd_mappings(vec![FdMapping {
-                parent_fd: remote.into(),
-                child_fd: 3,
-            }])?;
-        let child = ManagedProcess(
-            command
-                .spawn()
-                .with_context(|| format!("Launching {}", program.to_string_lossy()))?,
-        );
+impl Compositor {
+    pub fn start(launches: &[Launch<'_>], wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
+        ensure!(!launches.is_empty(), "No Wayland clients requested");
+        let mut clients = Vec::new();
+        let mut initial = Changes::default();
+        for (index, launch) in launches.iter().enumerate() {
+            match spawn(index, launch) {
+                Ok(client) => clients.push(client),
+                Err(e) => {
+                    initial.exits.insert(index, Err(format!("{e:#}")));
+                }
+            }
+        }
+        if clients.is_empty()
+            && let Some(Err(e)) = initial.exits.remove(&0)
+        {
+            anyhow::bail!("{e}");
+        }
+        let count = launches.len();
         let (tx, rx) = channel::channel();
         let mailbox = Arc::new(Mailbox {
-            latest: Mutex::default(),
+            latest: Mutex::new(initial),
             ready: Condvar::new(),
             wake: Box::new(wake),
         });
@@ -145,42 +213,63 @@ impl Guest {
         let thread = thread::Builder::new()
             .name("folio-wayland".into())
             .spawn(move || {
-                let result = server::run(socket, size, rx, shared.clone(), child);
-                shared.update(Update::Exited(result.map_err(|e| format!("{e:#}"))));
+                if let Err(e) = server::run(clients, rx, shared.clone()) {
+                    for i in 0..count {
+                        shared.exited(i, Err(format!("{e:#}")));
+                    }
+                }
             })?;
         Ok(Self {
-            control: Control(tx),
+            tx,
             mailbox,
             thread: Some(thread),
         })
     }
-    pub fn control(&self) -> Control {
-        self.control.clone()
+    pub fn control(&self, id: WindowId) -> Control {
+        Control(self.tx.clone(), id)
     }
-    pub fn take(&self) -> Update {
+    pub fn take(&self) -> Changes {
         std::mem::take(&mut *self.mailbox.latest.lock().unwrap())
     }
-    pub fn wait_for_frame(&self, timeout: Duration) -> Result<Frame> {
-        let (mut update, _) = self
+    /// For headless hosts that do not run a shell event loop.
+    pub fn wait_for_updates(&self, timeout: Duration) -> bool {
+        let (changes, _) = self
+            .mailbox
+            .ready
+            .wait_timeout_while(self.mailbox.latest.lock().unwrap(), timeout, |changes| {
+                changes.is_empty()
+            })
+            .unwrap();
+        !changes.is_empty()
+    }
+    pub fn wait_for_frame(&self, id: WindowId, timeout: Duration) -> Result<Frame> {
+        let (mut updates, _) = self
             .mailbox
             .ready
             .wait_timeout_while(self.mailbox.latest.lock().unwrap(), timeout, |u| {
-                matches!(u, Update::Idle | Update::Present(None))
+                !matches!(
+                    u.windows.get(&id),
+                    Some(Update::Present(Some(_)) | Update::Closed)
+                ) && !u.exits.contains_key(&id.client)
             })
             .unwrap();
-        match std::mem::take(&mut *update) {
-            Update::Present(Some(frame)) => Ok(frame),
-            Update::Exited(Err(reason)) => anyhow::bail!("{reason}"),
-            Update::Exited(Ok(())) => {
-                anyhow::bail!("Wayland client closed before presenting a frame")
-            }
-            _ => anyhow::bail!("Timed out waiting for a Wayland SHM frame"),
+        match updates.windows.remove(&id) {
+            Some(Update::Present(Some(frame))) => return Ok(frame),
+            Some(Update::Closed) => anyhow::bail!("Wayland window closed"),
+            _ => {}
         }
+        if let Some(Err(reason)) = updates.exits.get(&id.client) {
+            anyhow::bail!("{reason}")
+        }
+        if updates.exits.contains_key(&id.client) {
+            anyhow::bail!("Wayland client closed before presenting a frame")
+        }
+        anyhow::bail!("Timed out waiting for a Wayland SHM frame")
     }
 }
-impl Drop for Guest {
+impl Drop for Compositor {
     fn drop(&mut self) {
-        let _ = self.control.0.send(Request::Shutdown);
+        let _ = self.tx.send(Request::Shutdown);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }

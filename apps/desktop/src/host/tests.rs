@@ -1,4 +1,5 @@
 use super::*;
+const FIRST: WindowId = WindowId::first(0);
 use crate::{Mode, state::FOCUS};
 use blitz_traits::events::*;
 use folio_calendar::View;
@@ -28,6 +29,9 @@ impl Client {
         self.dom.get_client_bounding_rect(id).unwrap()
     }
     fn click(&mut self, selector: &str) {
+        self.click_button(selector, MouseEventButton::Main)
+    }
+    fn click_button(&mut self, selector: &str, button: MouseEventButton) {
         let r = self.rect(selector);
         assert!(r.width > 0. && r.height > 0., "No bounds for {selector}");
         let (x, y) = ((r.x + r.width / 2.) as f32, (r.y + r.height / 2.) as f32);
@@ -42,7 +46,7 @@ impl Client {
                 screen_x: x,
                 screen_y: y,
             },
-            button: MouseEventButton::Main,
+            button,
             buttons: MouseEventButtons::None,
             mods: Default::default(),
             details: Default::default(),
@@ -58,6 +62,9 @@ impl Client {
     fn send(&mut self, data: UiEventData) {
         self.handle_ui_event(UiEvent::untimed(data));
         self.dom.resolve_at_time_origin();
+        if let Some(session) = &mut self.session {
+            session.sync_layout(&self.dom);
+        }
     }
     fn enter(&mut self) {
         self.send(UiEventData::KeyDown(BlitzKeyEvent {
@@ -202,24 +209,24 @@ fn a_file_name_is_always_text_and_cannot_be_a_button() {
 fn guest_survives_remount_and_stays_out_of_model_dialogs() {
     for (w, h) in [(320, 600), (390, 844), (1440, 860)] {
         let mut c = client(Mode::Calendar, w, h);
-        c.state.embed("A <script> & B".into(), true);
+        c.state.windows.launch(["A <script> & B".into()], true);
         c.update();
         c.dom.resolve_at_time_origin();
         assert!(c.dom.query_selector("script").unwrap().is_none());
-        assert!(c.rect("folio-surface#wayland").height > 300.);
+        assert!(c.rect("folio-surface#wayland-0-0").height > 300.);
         let dock = c.rect("#dock nav");
         assert!(dock.x >= 0. && dock.x + dock.width <= w as f64, "{dock:?}");
-        c.click("[data-action=guest-hide]");
-        assert!(c.dom.get_element_by_id("wayland").is_none());
-        c.click("[data-action=guest-show]");
-        assert!(c.state.guest_active());
+        c.click("[data-action='guest-hide:0-0']");
+        assert!(c.dom.get_element_by_id("wayland-0-0").is_none());
+        c.click("[data-action='guest-show:0-0']");
+        assert!(c.state.windows.guest().is_some());
         c.click(".ask");
         assert!(c.state.dialog.is_some());
-        assert!(!c.state.guest_active());
+        assert!(c.state.windows.guest().is_none());
         c.click("[data-action=cancel]");
-        c.state.guest_exited();
+        c.state.guest_exited(FIRST);
         c.update();
-        assert!(c.dom.get_element_by_id("wayland").is_none());
+        assert!(c.dom.get_element_by_id("wayland-0-0").is_none());
         assert!(
             c.dom
                 .query_selector("[data-app=calendar]")
@@ -239,7 +246,7 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
     const H: u32 = 860;
     fn ink(c: &mut Client) -> usize {
         let pixels = render(&mut c.dom, W, H);
-        let r = c.rect("#wayland");
+        let r = c.rect("#wayland-0-0");
         let x = r.x.round() as usize + 32;
         let y = r.y.round() as usize + 29;
         pixels
@@ -269,14 +276,14 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
         }
     }
     let mut c = client(Mode::Calendar, W, H);
-    c.state.embed("Terminal".into(), true);
+    c.state.windows.launch(["Terminal".into()], true);
     c.update();
-    c.embed(&["weston-terminal".into(), "--shell=/bin/cat".into()])?;
+    c.embed(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
     c.session.as_ref().unwrap().snapshot()?;
-    let original = c.session.as_ref().unwrap().dimensions().unwrap();
+    let original = c.session.as_ref().unwrap().dimensions(FIRST).unwrap();
     let blank = ink(&mut c);
     assert!(blank < 50, "Unexpected terminal background: {blank}");
-    c.click("#wayland");
+    c.click("#wayland-0-0");
     for _ in 0..16 {
         let key = BlitzKeyEvent {
             key: Key::Character("m".into()),
@@ -295,26 +302,118 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
         }));
     }
     wait_until(&mut c, |c| ink(c) > blank + 100);
-    c.click("[data-action=guest-zoom]");
+    c.click("[data-action='guest-zoom:0-0']");
     let _ = ink(&mut c);
-    let bounds = c.rect("#wayland");
+    let bounds = c.rect("#wayland-0-0");
     assert!(bounds.width > original.0 as f64);
     wait_until(&mut c, |c| {
         c.session
             .as_ref()
             .unwrap()
-            .dimensions()
+            .dimensions(FIRST)
             .is_some_and(|(w, h)| {
                 (w as f64 - bounds.width).abs() < 2. && (h as f64 - bounds.height).abs() < 2.
             })
     });
     c.click("[data-action='show:files']");
-    assert!(c.dom.get_element_by_id("wayland").is_none());
-    c.click("[data-action=guest-show]");
+    assert!(c.dom.get_element_by_id("wayland-0-0").is_none());
+    c.click("[data-action='guest-show:0-0']");
     let _ = ink(&mut c);
     wait_until(&mut c, |c| ink(c) > blank + 100);
-    c.click("[data-action=guest-close]");
-    wait_until(&mut c, |c| c.session.is_none());
-    assert!(c.state.guest.is_none());
+    c.click("[data-action='guest-close:0-0']");
+    wait_until(&mut c, |c| c.state.windows.names.is_empty());
+    assert!(c.state.windows.guest().is_none());
+    Ok(())
+}
+
+#[test]
+fn multiple_dock_entries_and_four_window_grid_fit() {
+    for (w, h) in [(320, 600), (390, 844), (1440, 900)] {
+        let mut c = client(Mode::Both, w, h);
+        c.state
+            .windows
+            .launch(["Viewer".into(), "Editor".into()], true);
+        c.update();
+        c.dom.resolve_at_time_origin();
+        let dock = c.rect("#dock nav");
+        for selector in [
+            "[data-action='guest-show:0-0']",
+            "[data-action='guest-show:1-0']",
+        ] {
+            let r = c.rect(selector);
+            assert!(
+                r.x >= dock.x && r.x + r.width <= dock.x + dock.width,
+                "{w} {r:?} {dock:?}"
+            );
+        }
+        let one = c.rect("#wayland-0-0");
+        let two = c.rect("#wayland-1-0");
+        assert!(two.width > 250. && two.height > 150.);
+        if w > 1180 {
+            assert!(one.width > 250. && one.x + one.width < two.x);
+        }
+        c.click("[data-action='guest-show:0-0']");
+        assert_eq!(c.state.windows.guest(), Some(FIRST));
+        c.click("[data-action='guest-show:1-0']");
+        assert_eq!(c.state.windows.guest(), Some(WindowId::first(1)));
+    }
+}
+
+#[test]
+#[ignore = "requires Weston clients on PATH"]
+fn embedded_windows_transfer_focus_and_dismiss_popup() -> Result<()> {
+    use std::time::{Duration, Instant};
+    let second = WindowId::first(1);
+    let mut c = client(Mode::Calendar, 1600, 880);
+    c.state
+        .windows
+        .launch(["Weston Image".into(), "Weston Terminal".into()], false);
+    c.update();
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../files/assets/Hills.jpg");
+    c.embed(&[
+        &["weston-image".into(), path.into_os_string()],
+        &["weston-terminal".into(), "--shell=/bin/cat".into()],
+    ])?;
+    c.session.as_ref().unwrap().snapshot()?;
+    c.dom.resolve_at_time_origin();
+    c.click("#wayland-0-0");
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    c.click_button("#wayland-1-0", MouseEventButton::Secondary);
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(second));
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while c.session.as_ref().unwrap().layer_count(second) < 2 {
+        assert!(Instant::now() < deadline, "Terminal didn't open a menu");
+        std::thread::sleep(Duration::from_millis(10));
+        c.read_guest();
+    }
+    let pixels = render(&mut c.dom, 1600, 880);
+    // Check that the light context menu reached Vello's output, not just
+    // the compositor's frame count. The terminal background here is black.
+    let r = c.rect("#wayland-1-0");
+    let x = (r.x + r.width / 2.) as usize;
+    let y = (r.y + r.height / 2.) as usize;
+    let menu_ink = pixels
+        .chunks_exact(1600 * 4)
+        .skip(y)
+        .take(120)
+        .map(|row| {
+            row[x * 4..(x + 200) * 4]
+                .chunks_exact(4)
+                .filter(|p| p[0] > 100)
+                .count()
+        })
+        .sum::<usize>();
+    assert!(menu_ink > 1000, "Expected the popup above the terminal");
+    c.click("#wayland-0-0");
+    let deadline = Instant::now() + Duration::from_secs(8);
+    while c.session.as_ref().unwrap().layer_count(second) > 1 {
+        assert!(Instant::now() < deadline, "Popup survived focus transfer");
+        std::thread::sleep(Duration::from_millis(10));
+        c.read_guest();
+    }
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    c.click(".ask");
+    assert!(c.state.dialog.is_some());
+    assert!(c.session.as_ref().unwrap().focused.is_none());
     Ok(())
 }

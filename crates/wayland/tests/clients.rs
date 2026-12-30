@@ -1,6 +1,15 @@
 //! Exercises independently packaged clients over the private WAYLAND_SOCKET.
 use anyhow::Result;
-use folio_wayland::{Guest, Input};
+use folio_wayland::{Compositor, Input, Launch, WindowId};
+use std::ffi::OsString;
+const FIRST: WindowId = WindowId {
+    client: 0,
+    number: 0,
+};
+
+fn start(argv: &[OsString], size: (i32, i32)) -> Result<Compositor> {
+    Compositor::start(&[Launch { argv, size }], || {})
+}
 use std::time::{Duration, Instant};
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -8,11 +17,11 @@ const WAIT: Duration = Duration::from_secs(5);
 #[test]
 #[ignore = "requires weston-simple-shm on PATH"]
 fn independent_shm_client_keeps_drawing() -> Result<()> {
-    let client = Guest::start(&["weston-simple-shm".into()], (640, 480), || {})?;
-    let first = client.wait_for_frame(WAIT)?;
+    let client = start(&["weston-simple-shm".into()], (640, 480))?;
+    let first = client.wait_for_frame(FIRST, WAIT)?;
     let start = Instant::now();
     loop {
-        let next = client.wait_for_frame(WAIT.saturating_sub(start.elapsed()))?;
+        let next = client.wait_for_frame(FIRST, WAIT.saturating_sub(start.elapsed()))?;
         if next.layers[0].pixels != first.layers[0].pixels {
             break;
         }
@@ -23,18 +32,17 @@ fn independent_shm_client_keeps_drawing() -> Result<()> {
 #[test]
 #[ignore = "requires weston-terminal on PATH"]
 fn terminal_reconfigures_and_accepts_keyboard_input() -> Result<()> {
-    let client = Guest::start(
+    let client = start(
         &["weston-terminal".into(), "--shell=/bin/cat".into()],
         (640, 480),
-        || {},
     )?;
-    let frame = client.wait_for_frame(WAIT)?;
-    let control = client.control();
+    let frame = client.wait_for_frame(FIRST, WAIT)?;
+    let control = client.control(FIRST);
     eprintln!("First frame {}x{}", frame.size.0, frame.size.1);
     control.resize((870, 570));
     let start = Instant::now();
     let resized = loop {
-        let next = client.wait_for_frame(WAIT.saturating_sub(start.elapsed()))?;
+        let next = client.wait_for_frame(FIRST, WAIT.saturating_sub(start.elapsed()))?;
         if next.size.0 > frame.size.0 && next.size.1 > frame.size.1 {
             break next;
         }
@@ -48,7 +56,7 @@ fn terminal_reconfigures_and_accepts_keyboard_input() -> Result<()> {
     }
     let start = Instant::now();
     loop {
-        let next = client.wait_for_frame(WAIT.saturating_sub(start.elapsed()))?;
+        let next = client.wait_for_frame(FIRST, WAIT.saturating_sub(start.elapsed()))?;
         if next.size.0 == resized.size.0
             && next.size.1 == resized.size.1
             && next.layers[0].pixels != resized.layers[0].pixels
@@ -64,16 +72,12 @@ fn terminal_reconfigures_and_accepts_keyboard_input() -> Result<()> {
 fn photo_subsurface_receives_scroll() -> Result<()> {
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/files/assets/Hills.jpg");
-    let client = Guest::start(
-        &["weston-image".into(), path.into_os_string()],
-        (760, 560),
-        || {},
-    )?;
-    let first = client.wait_for_frame(WAIT)?;
+    let client = start(&["weston-image".into(), path.into_os_string()], (760, 560))?;
+    let first = client.wait_for_frame(FIRST, WAIT)?;
     assert_eq!(first.layers.len(), 2);
     let photo = &first.layers[1];
     assert!(photo.origin.1 > 0 && photo.height < first.layers[0].height);
-    let control = client.control();
+    let control = client.control(FIRST);
     // Weston Image zooms at the pointer with Ctrl+wheel.
     control.input(Input::Focus(true));
     control.input(Input::Key {
@@ -88,7 +92,7 @@ fn photo_subsurface_receives_scroll() -> Result<()> {
     });
     let start = Instant::now();
     loop {
-        let next = client.wait_for_frame(WAIT.saturating_sub(start.elapsed()))?;
+        let next = client.wait_for_frame(FIRST, WAIT.saturating_sub(start.elapsed()))?;
         if next.layers[1].pixels != photo.pixels {
             break;
         }
@@ -98,19 +102,197 @@ fn photo_subsurface_receives_scroll() -> Result<()> {
 
 #[test]
 fn startup_rejects_missing_program_and_invalid_layout() {
-    assert!(Guest::start(&[], (100, 100), || {}).is_err());
-    assert!(Guest::start(&["unused".into()], (0, 100), || {}).is_err());
+    assert!(start(&[], (100, 100)).is_err());
+    assert!(start(&["unused".into()], (0, 100)).is_err());
 }
 
 #[test]
 #[ignore = "requires Unix socket pairs"]
 fn early_exit_does_not_leave_the_host_waiting() -> Result<()> {
-    let client = Guest::start(&["/bin/false".into()], (640, 480), || {})?;
+    let client = start(&["/bin/false".into()], (640, 480))?;
     let reason = client
-        .wait_for_frame(WAIT)
+        .wait_for_frame(FIRST, WAIT)
         .err()
         .expect("no Wayland client")
         .to_string();
     assert!(reason.contains("exited"), "{reason}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires weston-terminal and weston-simple-shm on PATH"]
+fn popup_is_composited_then_dismissed_on_focus_transfer() -> Result<()> {
+    let second = WindowId::first(1);
+    let display = Compositor::start(
+        &[
+            Launch {
+                argv: &["weston-terminal".into(), "--shell=/bin/cat".into()],
+                size: (640, 480),
+            },
+            Launch {
+                argv: &["weston-simple-shm".into()],
+                size: (400, 300),
+            },
+        ],
+        || {},
+    )?;
+    let terminal = display.control(FIRST);
+    let base = display.wait_for_frame(FIRST, WAIT)?;
+    let other = display.wait_for_frame(second, WAIT)?;
+    terminal.input(Input::Focus(true));
+    for dismiss in ["escape", "outside", "switch"] {
+        terminal.input(Input::Motion(200., 170.));
+        terminal.input(Input::Button {
+            code: 0x111,
+            down: true,
+        });
+        let start = Instant::now();
+        loop {
+            let menu = display.wait_for_frame(FIRST, WAIT.saturating_sub(start.elapsed()))?;
+            if menu.layers.len() > base.layers.len() {
+                let layer = menu.layers.last().unwrap();
+                assert!(layer.origin.0 > 0 && layer.origin.1 > 0);
+                break;
+            }
+        }
+        terminal.input(Input::Button {
+            code: 0x111,
+            down: false,
+        });
+        match dismiss {
+            "escape" => {
+                for down in [true, false] {
+                    terminal.input(Input::Key { code: 1, down });
+                }
+            }
+            "outside" => {
+                terminal.input(Input::Motion(550., 410.));
+                for down in [true, false] {
+                    terminal.input(Input::Button { code: 0x110, down });
+                }
+            }
+            _ => display.control(second).input(Input::Focus(true)),
+        }
+        loop {
+            let next = display.wait_for_frame(FIRST, WAIT.saturating_sub(start.elapsed()))?;
+            if next.layers.len() == base.layers.len() {
+                break;
+            }
+        }
+    }
+    let start = Instant::now();
+    terminal.close();
+    loop {
+        let next = display.wait_for_frame(second, WAIT.saturating_sub(start.elapsed()))?;
+        if next.layers[0].pixels != other.layers[0].pixels {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires weston-image on PATH"]
+fn two_toplevels_from_one_process_close_independently() -> Result<()> {
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/files/assets");
+    let display = start(
+        &[
+            "weston-image".into(),
+            assets.join("Hills.jpg").into(),
+            assets.join("Coast.jpg").into(),
+        ],
+        (700, 540),
+    )?;
+    let sibling = WindowId {
+        client: 0,
+        number: 1,
+    };
+    let a = display.wait_for_frame(FIRST, WAIT)?;
+    let b = display.wait_for_frame(sibling, WAIT)?;
+    assert!(a.layers[1].pixels != b.layers[1].pixels);
+    display.control(FIRST).close();
+    let control = display.control(sibling);
+    control.resize((880, 660));
+    let start = Instant::now();
+    loop {
+        let resized = display.wait_for_frame(sibling, WAIT.saturating_sub(start.elapsed()))?;
+        if resized.size.0 > b.size.0 {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires weston-terminal on PATH"]
+fn a_stale_sender_cannot_type_into_another_window() -> Result<()> {
+    let argv = ["weston-terminal".into(), "--shell=/bin/cat".into()];
+    let peer = WindowId::first(1);
+    let display = Compositor::start(
+        &[
+            Launch {
+                argv: &argv,
+                size: (680, 480),
+            },
+            Launch {
+                argv: &argv,
+                size: (680, 480),
+            },
+            Launch {
+                argv: &["/nonexistent/folio-test".into()],
+                size: (680, 480),
+            },
+        ],
+        || {},
+    )?;
+    let first = display.control(FIRST);
+    let second = display.control(peer);
+    display.wait_for_frame(FIRST, WAIT)?;
+    display.wait_for_frame(peer, WAIT)?;
+    assert!(display.take().exits[&2].is_err());
+    first.input(Input::Focus(true));
+    first.input(Input::Key {
+        code: 42,
+        down: true,
+    }); // Hold Shift during the transfer.
+    second.input(Input::Focus(true));
+    first.input(Input::Focus(false)); // Delayed blur belongs to the old target.
+    for control in [&first, &second] {
+        for _ in 0..14 {
+            for down in [true, false] {
+                control.input(Input::Key { code: 50, down });
+            }
+        }
+    }
+    // Only one run of letters should appear, in the second window. Ignore
+    // decorations, the leftmost cursor and antialiasing differences.
+    let start = Instant::now();
+    for id in [peer, FIRST] {
+        loop {
+            let frame = display.wait_for_frame(id, WAIT.saturating_sub(start.elapsed()))?;
+            let img = &frame.layers[0];
+            let ink = |x: usize| {
+                img.pixels
+                    .chunks_exact(img.width as usize * 4)
+                    .skip(29)
+                    .take(40)
+                    .map(|row| {
+                        row[x * 4..(x + 88) * 4]
+                            .chunks_exact(4)
+                            .filter(|p| p[0] > 100)
+                            .count()
+                    })
+                    .sum::<usize>()
+            };
+            if id == peer && ink(40) < 100 {
+                continue;
+            }
+            assert_eq!(ink(185), 0, "keys delivered twice");
+            if id == FIRST {
+                assert_eq!(ink(40), 0, "unfocused window received input");
+            }
+            break;
+        }
+    }
     Ok(())
 }

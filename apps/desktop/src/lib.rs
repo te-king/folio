@@ -3,6 +3,7 @@ mod host;
 mod icons;
 mod state;
 mod view;
+mod windows;
 use anyhow::{Result, ensure};
 use clap::{Parser, ValueEnum};
 use folio_calendar::Date;
@@ -43,7 +44,7 @@ struct Options {
     /// Export a static self-contained HTML document.
     #[arg(long)]
     html: Option<PathBuf>,
-    /// Launch one Wayland client. Put this last. Pass --app calendar or files to pair it.
+    /// Launch a Wayland app. Repeat --embed for another app. Put Folio options first.
     #[arg(long, num_args=1.., allow_hyphen_values=true, conflicts_with="html",value_name="COMMAND")]
     embed: Vec<OsString>,
 }
@@ -55,12 +56,33 @@ fn size(value: &str) -> Result<(u32, u32), String> {
     }
 }
 
+// After the first --embed everything is a client argument, except a new
+// --embed delimiter. Keep argv as OS strings: no shell or string reparsing.
+fn commands(args: &[OsString]) -> Result<Vec<&[OsString]>> {
+    if args.is_empty() {
+        return Ok(vec![]);
+    }
+    let groups: Vec<_> = args.split(|arg| arg == "--embed").collect();
+    ensure!(
+        groups.iter().all(|g| !g.is_empty()),
+        "Each --embed needs a program"
+    );
+    Ok(groups)
+}
 pub fn run(default: Mode) -> Result<()> {
     let options = Options::parse();
-    let embedding = !options.embed.is_empty();
-    let mode = options.app.unwrap_or(default);
+    let clients = commands(&options.embed)?;
+    let embedding = !clients.is_empty();
+    let include_app = options.app.is_some() || options.panel.is_some();
+    let mode = options
+        .app
+        .unwrap_or(if embedding && default == Mode::Both {
+            Mode::Calendar
+        } else {
+            default
+        });
     let paired = if embedding {
-        options.app.is_some() || options.panel.is_some()
+        clients.len() > 1 || include_app
     } else {
         mode == Mode::Both
     };
@@ -82,32 +104,34 @@ pub fn run(default: Mode) -> Result<()> {
             .read_to_string(&mut src)?;
         state.install(state.active, src)?;
     }
-    if let Some(program) = options.embed.first() {
-        let title = std::path::Path::new(program)
-            .file_name()
-            .unwrap_or(program)
-            .to_string_lossy()
-            .split(['-', '_'])
-            .map(|part| {
-                let mut chars = part.chars();
-                chars
-                    .next()
-                    .map(|c| format!("{}{}", c.to_uppercase(), chars.as_str()))
-                    .unwrap_or_default()
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        state.embed(title, paired);
+    if embedding {
+        let titles = clients.iter().map(|args| {
+            let program = &args[0];
+            std::path::Path::new(program)
+                .file_name()
+                .unwrap_or(program)
+                .to_string_lossy()
+                .split(['-', '_'])
+                .map(|part| {
+                    let mut chars = part.chars();
+                    chars
+                        .next()
+                        .map(|c| format!("{}{}", c.to_uppercase(), chars.as_str()))
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+        state.windows.launch(titles, include_app);
     }
     if live {
-        return host::launch(state, w, h, &options.embed);
+        return host::launch(state, w, h, &clients);
     }
-    let page = view::page(&mut state);
     if let Some(path) = options.html {
-        fs::write(path, &page)?;
+        fs::write(path, view::page(&mut state))?;
     }
     if let Some(path) = options.snapshot {
-        host::snapshot(&page, w, h, &path, &options.embed)?;
+        host::snapshot(state, w, h, &path, &clients)?;
     }
     Ok(())
 }
@@ -123,6 +147,25 @@ fn name(app: App) -> &'static str {
 mod tests {
     use super::*;
 
+    #[test]
+    fn repeated_embed_preserves_argv_and_rejects_empty_groups() {
+        let options = Options::try_parse_from([
+            "folio",
+            "--embed",
+            "first",
+            "--flag",
+            "a b",
+            "--embed",
+            "second",
+            "--option=x",
+        ])
+        .unwrap();
+        let commands = commands(&options.embed).unwrap();
+        assert_eq!(commands.len(), 2);
+        assert_eq!(commands[0], ["first", "--flag", "a b"]);
+        assert_eq!(commands[1], ["second", "--option=x"]);
+        assert!(super::commands(&["first".into(), "--embed".into()]).is_err());
+    }
     #[test]
     fn embed_owns_the_remaining_arguments_and_cannot_export_html() {
         let options = Options::try_parse_from([

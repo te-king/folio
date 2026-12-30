@@ -8,6 +8,7 @@ use crate::{
     icons::{self, dark, icon},
     name,
     state::{Desktop, Dialog},
+    windows::Window,
 };
 use folio_calendar::{Group, View};
 use folio_files::model::{Location, Place, View as FileView};
@@ -31,16 +32,19 @@ pub fn document(parts: &Parts) -> String {
 }
 pub fn parts(s: &mut Desktop) -> Parts {
     files::prepare(s);
+    let shown = s.windows.shown().to_vec();
+    let layout = match shown.len() {
+        0 | 1 => "single",
+        2 => "paired",
+        3 => "paired grid three",
+        _ => "paired grid",
+    };
     let desktop = html! {
-        main class=(format!("{} {}",if s.split{"paired"}else{"single"},if s.expanded{"expanded"}else{""})) {
-            @if !s.minimized{
-                @if s.guest.as_ref().is_some_and(|g|g.visible){
-                    @if s.split{(window(s,s.active))}
-                    @if let Some(guest)=&s.guest{(embedded(&guest.title,guest.active,s.expanded))}
-                }@else{
-                    @for app in [App::Calendar,App::Files] {
-                        @if s.split || app==s.active{(window(s,app))}
-                    }
+        main class=(format!("{} {}",layout,if s.windows.expanded{"expanded"}else{""})) {
+            @for tile in shown{
+                @match tile{
+                    Window::Builtin(app)=>(window(s,app)),
+                    Window::Native(id)=>(embedded(id,&s.windows.names[&id],s.windows.guest()==Some(id),s.windows.expanded)),
                 }
             }
         }
@@ -53,30 +57,45 @@ pub fn parts(s: &mut Desktop) -> Parts {
         ("notice", error.into_string()),
     ]
 }
-fn embedded(title: &str, active: bool, expanded: bool) -> Markup {
+fn guest_icon(title: &str) -> &'static str {
+    match title
+        .split(" · ")
+        .next()
+        .unwrap_or(title)
+        .split_whitespace()
+        .last()
+    {
+        Some("Terminal" | "Foot" | "Kitty") => "terminal",
+        Some("Image" | "Loupe") => "pictures",
+        Some("Mousepad" | "Editor" | "Gedit") => "paper",
+        _ => "application",
+    }
+}
+fn embedded(id: folio_wayland::WindowId, title: &str, active: bool, expanded: bool) -> Markup {
     html! {folio-window class=(if active{"guest active"}else{"guest inactive"}) aria-label=(title){
-        header {
-            h1{(icon("application")) (title)}
-            (tool("guest-hide","Minimize","minimize",false))
-            (tool("guest-zoom","Maximize or restore","maximize",expanded))
-            (tool("guest-close","Ask application to close","close",false))
+        header data-action=(format!("guest-focus:{id}")){
+            h1{(icon(guest_icon(title))) (title)}
+            (tool(&format!("guest-hide:{id}"),"Minimize","minimize",false))
+            (tool(&format!("guest-zoom:{id}"),"Maximize or restore","maximize",expanded))
+            (tool(&format!("guest-close:{id}"),"Ask application to close","close",false))
         }
-        folio-surface id="wayland" tabindex="0" role="application" aria-label=(title){}
+        folio-surface id=(format!("wayland-{id}")) tabindex="0" role="application" aria-label=(title){}
     }}
 }
 fn dock(s: &Desktop) -> Markup {
-    html! {nav aria-label="Dock"{
+    let active = s.windows.active;
+    html! {nav.multiple[s.windows.names.len()>1].crowded[s.windows.names.len()>2] aria-label="Dock"{
         button.ask data-action="ask" {(icons::mark()) "Ask Folio" (dark("down"))}
         i.divider{}
-        div.tasks class=[s.guest.as_ref().map(|_|"with-guest")]{
-            @for (cmd,label,glyph,active) in [
-                ("show:files","Files","files",s.active==App::Files),
-                ("split","Both windows","split",false),
-                ("show:calendar","Calendar","calendar",s.active==App::Calendar)]{
-                button.task.selected[active && !s.minimized && !s.guest_active()] aria-label=(label) data-action=(cmd) {(dark(glyph))}
+        div.tasks.with-guest[!s.windows.names.is_empty()]{
+            @for (cmd,label,glyph,selected) in [
+                ("show:files","Files","files",active==Some(Window::Builtin(App::Files))),
+                ("split","Tile windows","split",false),
+                ("show:calendar","Calendar","calendar",active==Some(Window::Builtin(App::Calendar)))]{
+                button.task.selected[selected] aria-label=(label) data-action=(cmd) {(dark(glyph))}
             }
-            @if let Some(guest)=&s.guest {
-                button.task.selected[s.guest_active()] data-action="guest-show" aria-label=(guest.title) title=(guest.title){(dark("application"))}
+            @for (&id,title) in &s.windows.names {
+                button.task.selected[s.windows.guest()==Some(id)] data-action=(format!("guest-show:{id}")) aria-label=(title) title=(title){(dark(guest_icon(title)))}
             }
         }
         i.divider{}
@@ -95,7 +114,7 @@ fn window(s: &mut Desktop, app: App) -> Markup {
     let f = &s.files;
     let query = if cal { &c.query } else { f.query() };
     let title = if cal { "Calendar" } else { "Files" };
-    html! {folio-window class=(if s.active==app && !s.guest_active(){"active"}else{"inactive"}) aria-label=(title) data-app=(name(app)){
+    html! {folio-window class=(if s.windows.active==Some(Window::Builtin(app)){"active"}else{"inactive"}) aria-label=(title) data-app=(name(app)){
         header{
             h1{(icon(name(app)))(title)}
             @if cal{
@@ -120,7 +139,7 @@ fn window(s: &mut Desktop, app: App) -> Markup {
             (tool("search","Search","search",!query.is_empty()))
             div.controls{
                 (tool("minimize","Minimize","minimize",false))
-                (tool("maximize","Maximize or restore","maximize",s.expanded))
+                (tool("maximize","Maximize or restore","maximize",s.windows.expanded))
                 (tool("close","Close","close",false))
             }
         }

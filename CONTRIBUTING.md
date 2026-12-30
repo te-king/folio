@@ -16,10 +16,12 @@ For the real client tests, install `weston`, `libxkbcommon-dev` and `xkb-data` o
 
 ```sh
 cargo test --locked -p folio-wayland --test clients -- --ignored
-cargo test --locked -p folio-desktop --lib embedded_terminal -- --ignored
+cargo test --locked -p folio-desktop --lib embedded_ -- --ignored
 ```
 
-These exercise an animated SHM client, image subsurfaces and Ctrl+wheel zoom, and a terminal running `/bin/cat`. The desktop test types into that terminal through Blitz, checks the rendered pixels after a window switch and requests close.
+These exercise multiple independent programs, two windows from one process, animated SHM buffers, image subsurfaces, Ctrl+wheel zoom, menu grabs and keyboard focus transfers. The desktop tests type through Blitz into a terminal running `/bin/cat` and inspect actual Vello pixels after window switches and popup creation.
+
+With Weston 14, `cargo test --locked -p folio-wayland --test weston_menu -- --ignored` also selects **Open Terminal** in the real popup and waits for the new toplevel. This extra check depends on that version’s menu layout.
 
 The loopback test starts a temporary HTTP listener. It needs no installed model. The render checks write to `target/render-check`. Use `FOLIO_BIN=target/release/folio` for a release binary and `FOLIO_OUT` to change the output directory. Keep previews based on demo data.
 

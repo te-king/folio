@@ -1,16 +1,18 @@
 //! CSS owns the slot. The connection and latest image outlive individual DOM
 //! nodes, so switching windows never restarts the client.
-use anyhow::{Context, Result};
+use anyhow::Result;
 use anyrender::{PaintScene, Scene};
 use blitz_dom::{BaseDocument, BoundingRect, Widget};
 use blitz_traits::events::{MouseEventButton, PointerCoords, UiEventData};
-use folio_wayland::{Control, Frame, Guest, Input, Size};
+use folio_wayland::{Compositor, Frame, Input, Launch, Size, WindowId};
 use kurbo::{Affine, Rect, RoundedRect};
 use peniko::{Blob, Fill, ImageAlphaType, ImageBrush, ImageData, ImageFormat};
-use std::{cell::RefCell, ffi::OsString, rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::BTreeMap, ffi::OsString, rc::Rc, time::Duration};
 use winit::platform::scancode::PhysicalKeyExtScancode;
 
-const ID: &str = "wayland";
+fn element(id: WindowId) -> String {
+    format!("wayland-{id}")
+}
 
 struct Image {
     layers: Vec<(ImageBrush, Affine)>,
@@ -78,10 +80,9 @@ impl Image {
     }
 }
 
-#[derive(Default)]
 struct Slot {
     size: Size,
-    control: Option<Control>,
+    visible: bool,
     image: Option<Image>,
 }
 struct Surface(Rc<RefCell<Slot>>);
@@ -98,15 +99,8 @@ impl Widget for Surface {
         if width == 0 || height == 0 {
             return scene;
         }
-        let mut slot = self.0.borrow_mut();
+        let slot = self.0.borrow();
         let (w, h) = (width as f64, height as f64);
-        let size = ((w / scale).round() as i32, (h / scale).round() as i32);
-        if size != slot.size {
-            slot.size = size;
-            if let Some(control) = &slot.control {
-                control.resize(size);
-            }
-        }
         if let Some(image) = &slot.image {
             let fit = image.fit(w, h);
             let transform = Affine::translate((fit.left, fit.top)) * Affine::scale(fit.scale);
@@ -136,134 +130,211 @@ impl Widget for Surface {
 }
 
 pub(super) struct Session {
-    guest: Guest,
-    slot: Rc<RefCell<Slot>>,
-    hovering: bool,
+    pub display: Compositor,
+    slots: BTreeMap<WindowId, Rc<RefCell<Slot>>>,
+    hovering: Option<WindowId>,
     buttons: Vec<u32>,
-    focused: bool,
-    visible: bool,
+    pub focused: Option<WindowId>,
 }
-fn bind(dom: &mut BaseDocument, slot: &Rc<RefCell<Slot>>) {
-    if let Some(id) = dom.get_element_by_id(ID) {
-        dom.mutate()
-            .set_custom_widget(id, Box::new(Surface(slot.clone())));
-    }
-}
+
 impl Session {
     pub fn start(
         dom: &mut BaseDocument,
-        argv: &[OsString],
+        argv: &[&[OsString]],
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self> {
-        let slot = Rc::new(RefCell::new(Slot::default()));
-        bind(dom, &slot);
         dom.resolve_at_time_origin();
-        let id = dom
-            .get_element_by_id(ID)
-            .context("Missing Wayland surface")?;
-        let layout = dom
-            .get_node(id)
-            .context("Missing layout")?
-            .final_layout()
-            .size;
-        let size = (layout.width.round() as i32, layout.height.round() as i32);
-        let guest = Guest::start(argv, size, wake)?;
-        slot.borrow_mut().size = size;
-        slot.borrow_mut().control = Some(guest.control());
-        Ok(Self {
-            guest,
-            slot,
-            hovering: false,
+        let launches: Vec<_> = argv
+            .iter()
+            .enumerate()
+            .map(|(i, args)| {
+                let size = dom
+                    .get_element_by_id(&element(WindowId::first(i)))
+                    .and_then(|id| dom.get_node(id))
+                    .map(|node| node.final_layout().size)
+                    .map(|s| (s.width.round() as i32, s.height.round() as i32))
+                    .filter(|&(w, h)| w > 0 && h > 0)
+                    // CSS can initially hide inactive tiles on a narrow display.
+                    .unwrap_or((800, 550));
+                Launch { argv: args, size }
+            })
+            .collect();
+        let display = Compositor::start(&launches, wake)?;
+        let mut session = Self {
+            display,
+            slots: BTreeMap::new(),
+            hovering: None,
             buttons: vec![],
-            focused: false,
-            visible: true,
-        })
+            focused: None,
+        };
+        for (i, launch) in launches.iter().enumerate() {
+            session.add(WindowId::first(i), launch.size);
+        }
+        session.rebind(dom);
+        Ok(session)
     }
-    pub fn rebind(&mut self, dom: &mut BaseDocument) {
-        bind(dom, &self.slot);
-        if dom.get_element_by_id(ID).is_none() {
+    pub fn add(&mut self, id: WindowId, size: Size) {
+        self.slots.insert(
+            id,
+            Rc::new(RefCell::new(Slot {
+                size,
+                image: None,
+                visible: true,
+            })),
+        );
+    }
+    pub fn remove(&mut self, id: WindowId) {
+        if self.hovering == Some(id) {
+            self.leave();
+        }
+        if self.focused == Some(id) {
             self.blur();
+        }
+        self.slots.remove(&id);
+    }
+    pub fn rebind(&self, dom: &mut BaseDocument) {
+        for (&id, slot) in &self.slots {
+            if let Some(node) = dom.get_element_by_id(&element(id)) {
+                dom.mutate()
+                    .set_custom_widget(node, Box::new(Surface(slot.clone())));
+            }
         }
     }
     pub fn snapshot(&self) -> Result<()> {
-        let frame = self.guest.wait_for_frame(Duration::from_secs(8))?;
-        self.slot.borrow_mut().image = Some(frame.into());
+        let start = std::time::Instant::now();
+        for &id in self.slots.keys() {
+            let frame = self
+                .display
+                .wait_for_frame(id, Duration::from_secs(8).saturating_sub(start.elapsed()))?;
+            self.present(id, Some(frame));
+        }
         Ok(())
     }
     #[cfg(test)]
-    pub fn dimensions(&self) -> Option<Size> {
-        self.slot.borrow().image.as_ref().map(|i| i.size)
+    pub fn dimensions(&self, id: WindowId) -> Option<Size> {
+        self.slots.get(&id)?.borrow().image.as_ref().map(|i| i.size)
     }
-    pub fn sync_visibility(&mut self, dom: &BaseDocument) {
-        let visible = dom
-            .get_element_by_id(ID)
-            .and_then(|id| dom.get_client_bounding_rect(id))
-            .is_some_and(|r| r.width > 0. && r.height > 0.);
-        if self.visible != visible {
-            self.visible = visible;
-            self.guest.control().set_visible(visible);
-            if !visible {
-                self.blur();
+    #[cfg(test)]
+    pub fn layer_count(&self, id: WindowId) -> usize {
+        self.slots[&id]
+            .borrow()
+            .image
+            .as_ref()
+            .map_or(0, |i| i.layers.len())
+    }
+    /// Configure from the resolved CSS rectangle before painting. Return
+    /// whether visible clients already match it (fixed-size clients may not).
+    pub fn sync_layout(&mut self, dom: &BaseDocument) -> bool {
+        let mut ready = true;
+        for (&key, slot) in &self.slots {
+            let bounds = dom
+                .get_element_by_id(&element(key))
+                .and_then(|id| dom.get_client_bounding_rect(id))
+                .filter(|r| r.width > 0. && r.height > 0.);
+            let mut slot = slot.borrow_mut();
+            let visible = bounds.is_some();
+            if slot.visible != visible {
+                slot.visible = visible;
+                self.display.control(key).set_visible(visible);
+            }
+            if let Some(r) = bounds {
+                let size = (r.width.round() as i32, r.height.round() as i32);
+                if size != slot.size {
+                    slot.size = size;
+                    self.display.control(key).resize(size);
+                }
+                ready &= slot.image.as_ref().is_some_and(|image| image.size == size);
             }
         }
+        if self
+            .focused
+            .is_some_and(|key| !self.slots[&key].borrow().visible)
+        {
+            self.blur();
+        }
+        ready
     }
-    pub fn take(&self) -> folio_wayland::Update {
-        self.guest.take()
+    pub fn present(&self, id: WindowId, frame: Option<Frame>) {
+        if let Some(slot) = self.slots.get(&id) {
+            slot.borrow_mut().image = frame.map(Into::into);
+        }
     }
-    pub fn present(&self, frame: Option<Frame>) {
-        self.slot.borrow_mut().image = frame.map(Into::into);
-    }
-    pub fn close(&self) {
-        self.guest.control().close();
-    }
-    fn send(&self, input: Input) {
-        self.guest.control().input(input);
+    fn send(&self, id: WindowId, input: Input) {
+        self.display.control(id).input(input);
     }
     fn leave(&mut self) {
-        if self.hovering {
-            self.send(Input::Leave);
-            self.hovering = false;
+        if let Some(id) = self.hovering.take() {
+            self.send(id, Input::Leave);
         }
     }
     pub fn blur(&mut self) {
-        for code in std::mem::take(&mut self.buttons) {
-            self.send(Input::Button { code, down: false });
-        }
-        self.leave();
-        if self.focused {
-            self.send(Input::Focus(false));
-            self.focused = false;
+        if let Some(id) = self.focused.take() {
+            for code in std::mem::take(&mut self.buttons) {
+                self.send(id, Input::Button { code, down: false });
+            }
+            self.send(id, Input::Focus(false));
         }
     }
-    fn motion(&mut self, dom: &BaseDocument, coords: PointerCoords) -> bool {
+    pub fn focus(&mut self, dom: &mut BaseDocument, next: Option<WindowId>) {
+        if next != self.focused {
+            self.blur();
+        }
+        if let Some(id) = next
+            && let Some(slot) = self.slots.get(&id)
+            && let Some(node) = dom.get_element_by_id(&element(id))
+        {
+            if !slot.borrow().visible {
+                slot.borrow_mut().visible = true;
+                self.display.control(id).set_visible(true);
+            }
+            if dom.get_focussed_node_id() != Some(node) {
+                dom.set_focus_to(node);
+            }
+            if self.focused != Some(id) {
+                self.focused = Some(id);
+                self.send(id, Input::Focus(true));
+            }
+        }
+    }
+    fn motion(&mut self, dom: &BaseDocument, coords: PointerCoords) -> Option<WindowId> {
         let grabbed = !self.buttons.is_empty();
-        let target = dom.get_element_by_id(ID).and_then(|id| {
-            if !grabbed && dom.element_from_point(coords.client_x, coords.client_y) != Some(id) {
+        let hit = if grabbed {
+            None
+        } else {
+            dom.element_from_point(coords.client_x, coords.client_y)
+        };
+        let target = self.slots.iter().find_map(|(&key, slot)| {
+            let node = dom.get_element_by_id(&element(key))?;
+            if (grabbed && self.focused != Some(key)) || (!grabbed && hit != Some(node)) {
                 return None;
             }
-            let bounds = dom.get_client_bounding_rect(id)?;
+            let bounds = dom.get_client_bounding_rect(node)?;
             if bounds.width <= 0. || bounds.height <= 0. {
                 return None;
             }
-            self.slot
+            let (x, y) = slot
                 .borrow()
                 .image
                 .as_ref()?
-                .point(bounds, coords, grabbed)
+                .point(bounds, coords, grabbed)?;
+            Some((key, x, y))
         });
-        if let Some((x, y)) = target {
-            self.send(Input::Motion(x, y));
-            self.hovering = true;
-            true
+        if let Some((key, x, y)) = target {
+            if self.hovering != Some(key) {
+                self.leave();
+            }
+            self.send(key, Input::Motion(x, y));
+            self.hovering = Some(key);
+            Some(key)
         } else {
             self.leave();
-            false
+            None
         }
     }
     pub fn input(&mut self, dom: &mut BaseDocument, event: &UiEventData) -> bool {
         use UiEventData::*;
         match event {
-            PointerMove(p) => self.motion(dom, p.coords),
+            PointerMove(p) => self.motion(dom, p.coords).is_some(),
             PointerDown(p) | PointerUp(p) => {
                 let down = matches!(event, PointerDown(_));
                 let code = match p.button {
@@ -273,20 +344,14 @@ impl Session {
                     MouseEventButton::Fourth => 0x113,
                     MouseEventButton::Fifth => 0x114,
                 };
-                if !self.motion(dom, p.coords) {
+                let Some(id) = self.motion(dom, p.coords) else {
                     if down {
                         self.blur();
                     }
                     return false;
-                }
+                };
                 if down {
-                    if let Some(id) = dom.get_element_by_id(ID) {
-                        dom.set_focus_to(id);
-                    }
-                    if !self.focused {
-                        self.send(Input::Focus(true));
-                        self.focused = true;
-                    }
+                    self.focus(dom, Some(id));
                     if !self.buttons.contains(&code) {
                         self.buttons.push(code);
                     }
@@ -295,29 +360,41 @@ impl Session {
                 } else {
                     return false;
                 }
-                self.send(Input::Button { code, down });
+                self.send(id, Input::Button { code, down });
                 if !down && self.buttons.is_empty() {
                     self.motion(dom, p.coords);
                 }
                 true
             }
             PointerLeave(_) | PointerCancel(_) => {
-                self.blur();
+                self.leave();
+                if !self.buttons.is_empty() {
+                    self.blur();
+                }
                 false
             }
-            Wheel(w) if self.motion(dom, w.coords) => {
+            Wheel(w) => {
+                let Some(id) = self.motion(dom, w.coords) else {
+                    return false;
+                };
                 let (x, y) = w.delta.to_pixels(15.);
-                self.send(Input::Axis(-x, -y));
+                self.send(id, Input::Axis(-x, -y));
                 true
             }
-            KeyDown(k) | KeyUp(k) if self.focused => {
+            KeyDown(k) | KeyUp(k) => {
+                let Some(id) = self.focused else {
+                    return false;
+                };
                 if !k.is_auto_repeating
                     && let Some(code) = k.code.to_scancode()
                 {
-                    self.send(Input::Key {
-                        code,
-                        down: matches!(event, KeyDown(_)),
-                    });
+                    self.send(
+                        id,
+                        Input::Key {
+                            code,
+                            down: matches!(event, KeyDown(_)),
+                        },
+                    );
                 }
                 true
             }

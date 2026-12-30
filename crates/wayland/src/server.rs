@@ -1,8 +1,10 @@
+mod input;
 use super::{
     Input, Mailbox, ManagedProcess, Request, Size, Update, shm,
     tree::{Tree, belongs_to},
 };
-use anyhow::{Context, Result, bail};
+use super::{WindowId, popup::Popups};
+use anyhow::{Context, Result};
 use smithay::{
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
     delegate_compositor, delegate_data_device, delegate_output, delegate_seat, delegate_shm,
@@ -24,7 +26,7 @@ use smithay::{
             shell::server::xdg_toplevel,
         },
         wayland_server::{
-            Client, Display,
+            Client, Display, Resource,
             backend::{ClientData, ClientId, DisconnectReason},
             protocol::{
                 wl_buffer::WlBuffer, wl_callback::WlCallback, wl_output, wl_seat::WlSeat,
@@ -54,11 +56,9 @@ use smithay::{
         shm::{ShmHandler, ShmState},
     },
 };
+use std::collections::{BTreeMap, VecDeque};
 use std::{
-    os::{
-        fd::{AsFd, OwnedFd},
-        unix::net::UnixStream,
-    },
+    os::fd::{AsFd, OwnedFd},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -68,6 +68,7 @@ use std::{
 
 #[derive(Default)]
 struct Connection {
+    index: usize,
     compositor: CompositorClientState,
     gone: AtomicBool,
 }
@@ -77,6 +78,64 @@ impl ClientData for Connection {
     }
 }
 
+struct Window {
+    top: Option<ToplevelSurface>,
+    tree: Tree,
+    popups: Popups,
+    size: Size,
+    visible: bool,
+    closing: bool,
+    callbacks: Vec<WlCallback>,
+}
+impl Window {
+    fn new(size: Size) -> Self {
+        Self {
+            top: None,
+            tree: Tree::default(),
+            popups: Popups::default(),
+            size,
+            visible: true,
+            closing: false,
+            callbacks: vec![],
+        }
+    }
+    fn root(&self) -> Option<&WlSurface> {
+        self.top.as_ref().map(|t| t.wl_surface())
+    }
+    fn owns(&self, s: &WlSurface) -> bool {
+        self.root().is_some_and(|r| belongs_to(s.clone(), r)) || self.popups.find(s).is_some()
+    }
+    fn configure(&self, active: bool) {
+        let Some(top) = &self.top else { return };
+        top.with_pending_state(|p| {
+            p.size = Some(self.size.into());
+            p.states.set(xdg_toplevel::State::Maximized);
+            if active {
+                p.states.set(xdg_toplevel::State::Activated);
+            } else {
+                p.states.unset(xdg_toplevel::State::Activated);
+            }
+        });
+        if top.is_initial_configure_sent() {
+            top.send_pending_configure();
+        }
+    }
+    fn close(&mut self) {
+        self.closing = true;
+        self.popups.dismiss(&mut self.tree);
+        if let Some(top) = &self.top {
+            top.send_close();
+        }
+    }
+}
+
+struct Peer {
+    connection: Arc<Connection>,
+    process: Option<ManagedProcess>,
+    next: u32,
+    size: Size,
+    disconnected: Option<Instant>,
+}
 struct Server {
     compositor: CompositorState,
     shell: XdgShellState,
@@ -85,23 +144,21 @@ struct Server {
     seat: Seat<Self>,
     data: DataDeviceState,
     output: Output,
-    window: Option<ToplevelSurface>,
-    tree: Tree,
-    size: Size,
+    peers: BTreeMap<usize, Peer>,
+    windows: BTreeMap<WindowId, Window>,
     mailbox: Arc<Mailbox>,
     start: Instant,
-    callbacks: Vec<WlCallback>,
-    focused: bool,
-    visible: bool,
+    focused: Option<WindowId>,
+    hovering: Option<WindowId>,
+    buttons: Vec<u32>,
+    serials: VecDeque<Serial>,
     stop: bool,
-    error: Option<anyhow::Error>,
 }
+
 pub(super) fn run(
-    socket: UnixStream,
-    size: Size,
+    clients: Vec<super::Connected>,
     rx: Channel<Request>,
     mailbox: Arc<Mailbox>,
-    mut process: ManagedProcess,
 ) -> Result<()> {
     let mut display = Display::<Server>::new()?;
     let mut dh = display.handle();
@@ -121,6 +178,35 @@ pub(super) fn run(
             model: "Embedded".into(),
         },
     );
+    let mut windows = BTreeMap::new();
+    let mut peers = BTreeMap::new();
+    for super::Connected {
+        index,
+        socket,
+        child,
+        size,
+    } in clients
+    {
+        let connection = Arc::new(Connection {
+            index,
+            ..Default::default()
+        });
+        dh.insert_client(socket, connection.clone())?;
+        peers.insert(
+            index,
+            Peer {
+                connection,
+                process: Some(child),
+                next: 0,
+                size,
+                disconnected: None,
+            },
+        );
+        windows.insert(WindowId::first(index), Window::new(size));
+    }
+    let size = windows
+        .values()
+        .fold((1, 1), |(x, y), w| (x.max(w.size.0), y.max(w.size.1)));
     let mode = Mode {
         size: size.into(),
         refresh: 60_000,
@@ -133,6 +219,7 @@ pub(super) fn run(
     );
     output.set_preferred(mode);
     output.create_global::<Server>(&dh);
+
     let mut server = Server {
         compositor: CompositorState::new::<Server>(&dh),
         shell: XdgShellState::new::<Server>(&dh),
@@ -141,22 +228,17 @@ pub(super) fn run(
         seat_state,
         seat,
         output,
-        window: None,
-        tree: Tree::default(),
-        size,
+        windows,
+        peers,
         mailbox,
         start: Instant::now(),
-        callbacks: vec![],
-        focused: false,
-        visible: true,
+        focused: None,
+        hovering: None,
+        buttons: vec![],
+        serials: VecDeque::new(),
         stop: false,
-        error: None,
     };
-    let connection = Arc::new(Connection::default());
-    dh.insert_client(socket, connection.clone())?;
     let mut events = EventLoop::<Server>::try_new()?;
-    // Register a duplicate of the poll descriptor. This leaves Display owned
-    // here so we can dispatch and flush after either source wakes the loop.
     events
         .handle()
         .insert_source(
@@ -171,187 +253,168 @@ pub(super) fn run(
     events
         .handle()
         .insert_source(rx, |message, _, state| match message {
-            Event::Msg(Request::Input(input)) => state.input(input),
-            Event::Msg(Request::Size(size)) => state.resize(size),
-            Event::Msg(Request::Visible(visible)) => state.visible = visible,
-            Event::Msg(Request::Close) => {
-                if let Some(window) = &state.window {
-                    window.send_close();
-                }
-            }
-            Event::Msg(Request::Shutdown) | Event::Closed => state.stop = true,
+            Event::Msg(req) => state.request(req),
+            Event::Closed => state.stop = true,
         })
         .map_err(|e| e.error)?;
+
     let mut frame_at = Instant::now();
     loop {
-        let delay = if !server.visible || server.callbacks.is_empty() {
-            None
-        } else {
-            Some(frame_at.saturating_duration_since(Instant::now()))
-        };
+        let mut delay = server
+            .windows
+            .values()
+            .any(|w| w.visible && !w.callbacks.is_empty())
+            .then(|| frame_at.saturating_duration_since(Instant::now()));
+        if server
+            .peers
+            .values()
+            .any(|p| p.disconnected.is_some() && p.process.is_some())
+        {
+            delay = Some(delay.unwrap_or(Duration::MAX).min(Duration::from_millis(5)));
+        }
         events.dispatch(delay, &mut server)?;
         display.dispatch_clients(&mut server)?;
-        if let Some(e) = server.error.take() {
-            return Err(e);
-        }
-        if server.tree.dirty
-            && let Some(window) = &server.window
-        {
-            let frame = server.tree.frame(window.wl_surface());
-            server.mailbox.update(Update::Present(frame));
-        }
+        server.reap();
         if server.stop {
-            if let Some(window) = &server.window {
-                window.send_close();
+            for w in server.windows.values_mut() {
+                w.close();
             }
             display.flush_clients()?;
             break;
         }
-        if connection.gone.load(Ordering::Acquire) {
-            break;
+        if server.peers.values().all(|p| p.process.is_none()) {
+            return Ok(());
         }
-        if server.visible && !server.callbacks.is_empty() && Instant::now() >= frame_at {
-            let now = server.time();
-            for cb in server.callbacks.drain(..) {
-                cb.done(now);
+        server.sync_keyboard();
+        let mut advanced = false;
+        let now = server.time();
+        let due = Instant::now() >= frame_at;
+        for (&id, w) in &mut server.windows {
+            if w.tree.dirty
+                && let Some(top) = &w.top
+            {
+                let frame = w.tree.frame(top.wl_surface(), w.popups.layers());
+                server.mailbox.update(id, Update::Present(frame));
             }
+            if due && w.visible && !w.callbacks.is_empty() {
+                for cb in w.callbacks.drain(..) {
+                    cb.done(now);
+                }
+                advanced = true;
+            }
+        }
+        if advanced {
             frame_at = Instant::now() + Duration::from_micros(16_667);
         }
         display.flush_clients()?;
     }
     drop(display);
-    // Give a regular xdg client time to finish its own shutdown.
+    // Give all children the same grace period, then ManagedProcess reaps them.
     for _ in 0..20 {
-        if let Some(status) = process.0.try_wait()? {
-            if !status.success() && !server.stop {
-                bail!("Wayland client exited with {status}")
-            }
+        if server.peers.values_mut().all(|p| {
+            p.process
+                .as_mut()
+                .is_none_or(|child| matches!(child.0.try_wait(), Ok(Some(_))))
+        }) {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
     Ok(())
 }
-
 impl Server {
     fn time(&self) -> u32 {
         self.start.elapsed().as_millis() as u32
     }
-    fn resize(&mut self, size: Size) {
-        if self.size == size {
-            return;
-        }
-        let previous = self.output.current_mode();
-        let mode = Mode {
-            size: size.into(),
-            refresh: 60_000,
-        };
-        self.output.set_preferred(mode);
-        self.output
-            .change_current_state(Some(mode), None, None, None);
-        if let Some(previous) = previous {
-            self.output.delete_mode(previous);
-        }
-        self.size = size;
-        if let Some(window) = &self.window {
-            window.with_pending_state(|pending| pending.size = Some(size.into()));
-            if window.is_initial_configure_sent() {
-                window.send_pending_configure();
+    fn reap(&mut self) {
+        for (&index, peer) in &mut self.peers {
+            let Some(child) = &mut peer.process else {
+                continue;
+            };
+            if !peer.connection.gone.load(Ordering::Acquire) {
+                continue;
             }
+            let since = peer.disconnected.get_or_insert_with(Instant::now);
+            let result = match child.0.try_wait() {
+                Ok(None) if since.elapsed() < Duration::from_millis(100) => continue,
+                Ok(Some(status)) if !status.success() => {
+                    Err(format!("Wayland client exited with {status}"))
+                }
+                Err(e) => Err(e.to_string()),
+                _ => Ok(()),
+            };
+            peer.process = None;
+            self.windows.retain(|id, _| id.client != index);
+            self.mailbox.exited(index, result);
+        }
+        if self
+            .focused
+            .is_some_and(|id| !self.windows.contains_key(&id))
+        {
+            self.focus(None);
+        }
+        if self
+            .hovering
+            .is_some_and(|id| !self.windows.contains_key(&id))
+        {
+            self.leave();
         }
     }
-    fn input(&mut self, event: Input) {
-        let Some(window) = &self.window else { return };
-        let surface = window.wl_surface().clone();
-        let keyboard = self.seat.get_keyboard().unwrap();
-        let pointer = self.seat.get_pointer().unwrap();
-        let serial = SERIAL_COUNTER.next_serial();
-        let time = self.time();
-        match event {
-            Input::Focus(focus) => {
-                self.focused = focus;
-                if !focus {
-                    for code in keyboard.pressed_keys() {
-                        keyboard.input::<(), _>(
-                            self,
-                            code,
-                            KeyState::Released,
-                            SERIAL_COUNTER.next_serial(),
-                            time,
-                            |_, _, _| FilterResult::Forward,
-                        );
+    fn owner(&self, surface: &WlSurface) -> Option<WindowId> {
+        self.windows
+            .iter()
+            .find(|(_, w)| w.owns(surface))
+            .map(|(&id, _)| id)
+    }
+    fn request(&mut self, req: Request) {
+        match req {
+            Request::Input(id, input) => self.input(id, input),
+            Request::Size(id, size) => {
+                if let Some(w) = self.windows.get_mut(&id) {
+                    w.size = size;
+                    w.configure(self.focused == Some(id));
+                    w.popups.resize(size);
+                }
+                // One shared output must accommodate the largest configured client.
+                let size = self
+                    .windows
+                    .values()
+                    .fold((1, 1), |(x, y), w| (x.max(w.size.0), y.max(w.size.1)));
+                let mode = Mode {
+                    size: size.into(),
+                    refresh: 60_000,
+                };
+                if let Some(old) = self.output.current_mode()
+                    && old != mode
+                {
+                    self.output.set_preferred(mode);
+                    self.output
+                        .change_current_state(Some(mode), None, None, None);
+                    self.output.delete_mode(old);
+                }
+            }
+            Request::Visible(id, visible) => {
+                if !visible {
+                    if self.focused == Some(id) {
+                        self.focus(None);
+                    }
+                    if self.hovering == Some(id) {
+                        self.leave();
                     }
                 }
-                keyboard.set_focus(self, focus.then_some(surface), serial);
-            }
-            Input::Key { code, down } if self.focused => {
-                keyboard.input::<(), _>(
-                    self,
-                    (code + 8).into(),
-                    if down {
-                        KeyState::Pressed
-                    } else {
-                        KeyState::Released
-                    },
-                    serial,
-                    time,
-                    |_, _, _| FilterResult::Forward,
-                );
-            }
-            Input::Key { .. } => {}
-            Input::Motion(x, y) => {
-                let target = self.tree.hit(x, y);
-                pointer.motion(
-                    self,
-                    target,
-                    &MotionEvent {
-                        location: (x, y).into(),
-                        serial,
-                        time,
-                    },
-                );
-                pointer.frame(self);
-            }
-            Input::Leave => {
-                let location = pointer.current_location();
-                pointer.motion(
-                    self,
-                    None,
-                    &MotionEvent {
-                        location,
-                        serial,
-                        time,
-                    },
-                );
-                pointer.frame(self);
-            }
-            Input::Button { code, down } => {
-                pointer.button(
-                    self,
-                    &ButtonEvent {
-                        button: code,
-                        serial,
-                        time,
-                        state: if down {
-                            ButtonState::Pressed
-                        } else {
-                            ButtonState::Released
-                        },
-                    },
-                );
-                pointer.frame(self);
-            }
-            Input::Axis(x, y) => {
-                let mut axis = AxisFrame::new(time).source(AxisSource::Wheel);
-                if x != 0. {
-                    axis = axis.value(Axis::Horizontal, x);
+                if let Some(w) = self.windows.get_mut(&id) {
+                    w.visible = visible;
+                    if !visible {
+                        w.popups.dismiss(&mut w.tree);
+                    }
                 }
-                if y != 0. {
-                    axis = axis.value(Axis::Vertical, y);
-                }
-                pointer.axis(self, axis);
-                pointer.frame(self);
             }
+            Request::Close(id) => {
+                if let Some(w) = self.windows.get_mut(&id) {
+                    w.close();
+                }
+            }
+            Request::Shutdown => self.stop = true,
         }
     }
 }
@@ -374,31 +437,84 @@ impl XdgShellHandler for Server {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.shell
     }
-    fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        if self.window.is_some() {
-            surface.send_close();
+    fn new_toplevel(&mut self, top: ToplevelSurface) {
+        let Some(client) = top.wl_surface().client() else {
             return;
+        };
+        let index = client.get_data::<Connection>().unwrap().index;
+        let peer = self.peers.get_mut(&index).unwrap();
+        let id = WindowId {
+            client: index,
+            number: peer.next,
+        };
+        peer.next += 1;
+        let w = self
+            .windows
+            .entry(id)
+            .or_insert_with(|| Window::new(peer.size));
+        w.top = Some(top);
+        w.configure(self.focused == Some(id));
+        if w.closing {
+            w.close();
         }
-        surface.with_pending_state(|pending| {
-            pending.size = Some(self.size.into());
-            pending.states.set(xdg_toplevel::State::Maximized);
-            pending.states.set(xdg_toplevel::State::Activated);
-        });
-        self.window = Some(surface);
     }
-    fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
-        if self.window.as_ref() == Some(&surface) {
-            self.window = None;
-            self.tree = Tree::default();
-            self.mailbox.update(Update::Present(None));
+    fn toplevel_destroyed(&mut self, top: ToplevelSurface) {
+        if let Some(id) = self.owner(top.wl_surface()) {
+            if self.focused == Some(id) {
+                self.focus(None);
+            }
+            if self.hovering == Some(id) {
+                self.leave();
+            }
+            self.windows.remove(&id);
+            self.mailbox.update(id, Update::Closed);
         }
     }
-    fn new_popup(&mut self, s: PopupSurface, _: PositionerState) {
-        s.send_popup_done();
+    fn minimize_request(&mut self, top: ToplevelSurface) {
+        if let Some(id) = self.owner(top.wl_surface()) {
+            self.mailbox.publish(|c| {
+                c.minimized.insert(id);
+            });
+        }
     }
-    fn grab(&mut self, _: PopupSurface, _: WlSeat, _: Serial) {}
-    fn reposition_request(&mut self, s: PopupSurface, _: PositionerState, _: u32) {
-        s.send_popup_done();
+    fn new_popup(&mut self, popup: PopupSurface, positioner: PositionerState) {
+        if let Some(parent) = popup.get_parent_surface()
+            && let Some(id) = self.owner(&parent)
+            && let Some(w) = self.windows.get_mut(&id)
+            && w.visible
+        {
+            w.popups.add(popup, parent, positioner, w.size);
+        } else {
+            popup.send_popup_done();
+        }
+    }
+    fn grab(&mut self, popup: PopupSurface, seat: WlSeat, serial: Serial) {
+        if let Some(id) = self.owner(popup.wl_surface())
+            && let Some(w) = self.windows.get_mut(&id)
+        {
+            if self.focused == Some(id)
+                && self.seat.owns(&seat)
+                && self.serials.contains(&serial)
+                && let Some(top) = &w.top
+                && w.popups.grab(&popup, top.wl_surface())
+            {
+                return;
+            }
+            w.popups.remove(&popup, &mut w.tree, true);
+        }
+    }
+    fn reposition_request(&mut self, popup: PopupSurface, p: PositionerState, token: u32) {
+        if let Some(id) = self.owner(popup.wl_surface()) {
+            let w = &self.windows[&id];
+            w.popups.reposition(&popup, p, token, w.size);
+        }
+    }
+    fn popup_destroyed(&mut self, popup: PopupSurface) {
+        if let Some(id) = self.owner(popup.wl_surface())
+            && let Some(w) = self.windows.get_mut(&id)
+        {
+            w.popups.remove(&popup, &mut w.tree, false);
+        }
     }
 }
 impl CompositorHandler for Server {
@@ -409,13 +525,14 @@ impl CompositorHandler for Server {
         &client.get_data::<Connection>().unwrap().compositor
     }
     fn destroyed(&mut self, surface: &WlSurface) {
-        self.tree.remove(surface);
+        for w in self.windows.values_mut() {
+            w.tree.remove(surface);
+        }
     }
     fn commit(&mut self, surface: &WlSurface) {
-        let (assignment, scale, transform, geometry) = with_states(surface, |states| {
+        let (assignment, scale, transform, geometry, callbacks) = with_states(surface, |states| {
             let mut attrs = states.cached_state.get::<SurfaceAttributes>();
             let attrs = attrs.current();
-            self.callbacks.append(&mut attrs.frame_callbacks);
             attrs.damage.clear();
             let geometry = states
                 .cached_state
@@ -427,43 +544,64 @@ impl CompositorHandler for Server {
                 attrs.buffer_scale,
                 attrs.buffer_transform,
                 geometry,
+                std::mem::take(&mut attrs.frame_callbacks),
             )
         });
-        let window = self
-            .window
-            .as_ref()
-            .filter(|w| belongs_to(surface.clone(), w.wl_surface()));
-        if let Some(w) = window {
-            if surface == w.wl_surface() && !w.is_initial_configure_sent() {
-                w.send_configure();
+        let Some(id) = self.owner(surface) else {
+            // Cursors and dismissed popups still own their buffers.
+            if let Some(BufferAssignment::NewBuffer(buffer)) = assignment {
+                buffer.release();
             }
-            self.tree.dirty = true;
+            for cb in callbacks {
+                cb.done(self.time());
+            }
+            return;
+        };
+        let w = self.windows.get_mut(&id).unwrap();
+        w.callbacks.extend(callbacks);
+        w.tree.dirty = true;
+        let popup = w.popups.find(surface).cloned();
+        let top = w.top.as_ref().unwrap();
+        if let Some(p) = &popup {
+            if p.wl_surface() == surface && !p.is_initial_configure_sent() {
+                let _ = p.send_configure();
+            }
+        } else if top.wl_surface() == surface && !top.is_initial_configure_sent() {
+            top.send_configure();
         }
         match assignment {
             Some(BufferAssignment::NewBuffer(buffer)) => {
-                // A cursor or transient surface must never replace the root.
-                if let Some(window) = window
-                    && window.ensure_configured()
+                if popup
+                    .as_ref()
+                    .map_or_else(|| top.ensure_configured(), |p| p.ensure_configured())
                 {
                     self.output.enter(surface);
-                    if transform != wl_output::Transform::Normal {
-                        self.error =
-                            Some(anyhow::anyhow!("Rotated Wayland buffers are not supported"));
+                    let result = if transform != wl_output::Transform::Normal {
+                        Err(anyhow::anyhow!("Rotated Wayland buffers are not supported"))
                     } else {
-                        if let Err(e) = shm::capture(&buffer, scale, geometry)
-                            .and_then(|image| self.tree.insert(surface, image))
-                        {
-                            self.error = Some(e);
-                        }
+                        shm::capture(&buffer, scale, geometry)
+                            .and_then(|image| w.tree.insert(surface, image))
+                    };
+                    if let Err(e) = result {
+                        // A bad client must not tear down its neighbours.
+                        surface.post_error(2u32, format!("{e:#}"));
                     }
                 }
                 buffer.release();
             }
             Some(BufferAssignment::Removed) => {
                 self.output.leave(surface);
-                self.tree.remove(surface);
+                w.tree.remove(surface);
+                if surface == top.wl_surface() {
+                    w.popups.dismiss(&mut w.tree);
+                    top.reset_initial_configure_sent();
+                } else if let Some(p) = popup
+                    && p.wl_surface() == surface
+                {
+                    w.popups.remove(&p, &mut w.tree, false);
+                }
             }
-            _ => {}
+            None => {}
         }
     }
 }

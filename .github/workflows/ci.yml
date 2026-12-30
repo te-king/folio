@@ -16,11 +16,11 @@ jobs:
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
-      - name: Test real Wayland clients on the private Smithay socket
+      - name: Test real Wayland clients and menus on the shared Smithay seat
         run: |
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           cargo test --locked -p folio-wayland --test clients -- --ignored
-          cargo test --locked -p folio-desktop --lib embedded_terminal -- --ignored
+          cargo test --locked -p folio-desktop --lib embedded_ -- --ignored
       - name: Test local model protocol on loopback
         run: cargo test --locked -p folio-ollama loopback_protocol -- --ignored
       - name: Check the HTML evaluator without a display or model server

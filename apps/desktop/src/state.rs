@@ -1,4 +1,7 @@
-use crate::{App, Mode};
+use crate::{
+    App, Mode,
+    windows::{Window, Workspace},
+};
 use anyhow::{Context, Result, bail, ensure};
 use folio_calendar::{Calendar, Date, Event, EventId, Group, Slot, View};
 use folio_files::{
@@ -51,22 +54,13 @@ pub enum Message {
     Thumbnail,
     Model(u64, App, Result<String>),
 }
-/// A shell window only. The process and connection live in the native host.
-pub struct Embedded {
-    pub title: String,
-    pub visible: bool,
-    pub active: bool,
-}
 pub struct Desktop {
-    pub guest: Option<Embedded>,
+    pub windows: Workspace,
     pub calendar: Calendar,
     pub files: Browser,
     pub previews: Previews,
     pub reads: Reads,
     pub active: App,
-    pub split: bool,
-    pub minimized: bool,
-    pub expanded: bool,
     pub page: usize,
     layers: [Option<Layer>; 2],
     pub dialog: Option<Dialog>,
@@ -120,15 +114,12 @@ impl Desktop {
             Browser::new(source)?
         };
         let mut state = Self {
-            guest: None,
+            windows: Workspace::new(mode, active),
             calendar: Calendar::example(date),
             files,
             previews,
             reads,
             active,
-            split: mode == Mode::Both,
-            minimized: false,
-            expanded: false,
             page: 0,
             layers: [None, None],
             dialog: None,
@@ -288,70 +279,11 @@ impl Desktop {
         let start = (self.page * self.page_size()).min(ids.len());
         &ids[start..(start + self.page_size()).min(ids.len())]
     }
-    pub fn embed(&mut self, title: String, paired: bool) {
-        self.guest = Some(Embedded {
-            title,
-            visible: true,
-            active: true,
-        });
-        self.split = paired;
-    }
-    pub fn guest_active(&self) -> bool {
-        self.guest.as_ref().is_some_and(|g| g.visible && g.active)
-    }
-    pub fn guest_exited(&mut self) {
-        if self.guest.take().is_some_and(|g| g.visible) {
-            self.split = false;
-            self.expanded = false;
-            self.minimized = false;
+    pub fn guest_exited(&mut self, id: folio_wayland::WindowId) {
+        self.windows.closed(id, self.active);
+        if let Some(Window::Builtin(app)) = self.windows.active {
+            self.active = app;
         }
-    }
-    fn route_window(&mut self, cmd: &str) -> bool {
-        let Some(guest) = &mut self.guest else {
-            return false;
-        };
-        match cmd {
-            "guest-show" | "guest-zoom" => {
-                guest.visible = true;
-                guest.active = true;
-                self.minimized = false;
-                self.split = false;
-                self.expanded = cmd == "guest-zoom" && !self.expanded;
-            }
-            "guest-hide" => {
-                guest.visible = false;
-                guest.active = false;
-                self.minimized = !self.split;
-                self.split = false;
-                self.expanded = false;
-            }
-            "guest-focus" => guest.active = true,
-            "cancel" if guest.visible && !self.split => return false,
-            "split" => {
-                guest.visible = true;
-                self.minimized = false;
-                self.split = true;
-                self.expanded = false;
-            }
-            "close" | "minimize" if guest.visible && self.split => {
-                if cmd == "close" {
-                    self.layers[self.active as usize] = None;
-                }
-                guest.active = true;
-                self.split = false;
-            }
-            _ => {
-                if matches!(cmd, "show:calendar" | "show:files" | "maximize") {
-                    guest.visible = false;
-                }
-                if cmd == "ask" && guest.visible {
-                    self.split = true;
-                }
-                guest.active = false;
-                return false;
-            }
-        }
-        true
     }
     pub fn command(&mut self, app: App, cmd: &str, value: &str) -> Result<()> {
         self.error = None;
@@ -360,12 +292,30 @@ impl Desktop {
         {
             return Ok(());
         }
-        self.active = app;
-        if self.route_window(cmd) {
+        let (op, arg) = cmd.split_once(':').unwrap_or((cmd, ""));
+        if let Some(id) = self.windows.id(arg)
+            && op.starts_with("guest-")
+        {
+            let target = Window::Native(id);
+            match op {
+                "guest-show" => self.windows.show(target),
+                "guest-zoom" => self.windows.toggle_zoom(target),
+                "guest-hide" => self.windows.hide(target),
+                "guest-focus" => self.windows.activate(target),
+                _ => bail!("Unknown window command"),
+            }
+            if let Some(Window::Builtin(app)) = self.windows.active {
+                self.active = app;
+            }
             return Ok(());
         }
-        let (op, arg) = cmd.split_once(':').unwrap_or((cmd, ""));
-
+        self.active = app;
+        if !matches!(
+            op,
+            "cancel" | "show" | "split" | "minimize" | "close" | "maximize"
+        ) {
+            self.windows.activate(Window::Builtin(app));
+        }
         match op {
             "cancel" => self.cancel(),
             "show" => {
@@ -374,38 +324,21 @@ impl Desktop {
                 } else {
                     App::Calendar
                 };
-                self.minimized = false;
-                self.split = false;
+                self.windows.show(Window::Builtin(self.active));
             }
-            "split" => {
-                self.split = true;
-                self.expanded = false;
-                self.minimized = false;
-            }
-            "maximize" => {
-                self.split = false;
-                self.expanded = !self.expanded;
-            }
+            "split" => self.windows.tile(self.active),
+            "maximize" => self.windows.toggle_zoom(Window::Builtin(app)),
             "minimize" | "close" => {
                 if op == "close" {
                     self.layers[app as usize] = None;
                 }
-                if self.split {
-                    self.split = false;
-                    self.active = if app == App::Files {
-                        App::Calendar
-                    } else {
-                        App::Files
-                    };
-                } else {
-                    self.minimized = true;
+                self.windows.hide(Window::Builtin(app));
+                if let Some(Window::Builtin(other)) = self.windows.active {
+                    self.active = other;
                 }
             }
             "activate" => {}
-            "ask" => {
-                self.minimized = false;
-                self.dialog = Some(Dialog::Ask);
-            }
+            "ask" => self.dialog = Some(Dialog::Ask),
             "generate" => self.request(value)?,
             "accept" => {
                 if let Some(Dialog::Review(src, panel)) = self.dialog.take() {
