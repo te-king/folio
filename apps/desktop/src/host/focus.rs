@@ -29,7 +29,11 @@ impl Client {
         )
     }
 
-    fn within(&self, node: NodeId, root: &str) -> bool {
+    pub(super) fn focused_popup(&self) -> Option<crate::App> {
+        let app = self.state.popup_focus?;
+        (self.state.windows.active() == Some(app.owner()) && self.state.popup(app)).then_some(app)
+    }
+    pub(super) fn within(&self, node: NodeId, root: &str) -> bool {
         let Some(root) = self.dom.get_element_by_id(root) else {
             return false;
         };
@@ -66,8 +70,9 @@ impl Client {
             Keyboard::Window(id) => Some((id, self.state.windows.content(id))),
             _ => None,
         };
+        let popup = self.focused_popup();
         let guest = match window {
-            Some((_, Content::Native(id))) => Some(id),
+            Some((_, Content::Native(id))) if popup.is_none() => Some(id),
             _ => None,
         };
         if let Some(session) = &mut self.session {
@@ -81,12 +86,21 @@ impl Client {
         }
 
         let current = self.dom.get_focussed_node_id();
-        let next = match (target, window) {
-            (Keyboard::Dialog, _) => current
+        let next = match (target, window, popup) {
+            (Keyboard::Dialog, _, _) => current
                 .filter(|&n| self.within(n, "overlay"))
                 .or_else(|| self.dom.get_element_by_id("editor"))
                 .or_else(|| self.dom.query_selector(".modal button").ok().flatten()),
-            (_, Some((id, content))) => {
+            (_, Some(_), Some(app)) => {
+                let root = format!("panel-{}", app.key());
+                current.filter(|&n| self.within(n, &root)).or_else(|| {
+                    self.dom
+                        .query_selector(&format!("#{root} input, #{root} button"))
+                        .ok()
+                        .flatten()
+                })
+            }
+            (_, Some((id, content)), _) => {
                 let root = content.element();
                 let valid = current
                     .filter(|&n| self.within(n, &root) || (!changed && self.within(n, "dock")));
@@ -101,7 +115,7 @@ impl Client {
                     valid
                 }
             }
-            (Keyboard::Desktop, _) => current.filter(|&n| self.within(n, "dock")),
+            (Keyboard::Desktop, _, _) => current.filter(|&n| self.within(n, "dock")),
             _ => None,
         };
         if next != current {
@@ -125,12 +139,17 @@ impl Client {
         let selector = match self.keyboard() {
             Keyboard::Dialog => ".modal input, .modal button".into(),
             Keyboard::Window(id) => {
-                let window = self.state.windows.content(id);
-                if matches!(window, Content::Native(_)) {
-                    return false;
+                if let Some(app) = self.focused_popup() {
+                    let root = format!("panel-{}", app.key());
+                    format!("#{root} input, #{root} button")
+                } else {
+                    let window = self.state.windows.content(id);
+                    if matches!(window, Content::Native(_)) {
+                        return false;
+                    }
+                    let root = window.element();
+                    format!("#{root} input, #{root} button, #dock button")
                 }
-                let root = window.element();
-                format!("#{root} input, #{root} button, #dock button")
             }
             Keyboard::Desktop => "#dock button".into(),
             _ => return true,

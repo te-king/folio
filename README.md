@@ -31,6 +31,28 @@ In Calendar, pick **Focus time**, choose an open block and review it before savi
 
 See the narrow [Calendar](previews/narrow.png) and [Files](previews/files-narrow.png) previews.
 
+## Try generated controls
+
+These examples run locally with the same validator, renderer and actions used for model proposals. They work offline without Ollama.
+
+~~~sh
+target/debug/folio --app files --panel examples/rename.html --panel-placement popup
+target/debug/folio --panel examples/tickets.html --panel-placement window --size 800x620
+target/debug/folio --panel examples/print.html --panel-placement popup --anchor bottom-right --embed weston-image apps/files/assets/Hills.jpg
+~~~
+
+| [Review demo photo names](previews/rename-popup.png) | [Estimate print costs over a Wayland client](previews/print-popup.png) |
+| --- | --- |
+| ![Files with a rename preview](previews/rename-popup.png) | ![Weston Image and a local calculator](previews/print-popup.png) |
+
+In Files, change the prefix, increment the starting number or toggle a row to exclude it. Review the full list before applying to the demo. Undo restores the demo names. Disk folders stay read-only.
+
+Use the panel heading to float it over the content, change corners, detach it into a separate window or close it. A detached tool has its own dock icon and window controls. The split icon returns it to its owner. Press Escape while the popup has focus to dismiss it.
+
+With a native window active, **Ask Folio** offers local calculators. Clicking the client returns keyboard control to it. These panels can calculate from entered values. They have no access to native document contents or editing commands. The print example estimates a price and never submits a print job.
+
+See the [phone layout](previews/rename-mobile.png), [standalone forecast](previews/standalone.png) and [HTML contract](docs/HTML.md).
+
 ## Switch windows and keep your layout
 
 ![The window switcher above a snapped Calendar and Files](previews/switcher.png)

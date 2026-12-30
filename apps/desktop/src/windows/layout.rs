@@ -77,7 +77,11 @@ impl LayoutSession {
         let Some(id) = ws.lookup(window) else {
             return false;
         };
-        let Some((saved, original_front)) = self.plan.claim(&self.launches.key(window), id) else {
+        let Some((saved, original_front)) = self
+            .launches
+            .key(window)
+            .and_then(|k| self.plan.claim(&k, id))
+        else {
             return false;
         };
         ws.shell.restore_arrival(saved, original_front);
@@ -85,7 +89,9 @@ impl LayoutSession {
     }
 
     pub fn forget(&mut self, content: Content) {
-        self.plan.forget(&self.launches.key(content));
+        if let Some(key) = self.launches.key(content) {
+            self.plan.forget(&key);
+        }
     }
 
     pub fn reset(&mut self) {

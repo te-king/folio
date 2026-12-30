@@ -139,7 +139,13 @@ fn render(doc: &mut BaseDocument, w: u32, h: u32) -> Vec<u8> {
     );
     pixels
 }
-struct Input<'a>(&'a mut Option<(Option<App>, String, String)>);
+struct Intent {
+    app: Option<App>,
+    cmd: String,
+    value: String,
+    panel: bool,
+}
+struct Input<'a>(&'a mut Option<Intent>);
 impl EventHandler for Input<'_> {
     fn handle_event(
         &mut self,
@@ -181,7 +187,12 @@ impl EventHandler for Input<'_> {
                 state.prevent_default();
             }
             state.request_redraw();
-            *self.0 = Some((app, cmd.to_string(), value));
+            *self.0 = Some(Intent {
+                app,
+                cmd: cmd.to_string(),
+                value,
+                panel: attr("data-panel").is_some(),
+            });
         }
     }
 }
@@ -325,9 +336,12 @@ impl Client {
         let editor = self.remember_editor();
         self.focus.prune(&self.state.windows);
         if self.state.dialog.is_none()
-            && let Some(Content::Builtin(app)) = self.state.windows.active()
+            && let Some(content) = self.state.windows.active()
         {
-            self.state.context = app;
+            self.state.context = match content {
+                Content::Builtin(app) | Content::Tool(app) => app,
+                Content::Native(id) => App::Guest(id),
+            };
         }
         self.state.prepare_previews();
         let changed = self.reconcile(view::scene(&self.state));
@@ -368,6 +382,16 @@ impl Document for Client {
         if self.switch_event(&event.data) || self.frame_event(&event.data) {
             return;
         }
+        if self.state.dialog.is_none()
+            && self.switcher.is_none()
+            && let KeyDown(k) = &event.data
+            && k.key == Key::Named(NamedKey::Escape)
+            && let Some(app) = self.focused_popup()
+        {
+            let _ = self.state.panel_command(app, "dismiss", "");
+            self.update();
+            return;
+        }
         match &event.data {
             WindowBlur | WindowFocus => {
                 self.focused = matches!(event.data, WindowFocus);
@@ -383,10 +407,29 @@ impl Document for Client {
                     .session
                     .as_ref()
                     .and_then(|s| s.hit(&self.dom, p.coords))
-                    && self.state.windows.guest() != Some(id)
                 {
+                    self.state.popup_focus = None;
                     self.state.windows.activate(Content::Native(id));
                     self.apply_keyboard(false);
+                } else if let Some(node) = self
+                    .dom
+                    .element_from_point(p.coords.client_x, p.coords.client_y)
+                {
+                    let popup = self
+                        .previous
+                        .windows
+                        .iter()
+                        .filter_map(|w| w.panel.as_ref())
+                        .find(|panel| {
+                            panel.presentation == crate::state::Presentation::Popup
+                                && self.within(node, &format!("panel-{}", panel.app.key()))
+                        })
+                        .map(|panel| panel.app);
+                    self.state.popup_focus = popup;
+                    if let Some(app) = popup {
+                        self.state.windows.activate(app.owner());
+                        self.apply_keyboard(false);
+                    }
                 }
             }
             _ if keyboard => self.apply_keyboard(false),
@@ -408,7 +451,13 @@ impl Document for Client {
         }
         let mut action = None;
         EventDriver::new(&mut self.dom, Input(&mut action)).handle_ui_event(event);
-        if let Some((app, cmd, value)) = action {
+        if let Some(Intent {
+            app,
+            cmd,
+            value,
+            panel,
+        }) = action
+        {
             if let Some(session) = &mut self.session
                 && let Some(key) = cmd.strip_prefix("guest-close:")
                 && self.state.dialog.is_none()
@@ -420,7 +469,7 @@ impl Document for Client {
             if cmd == "edit" {
                 if let Some(app) = app
                     && self.state.dialog.is_none()
-                    && self.state.windows.active() == Some(Content::Builtin(app))
+                    && self.state.windows.active() == Some(self.state.panel_target(app))
                 {
                     self.previous.record_edit(app, &value);
                     self.state.edit(app, value);
@@ -428,10 +477,21 @@ impl Document for Client {
                 }
                 return;
             }
-            match self
-                .state
-                .command(app.unwrap_or(self.state.context), &cmd, &value)
-            {
+            let owner = app.unwrap_or_else(|| {
+                if cmd == "ask"
+                    && let Some(id) = self.state.windows.guest()
+                {
+                    App::Guest(id)
+                } else {
+                    self.state.context
+                }
+            });
+            let result = if panel {
+                self.state.panel_command(owner, &cmd, &value)
+            } else {
+                self.state.command(owner, &cmd, &value)
+            };
+            match result {
                 Err(e) => self.state.error = Some(e.to_string()),
                 Ok(LayoutEffect::Unchanged) => {}
                 Ok(LayoutEffect::Commit) => self.commit_layout(),

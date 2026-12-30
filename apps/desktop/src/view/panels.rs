@@ -67,6 +67,9 @@ fn rows(s: &Desktop, app: App, feed: Feed, limit: usize) -> (usize, Vec<(String,
 
 #[derive(PartialEq)]
 pub struct PanelView {
+    pub app: App,
+    pub presentation: Presentation,
+    pub anchor: crate::state::Anchor,
     pub title: String,
     pub blocks: Vec<PanelBlock>,
 }
@@ -75,7 +78,7 @@ pub struct PanelView {
 /// when a new block actually needs HTML.
 #[derive(PartialEq)]
 pub enum PanelBlock {
-    Heading(String),
+    Heading(String, Presentation, bool),
     Number {
         label: String,
         name: String,
@@ -108,8 +111,18 @@ pub enum PanelBlock {
 impl PanelBlock {
     pub fn html(&self) -> Markup {
         match self {
-            Self::Heading(title) => html! {
-                div.heading{strong{(title)} button data-action="dismiss" aria-label="Dismiss panel"{(dark("close"))}}
+            Self::Heading(title, mode, native) => html! {
+                div.heading{
+                    strong title=(title){(title)}
+                    @if *mode==Presentation::Inline{
+                        button data-action="popup" title="Float over window" aria-label="Float over window"{(dark("maximize"))}
+                    }@else{
+                        @if !native{button data-action="inline" title="Return inline" aria-label="Return inline"{(dark("split"))}}
+                        button data-action="corner" title="Move to next corner" aria-label="Move to next corner"{(dark("next"))}
+                    }
+                    button data-action="detach" title="Open in separate window" aria-label="Open in separate window"{(dark("application"))}
+                    button data-action="dismiss" aria-label="Dismiss panel"{(dark("close"))}
+                }
             },
             Self::Number { label, name, value } => html! {
                 div.number{
@@ -145,8 +158,11 @@ impl PanelBlock {
                     p{(plan.changes())" of "(plan.total())" photos" @if plan.total()>plan.rows().len(){" · first "(plan.rows().len())" shown"}}
                     @for row in plan.rows(){
                         button.name-row data-action=(format!("toggle-name:{}:{}",row.id.snapshot,row.id.index)) aria-pressed=(row.to.is_some().to_string()){
-                           small{(row.from)}
-                           strong{(row.to.as_deref().unwrap_or("Excluded"))}
+                           span.tick aria-hidden="true"{@if row.to.is_some(){(dark("check"))}}
+                           span.names-text{
+                               small{(row.from)}
+                               strong{(row.to.as_deref().unwrap_or("Excluded"))}
+                           }
                         }
                     }
                     @if !demo{small{"Read-only preview"}}
@@ -184,8 +200,16 @@ impl PanelBlock {
 }
 
 impl PanelView {
+    pub fn class(&self) -> String {
+        match self.presentation {
+            Presentation::Inline => "panel".into(),
+            Presentation::Popup => format!("panel popup {}", self.anchor.class()),
+            Presentation::Window => "panel standalone".into(),
+        }
+    }
     pub fn html(&self) -> Markup {
-        html! {aside.panel aria-label=(self.title){
+        let class = self.class();
+        html! {aside class=(class) data-panel="true" id=(format!("panel-{}",self.app.key())) data-app=(self.app.key()) data-action="activate" aria-label=(self.title){
             @for block in &self.blocks { (block.html()) }
         }}
     }
@@ -193,7 +217,14 @@ impl PanelView {
 
 pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> PanelView {
     let p = &layer.panel;
-    let mut blocks = vec![PanelBlock::Heading(p.title.clone())];
+    let mut blocks = Vec::new();
+    if layer.presentation != Presentation::Window {
+        blocks.push(PanelBlock::Heading(
+            p.title.clone(),
+            layer.presentation,
+            matches!(app, App::Guest(_)),
+        ));
+    }
     let count = |feed| rows(s, app, feed, 0).0;
     for block in &p.blocks {
         let rendered = match block {
@@ -247,6 +278,7 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
                 let draft = matches!(block, Block::Draft { .. });
                 let default = match (draft, app) {
                     (true, _) => "",
+                    (_, App::Guest(_) | App::Local) => unreachable!("local profile has no forms"),
                     (_, App::Calendar) => &s.calendar.query,
                     (_, App::Files | App::FilesWindow(_)) => s.browser(app).files.query(),
                 };
@@ -262,6 +294,9 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
         blocks.push(rendered);
     }
     PanelView {
+        app,
+        presentation: layer.presentation,
+        anchor: layer.anchor,
         title: p.title.clone(),
         blocks,
     }
@@ -272,9 +307,8 @@ impl Scene {
     /// when the next model, frame or preview update arrives.
     pub fn record_edit(&mut self, app: App, text: &str) {
         for window in &mut self.windows {
-            if let Surface::Builtin(owner, body) = &mut window.surface
-                && *owner == app
-                && let Some(panel) = &mut body.panel
+            if let Some(panel) = &mut window.panel
+                && panel.app == app
             {
                 for block in &mut panel.blocks {
                     if let PanelBlock::Form { value, .. } | PanelBlock::Prefix { value, .. } = block
@@ -302,6 +336,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
             div.heading{
                 strong{
                     @match dialog{
+                        Dialog::Closed=>{"Window closed"}
                         Dialog::Ask=>{"Ask Folio"}
                         Dialog::Search=>{"Search " (if cal{"Calendar"}else{"Files"})}
                         Dialog::Draft(..)=>{"New event"}
@@ -314,12 +349,16 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                 button data-action="cancel" aria-label="Cancel"{(dark("close"))}
             }
             @match dialog{
+                Dialog::Closed=>{p{"This request ended when its window closed."}}
                 Dialog::Ask=>{
-                    p{"For " (if cal{"Calendar"}else{"Files"})}
+                    @if let App::Guest(id)=s.context{
+                        p{"For "(s.windows.names[&id])" · local controls only"}
+                    }@else if s.context==App::Local{p{"Standalone · local controls only"}}@else{p{"For " (if cal{"Calendar"}else{"Files"})}}
                     div.actions{
                         @if cal{button data-action="focus"{"Focus time"} button data-action="agenda"{"Agenda"}}
-                        @else{button data-action="images"{"Images"} button data-action="largest"{"Largest files"} button data-action="refine"{"Quick search"} button data-action="rename"{"Number photos"}}
+                        @else if s.context.capabilities()==folio_html::Capabilities::Files{button data-action="images"{"Images"} button data-action="largest"{"Largest files"} button data-action="refine"{"Quick search"} button data-action="rename"{"Number photos"}}
                         button data-action="tickets"{"Ticket forecast"}
+                        @if s.context.capabilities()==folio_html::Capabilities::Local{button data-action="print-estimate"{"Print estimate"}}
                     }
                     @if s.pending.is_some(){p{"Waiting for local model…"}}
                     @else if s.model.is_some(){(editor("","Describe a panel…","generate","Generate"))}

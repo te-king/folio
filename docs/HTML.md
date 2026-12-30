@@ -70,3 +70,16 @@ Calculations accept integer literals, earlier numeric fields, granted collection
 ## Number photos
 
 [The Files example](../examples/rename.html) uses a rename form with a prefix and a reference to a positive starting number. It previews the first ten filtered images in one folder. Toggle a photo to exclude it from numbering. Review checks names against the current listing. The only available apply operation changes display names in the current demo browser. Undo is available until the listing changes. The demo keeps the original paths as asset keys. A disk root offers a read-only plan and rejects apply even if invoked directly.
+
+## Presentation
+
+The host supplies the target and placement independently of the fragment.
+
+| Launch | Target |
+| --- | --- |
+| A built-in with the default inline placement | The selected Calendar or Files window |
+| An explicit built-in plus --panel-placement popup or window | Same grants, shown over the window or detached |
+| --embed without --app and a popup or window panel | The first embedded client with local controls only |
+| folio --panel FILE --panel-placement window without --app or --embed | A standalone local tool with workspace persistence disabled |
+
+Choose a corner with --anchor top-left, top-right, bottom-left or bottom-right. Top right is the default. In a running session, invoke Ask Folio on the desired client. The local profile supports plain and conditional paragraphs, labeled numeric fields and calculated outputs. [Print estimate](../examples/print.html) works over an unmodified Wayland client. Its values are supplied directly in the panel.

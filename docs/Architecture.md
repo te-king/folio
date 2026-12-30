@@ -4,9 +4,9 @@
 
 `apps/desktop` hosts one Blitz document. The live desktop and static export share a `view::Scene` with frame bounds, stacking order, window content and three shell regions for the dock, modal and notice. Rust templates in `src/view` read the desktop state and use Maud to escape HTML. All screen sizes share `ui/desktop.css`.
 
-`host/rendering.rs` matches visible windows by shell `WindowId`. It removes departed windows before inserting or reordering the remaining frames. Each continuously visible window keeps its `folio-window` and `folio-surface` nodes. Activation and placement change attributes in place. Changing a header, sidebar, search label, app section or assistant panel leaves the other parts mounted. A changed Calendar grid is rendered as a unit. Drag motion updates one frame directly and records its bounds in the retained scene.
+`host/rendering.rs` matches visible windows by shell `WindowId`. It removes departed windows before inserting or reordering the remaining frames. Each continuously visible app window keeps its `folio-window` and `folio-surface` nodes. Activation and placement change attributes in place. Changing a header, sidebar, search label, app section or assistant panel leaves the other parts mounted. A changed Calendar grid is rendered as a unit. Drag motion updates one frame directly and records its bounds in the retained scene.
 
-The host compares the resolved blocks of a panel and moves or replaces individual children. Validation limits each block kind to one occurrence. An unchanged form keeps the same Blitz editor and selection across feed updates and block reordering. An input event updates both the app draft and the retained form value. If the form itself changes, the new control receives the saved draft under the same-field rule. A window that leaves the presentation loses its DOM nodes, so scroll position and text selection are local to a continuous mount.
+The host compares the resolved blocks of a panel and moves or replaces individual children. Each previous occurrence can be claimed once, even when multiple expressions yield identical results. An unchanged form keeps the same Blitz editor and selection across feed updates and block reordering. An input event updates both the app draft and the retained form value. If the form itself changes, the new control receives the saved draft under the same-field rule. A window that leaves the presentation loses its DOM nodes, so scroll position and text selection are local to a continuous mount.
 
 Before rendering, `Desktop::prepare_previews` collects completed thumbnail jobs and requests the visible Files page and any image open in Quick Look. Live disk browsing uses the bounded worker queue. Demo data and exports resolve images synchronously. The view shares cached image data across scenes. File rows carry snapshot and entry IDs, so a thumbnail or highlight can update an individual row while the scroll container stays in place. A different listing or page starts at the top.
 
@@ -17,7 +17,7 @@ The HTML export contains the complete stylesheet, inline SVG and data images. Th
 ## Native integration
 
 - `folio-window` contains a client-specific header and sidebar on a common translucent frame. CSS sets the insets, proportions, active state and narrow layout.
-- `folio-surface` hosts either first-party HTML or a native Wayland widget. CSS flex sizing determines the free space after adding a panel.
+- `folio-surface` hosts either first-party HTML or a native Wayland widget. CSS flex sizing determines the free space after adding an inline panel.
 - `folio-mark` is a real Blitz custom widget. The host substitutes an AnyRender scene for its SVG fallback using `set_custom_widget`. CSS determines the widget bounds. The dock remains a standard button with an accessible label.
 
 ## Window management
@@ -67,9 +67,9 @@ The buffer path validates XRGB8888 and ARGB8888 `wl_shm` buffers, copies cropped
 
 ### Focus and popups
 
-The shell resolves one keyboard destination. Host blur suspends delivery. A modal takes priority over the switcher, followed by the active window or the desktop when none is active. `host/focus.rs` applies this decision to both Blitz and the Wayland seat. Editor restoration requires the same live shell ID and a field inside the matching frame. Tab traversal is scoped to the modal or the active built-in and dock. Wayland clients handle their own Tab events.
+The shell resolves one keyboard destination. Host blur suspends delivery. A modal takes priority over the switcher, followed by the active window or the desktop when none is active. `host/focus.rs` applies this decision to both Blitz and the Wayland seat. Editor restoration requires the same live shell ID and a field inside the matching frame. Tab traversal is scoped to the modal, focused popup, or active HTML window and dock. Wayland clients handle their own Tab events while the seat is focused.
 
-Ask Folio uses the last built-in as its context. Opening or cancelling Ask leaves the selected window and its placement intact. Applying a panel brings the target built-in forward. If the original owner exits, normal shell fallback determines who receives input after dismissal.
+Ask Folio targets the selected window. Opening or cancelling Ask preserves that window and its placement. A client exit invalidates its request, closes associated panels and leaves any open review with a window-closed message.
 
 The host maps pointer input through the inverse paint transform. Smithay hit-tests front to back, including client input regions. Hover and keyboard focus are independent. Pointer drags retain the pressed target. A focus transfer releases held keys and buttons, clears grab serials and updates xdg activation. Key events tagged for a different owner are discarded. Folio dialogs take priority over client input.
 
@@ -83,7 +83,7 @@ This is a nested compositor. Shared-memory copies, default XKB input and clippin
 
 The calendar library owns civil dates, event IDs, availability and conflict checks. Hidden events still block time. The files library owns listing snapshots, navigation, bounded feeds and preview workers. Disk paths are relative to a directory descriptor and resolved with Linux openat2 beneath the root, excluding symlinks and other mounts. Text and image previews have byte limits. A failed directory load leaves the old listing in place. File commands carry a snapshot ID so an old click cannot address a different listing.
 
-The desktop maps trusted controls to commands, reads text from the Blitz editor and drives the app libraries. Each app has one replaceable assistant panel. Drafts live with the app's panel and survive same-field edits. A generation is scoped to its requesting app and revision. Cancelled or superseded responses cannot replace the user's current panel. Cancelling an in-flight HTTP request discards the response when it arrives.
+The desktop maps trusted controls to commands, reads text from the Blitz editor and drives the app libraries. Each target has one replaceable assistant panel. Drafts live with the target's panel and survive same-field edits. A generation is scoped to its requesting app and revision. Cancelled or superseded responses cannot replace the user's current panel. Cancelling an in-flight HTTP request discards the response when it arrives.
 
 `crates/html` tokenizes model HTML with html5ever. It rejects malformed or unrecognized fragments before they reach the DOM. Typed blocks are rendered through the same escaped templates as native controls. No model source is interpolated as raw HTML. `crates/ollama` supplies loopback transport, shared by the desktop and headless evaluator.
 
@@ -91,8 +91,16 @@ See [the panel contract](HTML.md) and [evaluation](Evaluation.md).
 
 ## Window controllers and capabilities
 
-The shell allocates a new window ID on every open. The desktop maps that ID to a native client or a built-in slot. Files supports eight slots including the primary launch target. Each slot has its own location, history, filter, page, selection, previews and worker queues. Reopening a slot creates a new incarnation. Saved layouts remember slots and geometry and omit paths, drafts and panel content.
+The shell allocates a new window ID on every open. The desktop maps that ID to a native client, built-in slot or generated tool. Files supports eight slots including the primary launch target. Each slot has its own location, history, filter, page, selection, previews and worker queues. Reopening a slot creates a new incarnation. Saved layouts remember slots and geometry and omit paths, drafts and panel content.
 
 The desktop decodes trusted controls into typed actions at the input boundary. Calendar handles event operations and Files handles browsing. Both app crates are independent of HTML and the model transport. The host selects a capability profile for each target and validates generated fragments against its collection and form grants. The same profile supplies model instructions. A generated fragment cannot supply a window ID or a desktop command.
 
 Panel values belong to their owner. A single shell modal owns the current review, with one outstanding request identified by owner and request number. Cancellation invalidates that request. Disk completions must match the controller incarnation and the browser's current read serial. Thumbnail notifications only wake the presenter, which drains each controller's own cache.
+
+## Generated windows
+
+The shell owns presentation. Only a host action or launch option chooses a placement or anchor. An inline panel is a child of the built-in content. A popup is an absolutely positioned sibling of the content inside the owning frame. Its coordinates follow the frame and CSS title height. This keeps the guest widget, Wayland buffer size and z-order relative to other windows intact. A generated window gets its own shell ID, participates in normal movement, snapping, minimization and switching, and is omitted from saved layouts.
+
+A panel always retains its original target and grants. Detachment preserves numeric controls and text drafts, and closing its source closes any detached tool. Standalone tools have a local profile and no parent. The local profile allows only bounded controls and calculations. It grants no feeds, forms, process, file or guest API access.
+
+Clicks over a guest reach Smithay only when Blitz hits the actual native surface or an existing guest pointer grab owns the sequence. A focused popup suspends the guest keyboard seat and scopes Tab traversal to its own controls. A click back in the client or popup dismissal restores the seat. Native xdg popups retain their own lifecycle.

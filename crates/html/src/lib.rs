@@ -13,6 +13,7 @@ pub const MAX_HTML: usize = 4096;
 /// A closed set of provider grants issued by the host, never by the fragment.
 /// Each profile defines readable collections and approved form intents.
 pub enum Capabilities {
+    Local,
     Calendar,
     Files,
 }
@@ -35,6 +36,7 @@ impl Capabilities {
     pub fn feeds(self) -> &'static [(&'static str, Feed)] {
         use FileFeed::*;
         match self {
+            Self::Local => &[],
             Self::Calendar => &[("gaps", Feed::Gaps), ("events", Feed::Events)],
             Self::Files => &[
                 ("images", Feed::Files(Images)),
@@ -109,8 +111,11 @@ impl Capabilities {
             .map(|(name, _)| *name)
             .collect::<Vec<_>>()
             .join(", ");
-        let example = self.feeds()[0].0;
+        let Some(&(example, _)) = self.feeds().first() else {
+            return Instructions{system:r#"Return a single <aside aria-label="Forecast"> with up to 16 children, or <aside hidden></aside> to dismiss. Local calculator only. No access to app data, files, actions, scripts or styles. REFUSE unsupported requests. Use a short <p>Note</p>, numbers such as <label>Seats<input type="number" name="seats" min="1" max="100" step="1" value="10"></label>, <output data-calc="seats * 50">Cost</output> and <p data-if="seats > 50">Large group</p>. Use earlier numbers and integer arithmetic + - * / and comparisons only. Keep existing controls on edits unless asked to remove them."#.into(),format:None};
+        };
         let extras = match self {
+            Self::Local => "",
             Self::Calendar => {
                 r#"Optional attribute on aside: data-highlight="gaps". To review an event use this form instead of filter:
 <form data-action="draft"><input name="title" placeholder="Event title" required><button>Review</button></form>"#
@@ -326,7 +331,7 @@ pub fn parse(app: Capabilities, html: &str) -> Result<Option<Panel>> {
                 "form" => {
                     let draft = match only(attrs, "data-action")?.as_str() {
                         "draft" if app == Capabilities::Calendar => true,
-                        "filter" => false,
+                        "filter" if app != Capabilities::Local => false,
                         _ => bail!("Unsupported form"),
                     };
                     let mut input = f.open("input")?;
@@ -422,5 +427,36 @@ mod tests {
             );
         }
         assert!(parse(Capabilities::Calendar, &" ".repeat(MAX_HTML + 1)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod local_tests {
+    use super::*;
+    #[test]
+    fn local_profile_never_acquires_app_data_or_forms() {
+        assert!(Capabilities::Local.feeds().is_empty());
+        assert!(
+            Capabilities::Local
+                .instructions()
+                .system
+                .contains("Local calculator")
+        );
+        assert!(
+            parse(
+                Capabilities::Local,
+                include_str!("../../../examples/tickets.html")
+            )
+            .is_ok()
+        );
+        for src in [
+            include_str!("../../../examples/images.html"),
+            include_str!("../../../examples/rename.html"),
+            include_str!("../../../examples/plan.html"),
+            "<aside aria-label='test'><form data-action='filter'><input name='query' placeholder='x'><button>OK</button></form></aside>",
+            "<aside aria-label='x'><output data-calc='images'>Photos</output></aside>",
+        ] {
+            assert!(parse(Capabilities::Local, src).is_err());
+        }
     }
 }

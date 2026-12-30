@@ -34,7 +34,10 @@ impl Plan {
                 records.insert(&entry.window, (rank, entry));
             }
         }
-        let matches = ws.recent().any(|w| records.contains_key(&launches.key(w)));
+        let matches = ws
+            .recent()
+            .filter_map(|w| launches.key(w))
+            .any(|k| records.contains_key(&k));
         if matches || ws.recent().next().is_none() {
             for entry in entries {
                 if let Key::FilesWindow(n) = entry.window {
@@ -43,7 +46,10 @@ impl Plan {
             }
             for app in [crate::App::Calendar, crate::App::Files] {
                 let builtin = Content::Builtin(app);
-                if records.contains_key(&launches.key(builtin)) {
+                if launches
+                    .key(builtin)
+                    .is_some_and(|k| records.contains_key(&k))
+                {
                     ws.register(builtin);
                 }
             }
@@ -52,7 +58,7 @@ impl Plan {
             .shell
             .recent()
             .filter_map(|id| {
-                let (rank, entry) = records.remove(&launches.key(ws.content(id)))?;
+                let (rank, entry) = records.remove(&launches.key(ws.content(id))?)?;
                 Some(entry.bind(id, rank))
             })
             .collect();
@@ -113,13 +119,25 @@ impl Plan {
         };
         let mut windows: Vec<_> = shell
             .saved()
-            .map(|w| Entry {
-                window: launches.key(ws.content(w.id)),
-                slot: w.slot,
-                placement: w.placement,
-                maximized: w.maximized,
+            .filter_map(|w| {
+                Some(Entry {
+                    window: launches.key(ws.content(w.id))?,
+                    slot: w.slot,
+                    placement: w.placement,
+                    maximized: w.maximized,
+                })
             })
             .collect();
+        // Generated windows are session-only. Compact the remaining tile
+        // positions before merging any late arrivals from the durable layout.
+        let mut slots = windows
+            .iter_mut()
+            .filter_map(|w| w.slot.as_mut())
+            .collect::<Vec<_>>();
+        slots.sort_unstable();
+        for (i, slot) in slots.into_iter().enumerate() {
+            *slot = i;
+        }
         if !self.pending.is_empty() {
             // Merge each order independently. Indices are relative to the
             // complete file, so insert in ascending order and clamp after closes.
@@ -150,18 +168,16 @@ impl Plan {
                 w.slot = slots.get(&w.window).copied();
             }
             if !shell.awaiting_startup_focus()
-                && let Some(active) = ws.active()
+                && let Some(key) = ws.active().and_then(|w| launches.key(w))
+                && let Some(index) = windows.iter().position(|w| w.window == key)
             {
-                let key = launches.key(active);
-                if let Some(index) = windows.iter().position(|w| w.window == key) {
-                    windows[..=index].rotate_right(1);
-                }
+                windows[..=index].rotate_right(1);
             }
         }
         let closed = ws
             .closed_builtins
             .iter()
-            .map(|&app| launches.key(Content::Builtin(app)))
+            .filter_map(|&app| launches.key(Content::Builtin(app)))
             .collect();
         Snapshot {
             layout,

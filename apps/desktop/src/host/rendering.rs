@@ -54,8 +54,10 @@ fn patch_window(
     }
     if new.title != old.title {
         attr(dom, node, "aria-label", &new.title);
-        let surface = child(dom, node, "folio-surface");
-        attr(dom, surface, "aria-label", &new.title);
+        if !matches!(new.surface, view::Surface::Tool(_)) {
+            let surface = child(dom, node, "folio-surface");
+            attr(dom, surface, "aria-label", &new.title);
+        }
         changed = true;
     }
     if new.header.0 != old.header.0 {
@@ -68,6 +70,49 @@ fn patch_window(
     {
         changed |= patch_app(dom, node, before, after);
     }
+    let root = node;
+    let mount = |dom: &BaseDocument, mode| {
+        if mode == crate::state::Presentation::Inline {
+            child(dom, root, ".surface-body")
+        } else {
+            root
+        }
+    };
+    match (&old.panel, &new.panel) {
+        (None, None) => {}
+        (Some(_), None) => {
+            let panel = child(dom, root, ".panel");
+            dom.mutate().remove_and_drop_node(panel);
+            changed = true;
+        }
+        (None, Some(panel)) => {
+            let body = mount(dom, panel.presentation);
+            append(dom, body, &panel.html());
+            changed = true;
+        }
+        (Some(before), Some(after)) if before == after => {}
+        (Some(before), Some(after)) if before.presentation != after.presentation => {
+            let panel = child(dom, root, ".panel");
+            dom.mutate().remove_and_drop_node(panel);
+            let body = mount(dom, after.presentation);
+            append(dom, body, &after.html());
+            changed = true;
+        }
+        (Some(before), Some(after)) => {
+            let panel = child(dom, root, ".panel");
+            if before.anchor != after.anchor {
+                attr(dom, panel, "class", &after.class());
+            }
+            if before.title != after.title {
+                attr(dom, panel, "aria-label", &after.title);
+            }
+            patch_children(dom, panel, &before.blocks, &after.blocks, |block| {
+                block.html()
+            });
+            changed = true;
+        }
+    }
+
     changed
 }
 
@@ -110,30 +155,6 @@ fn patch_app(
             dom.mutate().remove_and_drop_node(section);
             let section = append(dom, body, &new.section.html());
             place(dom, body, 0, section);
-            changed = true;
-        }
-    }
-    match (&old.panel, &new.panel) {
-        (None, None) => {}
-        (Some(_), None) => {
-            let panel = child(dom, root, ".panel");
-            dom.mutate().remove_and_drop_node(panel);
-            changed = true;
-        }
-        (None, Some(panel)) => {
-            let body = child(dom, root, ".surface-body");
-            append(dom, body, &panel.html());
-            changed = true;
-        }
-        (Some(before), Some(after)) if before == after => {}
-        (Some(before), Some(after)) => {
-            let panel = child(dom, root, ".panel");
-            if before.title != after.title {
-                attr(dom, panel, "aria-label", &after.title);
-            }
-            patch_children(dom, panel, &before.blocks, &after.blocks, |block| {
-                block.html()
-            });
             changed = true;
         }
     }

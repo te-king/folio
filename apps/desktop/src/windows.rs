@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Content {
     Builtin(App),
+    Tool(App),
     Native(Surface),
 }
 use Content::*;
@@ -17,12 +18,14 @@ use Content::*;
 impl Content {
     pub fn element(self) -> String {
         match self {
+            Tool(app) => format!("tool-{}", app.key()),
             Builtin(app) => format!("window-{}", app.key()),
             Native(id) => format!("window-native-{id}"),
         }
     }
     pub fn minimum(self) -> Minimum {
         match self {
+            Tool(_) => Minimum(280, 220),
             Builtin(_) => Minimum(540, 280),
             Native(_) => Minimum(240, 160),
         }
@@ -152,7 +155,7 @@ impl WindowBindings {
         if self.names.is_empty() {
             self.request_builtins(Mode::Both);
         } else {
-            self.register(Builtin(app));
+            self.register(app.owner());
         }
         self.shell.tile_all();
     }

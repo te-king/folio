@@ -68,8 +68,9 @@ impl Launches {
         Ok(Self(launches))
     }
 
-    pub(super) fn key(&self, content: Content) -> Key {
-        match content {
+    pub(super) fn key(&self, content: Content) -> Option<Key> {
+        Some(match content {
+            Content::Tool(_) | Content::Builtin(App::Guest(_) | App::Local) => return None,
             Content::Builtin(App::Calendar) => Key::Calendar,
             Content::Builtin(App::Files) => Key::Files,
             Content::Builtin(App::FilesWindow(n)) => Key::FilesWindow(n),
@@ -81,7 +82,7 @@ impl Launches {
                     toplevel: id.number,
                 }
             }
-        }
+        })
     }
 
     /// Unnamed duplicates have only launch order to distinguish them. A

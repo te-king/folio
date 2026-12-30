@@ -372,6 +372,36 @@ main.grid {--heading:48px;--inset:10px}
 .stepper strong {min-width:36px;text-align:center}
 .panel output + output {margin-top:6px}
 .names .primary {width:100%;margin-top:10px}
-.name-row {display:flex;flex-direction:column;align-items:flex-start;width:100%;gap:2px;text-align:left;padding:7px;overflow-wrap:anywhere}
+.name-row {display:flex;justify-content:flex-start;align-items:center;width:100%;gap:10px;text-align:left;padding:7px;overflow-wrap:anywhere}
+.names-text {display:flex;flex-direction:column;gap:2px;min-width:0}
+.tick {width:18px;height:18px;flex-shrink:0;border-radius:5px;border:1px solid #b0b9dc}
+.tick svg {width:16px;height:16px}
+.name-row[aria-pressed=true] .tick {background:#e6e9ff;border-color:#d4daf6}
 .name-row strong {font-size:14px;color:#484b91}
 .name-row[aria-pressed=false] strong {font-weight:normal;color:var(--muted)}
+
+/* Anchored siblings of the content and native surface share the frame's
+   stacking context. Compact layouts keep the panel inside the frame. */
+.panel {color:var(--ink);--hover:#e8eaf9}
+.panel .heading strong {flex:1;min-width:0}
+.panel .heading button {width:26px;height:30px}
+.panel .heading svg {width:16px;height:16px}
+folio-window .panel.popup {
+  position:absolute;z-index:3;width:320px;max-width:calc(100% - 44px);
+  height:auto;max-height:calc(100% - var(--heading) - 42px);padding:16px;
+  background:rgba(251,252,255,.98);border:1px solid white;border-radius:15px;
+  box-shadow:0 8px 30px rgba(38,42,92,.25),0 2px 5px rgba(38,42,92,.15)
+}
+.popup.top-left,.popup.top-right {top:calc(var(--heading) + 10px)}
+.popup.bottom-left,.popup.bottom-right {bottom:23px}
+.popup.top-right,.popup.bottom-right {right:23px}
+.popup.top-left,.popup.bottom-left {left:23px}
+.generated h1 {width:auto;flex:1;min-width:0;overflow:hidden;white-space:nowrap}
+.generated .panel.standalone {flex:1;min-height:0;width:100%;height:auto;padding:20px;border-radius:12px}
+.panel.popup form {flex-direction:column}
+.panel.popup li button {flex-direction:column;align-items:stretch}
+@media(max-width:600px) {
+  folio-window .panel.popup {padding:12px;max-width:calc(100% - 24px)}
+  .popup.top-right,.popup.bottom-right {right:12px}
+  .popup.top-left,.popup.bottom-left {left:12px}
+}

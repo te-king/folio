@@ -34,6 +34,13 @@ render draft --app calendar --panel examples/plan.html
 render tickets --app calendar --panel examples/tickets.html
 render rename --app files --panel examples/rename.html
 render collection --app files --panel examples/collection.html
+render popup --app files --panel examples/rename.html --panel-placement popup
+render popup-mobile --app files --panel examples/rename.html --panel-placement popup --size 390x844
+render detached --app calendar --panel examples/tickets.html --panel-placement window
+grep -q "tool-calendar" "$out/detached.html"
+"$bin" --panel examples/tickets.html --panel-placement window --size 800x620 --snapshot "$out/standalone.png" --html "$out/standalone.html"
+grep -q "tool-local" "$out/standalone.html"
+test -s "$out/standalone.png"
 render cleared --app calendar --panel examples/dismiss.html
 cmp "$out/calendar.png" "$out/cleared.png"
 if cmp -s "$out/calendar.png" "$out/focus.png" || cmp -s "$out/files.png" "$out/files-images.png"; then

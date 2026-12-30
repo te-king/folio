@@ -8,18 +8,28 @@ use anyhow::{Result, ensure};
 use clap::{Parser, ValueEnum};
 use folio_calendar::Date;
 use folio_files::storage::Source;
-/// A built-in window slot. A slot may be reused after closing, whereas
+/// An assistant target. A slot may be reused after closing, whereas
 /// the shell allocates a fresh WindowId on every open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum App {
     Calendar,
     Files,
     FilesWindow(u8),
+    Guest(folio_wayland::WindowId),
+    Local,
 }
 const MAX_FILES_WINDOWS: u8 = 8;
 impl App {
+    fn owner(self) -> windows::Content {
+        match self {
+            Self::Guest(id) => windows::Content::Native(id),
+            Self::Local => windows::Content::Tool(self),
+            _ => windows::Content::Builtin(self),
+        }
+    }
     fn key(self) -> String {
         match self {
+            Self::Guest(id) => format!("guest-{id}"),
             Self::FilesWindow(n) => format!("files-{n}"),
             _ => name(self).into(),
         }
@@ -28,6 +38,14 @@ impl App {
         match key {
             "calendar" => Some(Self::Calendar),
             "files" => Some(Self::Files),
+            "local" => Some(Self::Local),
+            key if key.starts_with("guest-") => {
+                let (client, number) = key.strip_prefix("guest-")?.split_once('-')?;
+                Some(Self::Guest(folio_wayland::WindowId {
+                    client: client.parse().ok()?,
+                    number: number.parse().ok()?,
+                }))
+            }
             _ => {
                 let n = key.strip_prefix("files-")?.parse().ok()?;
                 (2..=MAX_FILES_WINDOWS)
@@ -39,6 +57,7 @@ impl App {
     fn capabilities(self) -> folio_html::Capabilities {
         match self {
             Self::Calendar => folio_html::Capabilities::Calendar,
+            Self::Guest(_) | Self::Local => folio_html::Capabilities::Local,
             Self::Files | Self::FilesWindow(_) => folio_html::Capabilities::Files,
         }
     }
@@ -75,9 +94,15 @@ struct Options {
     /// Browse this directory read-only in Files. Defaults to sample content.
     #[arg(long)]
     root: Option<PathBuf>,
-    /// Start with a validated HTML aside in the active client.
+    /// Start with a validated HTML aside. Use --panel-placement window alone for a local tool.
     #[arg(long)]
     panel: Option<PathBuf>,
+    /// Show a panel inline, over its owner, or in a separate shell window.
+    #[arg(long,value_enum,default_value_t=state::Presentation::Inline)]
+    panel_placement: state::Presentation,
+    /// Corner of the owner for floating panels.
+    #[arg(long,value_enum,default_value_t=state::Anchor::TopRight)]
+    anchor: state::Anchor,
     /// Enable generation via an installed local Ollama model.
     #[arg(long)]
     model: Option<String>,
@@ -120,7 +145,15 @@ pub fn run(default: Mode) -> Result<()> {
     let clients = commands(&options.embed)?;
     let launches = windows::Launches::new(&clients, &options.client_ids)?;
     let embedding = !clients.is_empty();
-    let include_app = options.app.is_some() || options.panel.is_some();
+    let standalone = options.panel.is_some()
+        && options.panel_placement == state::Presentation::Window
+        && options.app.is_none()
+        && default == Mode::Both
+        && !embedding;
+    let guest_target = embedding
+        && options.app.is_none()
+        && options.panel_placement != state::Presentation::Inline;
+    let include_app = options.app.is_some() || (options.panel.is_some() && !guest_target);
     let mode = options
         .app
         .unwrap_or(if embedding && default == Mode::Both {
@@ -131,7 +164,7 @@ pub fn run(default: Mode) -> Result<()> {
     let paired = if embedding {
         clients.len() > 1 || include_app
     } else {
-        mode == Mode::Both
+        mode == Mode::Both && !standalone
     };
     let (w, h) = options
         .size
@@ -144,13 +177,11 @@ pub fn run(default: Mode) -> Result<()> {
     let live = options.snapshot.is_none() && options.html.is_none();
     let mut state = state::Desktop::new(mode, options.date, source, options.model, live)?;
     let panel = options.panel.is_some();
-    if let Some(path) = options.panel {
-        use std::io::Read;
-        let mut src = String::new();
-        fs::File::open(path)?
-            .take((folio_html::MAX_HTML + 1) as u64)
-            .read_to_string(&mut src)?;
-        state.install(state.context, src)?;
+    state.default_presentation = options.panel_placement;
+    state.anchor = options.anchor;
+    if standalone {
+        state.windows.launch([], false);
+        state.context = App::Local;
     }
     if embedding {
         let titles = clients.iter().map(|args| {
@@ -174,7 +205,9 @@ pub fn run(default: Mode) -> Result<()> {
     }
     let area = windows::Area::new(w as i32, h as i32);
     state.windows.shell.resize(area);
-    let mut layout = if let Some(path) = options.layout {
+    let mut layout = if standalone {
+        None
+    } else if let Some(path) = options.layout {
         Some(windows::LayoutSession::open(
             path,
             launches,
@@ -204,18 +237,31 @@ pub fn run(default: Mode) -> Result<()> {
         } else if !embedding && default != Mode::Both {
             state.windows.request_builtins(default);
         }
-        if panel {
-            state
-                .windows
-                .activate(windows::Content::Builtin(state.context));
-        } else if let Some(app) = state.windows.recent().find_map(|w| match w {
-            windows::Content::Builtin(app) => Some(app),
-            _ => None,
-        }) {
+        if !panel
+            && let Some(app) = state.windows.recent().find_map(|w| match w {
+                windows::Content::Builtin(app) => Some(app),
+                _ => None,
+            })
+        {
             state.context = app;
         }
     }
     state.restore_instances()?;
+    if let Some(path) = options.panel {
+        use std::io::Read;
+        let mut src = String::new();
+        fs::File::open(path)?
+            .take((folio_html::MAX_HTML + 1) as u64)
+            .read_to_string(&mut src)?;
+        if guest_target {
+            state.context = App::Guest(folio_wayland::WindowId::first(0));
+        }
+        if !standalone {
+            state.windows.activate(state.context.owner());
+        }
+        state.install(state.context, src)?;
+    }
+
     if live {
         return host::launch(state, w, h, &clients, layout);
     }
@@ -232,6 +278,8 @@ pub fn run(default: Mode) -> Result<()> {
 fn name(app: App) -> &'static str {
     match app {
         App::Calendar => "calendar",
+        App::Guest(_) => "application",
+        App::Local => "local",
         App::Files | App::FilesWindow(_) => "files",
     }
 }

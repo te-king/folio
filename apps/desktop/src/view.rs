@@ -7,7 +7,7 @@ use crate::{
     App,
     icons::{self, dark, icon},
     name,
-    state::{Desktop, Dialog},
+    state::{Desktop, Dialog, Presentation},
     windows::{Content, HANDLES, Rect},
 };
 use folio_calendar::{Group, View};
@@ -29,18 +29,19 @@ pub struct Window {
     pub class: &'static str,
     pub header: Markup,
     pub surface: Surface,
+    pub panel: Option<panels::PanelView>,
 }
 
 pub enum Surface {
     Builtin(App, Box<AppView>),
     Native(folio_wayland::WindowId),
+    Tool(App),
 }
 
 pub struct AppView {
     pub rail: Markup,
     pub query: Option<Markup>,
     pub section: Section,
-    pub panel: Option<panels::PanelView>,
 }
 
 pub enum Section {
@@ -126,10 +127,42 @@ impl Window {
         let frame = shell.frame(key).expect("presented window has bounds");
         let active = shell.active() == Some(key);
         let expanded = shell.maximized(key);
-        match s.windows.content(key) {
+        let content = s.windows.content(key);
+        let app = match content {
+            Content::Builtin(a) | Content::Tool(a) => a,
+            Content::Native(id) => App::Guest(id),
+        };
+        let panel = s
+            .layer(app)
+            .filter(|_| s.panel_target(app) == content)
+            .map(|layer| panels::panel(s, app, layer));
+        match content {
+            Content::Tool(app) => {
+                let title = s.layer(app).expect("tool owner").panel.title.clone();
+                let header = html! {
+                    h1{(icon("spark"))(title)}
+                    @if app!=App::Local{(tool("popup","Return to owner","split",false))}
+                    (tool("tool-hide","Minimize","minimize",false))
+                    (tool("tool-zoom","Maximize or restore","maximize",expanded))
+                    (tool("dismiss","Close panel","close",false))
+                };
+                Self {
+                    frame,
+                    title,
+                    header,
+                    class: if active {
+                        "generated active"
+                    } else {
+                        "generated inactive"
+                    },
+                    surface: Surface::Tool(app),
+                    panel,
+                }
+            }
             Content::Builtin(app) => {
                 let title = match app {
                     App::Calendar => "Calendar",
+                    App::Guest(_) | App::Local => unreachable!("not built in"),
                     App::Files | App::FilesWindow(_) => "Files",
                 };
                 Self {
@@ -137,6 +170,7 @@ impl Window {
                     title: title.into(),
                     class: if active { "active" } else { "inactive" },
                     header: header(s, app, title, expanded),
+                    panel,
                     surface: Surface::Builtin(app, Box::new(app_view(s, app))),
                 }
             }
@@ -151,6 +185,7 @@ impl Window {
                         "guest inactive"
                     },
                     header: guest_header(id, title, expanded),
+                    panel,
                     surface: Surface::Native(id),
                 }
             }
@@ -160,6 +195,7 @@ impl Window {
     pub fn element(&self) -> String {
         match self.surface {
             Surface::Native(id) => Content::Native(id),
+            Surface::Tool(app) => Content::Tool(app),
             Surface::Builtin(app, _) => Content::Builtin(app),
         }
         .element()
@@ -170,13 +206,14 @@ impl Window {
         let title = &self.title;
         let (app, action) = match self.surface {
             Surface::Native(id) => (None, Some(format!("guest-focus:{id}"))),
-            Surface::Builtin(app, _) => (Some(app.key()), None),
+            Surface::Builtin(app, _) | Surface::Tool(app) => (Some(app.key()), None),
         };
         html! {
-            folio-window id=(self.element()) class=(self.class) style=(style) aria-label=(title) data-action=[action] data-app=[app] {
+            folio-window id=(self.element()) class=(self.class) style=(style) aria-label=(title) data-action=[action] data-app=[app] data-panel=[matches!(self.surface,Surface::Tool(_)).then_some("true")] {
                 header{(self.header)}
                 (handles())
                 @match &self.surface {
+                    Surface::Tool(_)=>{},
                     Surface::Native(id) => folio-surface id=(format!("wayland-{id}")) tabindex="0" role="application" aria-label=(title){},
                     Surface::Builtin(_,body) => div.content{
                         aside.rail{(body.rail)}
@@ -184,11 +221,12 @@ impl Window {
                             @if let Some(query)=&body.query{(query)}
                             div.surface-body{
                                 (body.section.html())
-                                @if let Some(panel)=&body.panel{(panel.html())}
+                                @if let Some(panel)=&self.panel && panel.presentation==Presentation::Inline{(panel.html())}
                             }
                         }
                     }
                 }
+                @if let Some(panel)=&self.panel && panel.presentation!=Presentation::Inline{(panel.html())}
             }
         }
     }
@@ -208,11 +246,8 @@ fn guest_icon(title: &str) -> &'static str {
         _ => "application",
     }
 }
-pub fn switcher(
-    workspace: &crate::windows::WindowBindings,
-    windows: &[WindowId],
-    selected: usize,
-) -> String {
+pub fn switcher(state: &Desktop, windows: &[WindowId], selected: usize) -> String {
+    let workspace = &state.windows;
     let start = selected
         .saturating_sub(2)
         .min(windows.len().saturating_sub(5));
@@ -223,6 +258,8 @@ pub fn switcher(
                 @for (i,&key) in windows.iter().enumerate().skip(start).take(5) {
                     @let window = workspace.content(key);
                     @let (label,glyph)=match window {
+                        Content::Tool(app)=>(state.layer(app).map_or("Folio panel",|l|l.panel.title.as_str()),"spark"),
+                        Content::Builtin(App::Guest(_)|App::Local)=>unreachable!(),
                         Content::Builtin(App::Calendar)=>("Calendar","calendar"),
                         Content::Builtin(App::Files|App::FilesWindow(_))=>("Files","files"),
                         Content::Native(id)=>{let title=workspace.names[&id].as_str();(title,guest_icon(title))}
@@ -230,7 +267,7 @@ pub fn switcher(
                     button.choice.selected[i==selected] role="option" aria-selected=((i==selected).to_string()) data-switch=(i) {
                         (dark(glyph)) span{
                             (label)
- @if let Content::Builtin(App::FilesWindow(n))=window {" · "(n)}
+                            @if let Content::Builtin(App::FilesWindow(n))=window {" · "(n)}
                             @if let Content::Native(id)=window
                                 && workspace.names.values().filter(|t|t.as_str()==label).count()>1 {
                                 " · "(workspace.names.range(..=id).filter(|(_,t)|t.as_str()==label).count())
@@ -264,10 +301,15 @@ fn guest_header(id: folio_wayland::WindowId, title: &str, expanded: bool) -> Mar
 fn dock(s: &Desktop) -> Markup {
     let active = s.windows.active();
     let area = s.windows.shell.area();
-    html! {nav style=(format!("height:{}px;margin-bottom:{}px",area.dock_height,area.dock_bottom)) .multiple[s.windows.names.len()>1].crowded[s.windows.names.len()>2] aria-label="Dock"{
+    let additional = s
+        .windows
+        .recent()
+        .filter(|w| !matches!(w, Content::Builtin(App::Calendar | App::Files)))
+        .count();
+    html! {nav style=(format!("height:{}px;margin-bottom:{}px",area.dock_height,area.dock_bottom)) .multiple[additional>1].crowded[additional>2] aria-label="Dock"{
         button.ask data-action="ask" {(icons::mark()) "Ask Folio" (dark("down"))}
         i.divider{}
-        div.tasks.with-guest[!s.windows.names.is_empty()]{
+        div.tasks.with-guest[additional>0]{
             @for (cmd,label,glyph,selected) in [
                 ("show:files","Files","files",active==Some(Content::Builtin(App::Files))),
                 ("split","Tile windows","split",false),
@@ -276,6 +318,11 @@ fn dock(s: &Desktop) -> Markup {
             }
             @for &app in s.browsers.keys().filter(|app|matches!(app,App::FilesWindow(_))) {
                 button.task.selected[active==Some(Content::Builtin(app))] data-action=(format!("show:{}",app.key())) aria-label=(app.key()) title=(app.key()){(dark("files"))}
+            }
+            @for app in s.windows.recent().filter_map(|w|if let Content::Tool(app)=w{Some(app)}else{None}) {
+                @if let Some(layer)=s.layer(app) {
+                    button.task.selected[active==Some(Content::Tool(app))] data-app=(app.key()) data-action="tool-show" aria-label=(layer.panel.title) title=(layer.panel.title){(dark("spark"))}
+                }
             }
             @for (&id,title) in &s.windows.names {
                 button.task.selected[s.windows.guest()==Some(id)] data-action=(format!("guest-show:{id}")) aria-label=(title) title=(title){(dark(guest_icon(title)))}
@@ -376,6 +423,5 @@ fn app_view(s: &Desktop, app: App) -> AppView {
         } else {
             Section::Files(files::view(s, app))
         },
-        panel: s.layer(app).map(|l| panels::panel(s, app, l)),
     }
 }

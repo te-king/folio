@@ -44,13 +44,7 @@ impl Client {
         let html = self
             .switcher
             .as_ref()
-            .map(|s| {
-                view::switcher(
-                    &self.state.windows,
-                    s.choice.candidates(),
-                    s.choice.selected(),
-                )
-            })
+            .map(|s| view::switcher(&self.state, s.choice.candidates(), s.choice.selected()))
             .unwrap_or_default();
         self.dom.mutate().set_inner_html(id, &html);
         self.redraw_frames();

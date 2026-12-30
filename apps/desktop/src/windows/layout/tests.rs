@@ -525,3 +525,26 @@ fn secondary_files_geometry_survives_primary_close() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn generated_windows_are_ephemeral_and_leave_no_slot_gaps() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("layout.json");
+    let mut store = profile(path.clone(), &[], true, false)?;
+    let mut ws = WindowBindings::new(Mode::Calendar, App::Calendar);
+    ws.activate(Content::Tool(App::Calendar));
+    ws.activate(Content::Builtin(App::Files));
+    store.commit(&ws);
+    store.flush()?;
+    let mut fresh = profile(path, &[], false, false)?;
+    let mut next = WindowBindings::new(Mode::Calendar, App::Calendar);
+    fresh.restore(&mut next, Area::new(1600, 880));
+    assert_eq!(
+        next.shown(),
+        [
+            Content::Builtin(App::Calendar),
+            Content::Builtin(App::Files)
+        ]
+    );
+    Ok(())
+}

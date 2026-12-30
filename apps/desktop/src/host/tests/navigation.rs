@@ -605,3 +605,129 @@ fn embedded_named_terminals_reopen_in_reverse_launch_order() -> Result<()> {
     assert_eq!(next.rect("#window-native-0-0").x, 806.);
     Ok(())
 }
+
+#[test]
+fn popup_tracks_its_owner_and_detached_controls_return_intact() -> Result<()> {
+    let mut c = client(Mode::Files, 1440, 880);
+    c.state.install(App::Files, crate::state::SEARCH.into())?;
+    c.update();
+    c.dom.resolve_at_time_origin();
+    c.click("#files-query");
+    c.send(UiEventData::Paste("Fern".into()));
+    c.click("[data-action=popup]");
+    let popup = c.rect(".popup");
+    let owner = c.rect("#window-files");
+    assert!(popup.x > owner.x + owner.width / 2.);
+    c.click("[data-action=corner]");
+    assert!(c.rect(".popup").y > popup.y);
+    c.click("[data-action=detach]");
+    assert_eq!(c.state.windows.active(), Some(Content::Tool(App::Files)));
+    c.click("#tool-files [data-action=filter]");
+    assert_eq!(c.state.browser(App::Files).files.query(), "Fern");
+    c.click("#window-files [data-action=list]");
+    assert_eq!(c.state.windows.active(), Some(Content::Builtin(App::Files)));
+    c.click("[data-action=tool-show]");
+    c.click("[data-action=tool-hide]");
+    c.click("[data-action=tool-show]");
+    c.click("#tool-files [data-action=popup]");
+    assert!(c.dom.get_element_by_id("tool-files").is_none());
+    assert!(c.state.popup(App::Files));
+    c.key_event(Code::Escape, Modifiers::empty(), true);
+    assert!(c.state.layer(App::Files).is_none());
+    assert_eq!(c.state.browser(App::Files).files.query(), "Fern");
+    Ok(())
+}
+
+#[test]
+fn popup_moves_and_resizes_with_its_own_frame() -> Result<()> {
+    let mut c = client(Mode::Calendar, 1440, 880);
+    c.state
+        .install(App::Calendar, crate::state::TICKETS.into())?;
+    c.state
+        .place_panel(App::Calendar, crate::state::Presentation::Popup)?;
+    c.update();
+    c.dom.resolve_at_time_origin();
+    let frame = c.rect("#window-calendar");
+    let client_top = c.rect("#window-calendar header").height + frame.y;
+    let popup = c.rect(".popup");
+    c.drag("#window-calendar h1", 45., 22.);
+    let moved = c.rect("#window-calendar");
+    let new = c.rect(".popup");
+    assert!((new.x - popup.x - (moved.x - frame.x)).abs() < 2.);
+    // Floating frames use a more compact title bar. The top anchor follows the content.
+    let moved_top = c.rect("#window-calendar header").height + moved.y;
+    assert!((new.y - popup.y - (moved_top - client_top)).abs() < 2.);
+    c.drag("#window-calendar [data-edge=e]", -90., 0.);
+    let resized = c.rect("#window-calendar");
+    assert!((c.rect(".popup").x - new.x - (resized.width - moved.width)).abs() < 2.);
+    c.click("[data-action=inline]");
+    assert!(
+        c.dom
+            .query_selector(".surface-body .panel")
+            .unwrap()
+            .is_some()
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires weston-terminal on PATH"]
+fn embedded_popup_uses_blitz_then_returns_keyboard_to_the_same_guest() -> Result<()> {
+    let mut c = client(Mode::Calendar, 1280, 800);
+    c.state.windows.launch(["Terminal".into()], false);
+    c.update();
+    c.embed(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
+    c.session.as_ref().unwrap().snapshot()?;
+    c.read_guest();
+    c.dom.resolve_at_time_origin();
+    let owner = App::Guest(FIRST);
+    let node = c.dom.get_element_by_id("wayland-0-0").unwrap();
+    let before = c.rect("#wayland-0-0");
+    assert!(c.state.install(owner, crate::state::SEARCH.into()).is_err());
+    c.click(".ask");
+    c.click("[data-action=tickets]");
+    assert!(c.state.popup(owner));
+    assert_eq!(c.session.as_ref().unwrap().focused, None);
+    let after = c.rect("#wayland-0-0");
+    assert_eq!((before.width, before.height), (after.width, after.height));
+    c.click("[data-action='increase:price']");
+    assert_eq!(c.state.layer(owner).unwrap().values.get("price"), Some(60));
+    c.key_event(Code::Tab, Modifiers::empty(), true);
+    assert!(c.within(c.dom.get_focussed_node_id().unwrap(), "panel-guest-0-0"));
+    c.click("#wayland-0-0");
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    c.click("[data-action='decrease:price']");
+    assert_eq!(c.session.as_ref().unwrap().focused, None);
+    assert_eq!(c.state.layer(owner).unwrap().values.get("price"), Some(55));
+    c.key_event(Code::Escape, Modifiers::empty(), true);
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    assert_eq!(c.dom.get_element_by_id("wayland-0-0"), Some(node));
+    assert!(c.state.layer(owner).is_none());
+    Ok(())
+}
+
+#[test]
+fn standalone_calculator_has_no_implicit_provider_or_parent() -> Result<()> {
+    let mut c = client(Mode::Both, 1280, 800);
+    c.state.windows.launch([], false);
+    c.state.context = App::Local;
+    c.state.install(App::Local, crate::state::TICKETS.into())?;
+    c.update();
+    c.dom.resolve_at_time_origin();
+    assert_eq!(c.state.windows.shown(), [Content::Tool(App::Local)]);
+    c.click("[data-action='increase:guests']");
+    assert_eq!(
+        c.state.layer(App::Local).unwrap().values.get("guests"),
+        Some(390)
+    );
+    assert!(
+        c.state
+            .install(App::Local, crate::state::AGENDA.into())
+            .is_err()
+    );
+    c.click("[data-action=dismiss]");
+    assert!(c.state.windows.shown().is_empty());
+    c.click("[data-action='show:calendar']");
+    assert_eq!(c.state.windows.shown(), [Content::Builtin(App::Calendar)]);
+    Ok(())
+}

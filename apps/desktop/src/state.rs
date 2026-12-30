@@ -1,3 +1,5 @@
+mod presentation;
+pub use presentation::{Anchor, Presentation};
 mod actions;
 mod calendar;
 mod files;
@@ -27,6 +29,7 @@ use folio_html::Panel;
 use futures_util::task::AtomicWaker;
 use std::sync::{Arc, mpsc};
 
+pub const PRINT: &str = include_str!("../../../examples/print.html");
 pub const TICKETS: &str = include_str!("../../../examples/tickets.html");
 pub const RENAME: &str = include_str!("../../../examples/rename.html");
 pub const FOCUS: &str = include_str!("../../../examples/focus.html");
@@ -36,6 +39,8 @@ pub const LARGEST: &str = include_str!("../../../examples/largest.html");
 pub const SEARCH: &str = include_str!("../../../examples/search.html");
 
 pub struct Layer {
+    pub presentation: Presentation,
+    pub anchor: Anchor,
     pub panel: Panel,
     pub source: String,
     pub draft: Option<String>,
@@ -64,6 +69,7 @@ impl Layer {
     }
 }
 pub enum Dialog {
+    Closed,
     Search,
     Ask,
     Draft(Slot, String),
@@ -85,12 +91,15 @@ pub enum LayoutEffect {
 }
 
 pub struct Desktop {
+    pub default_presentation: Presentation,
+    pub anchor: Anchor,
+    pub popup_focus: Option<App>,
     pub windows: WindowBindings,
     pub calendar: Calendar,
     pub browsers: BTreeMap<App, FilesController>,
     live: bool,
     incarnation: u64,
-    /// Built-in app supplying assistant context, independent of keyboard ownership.
+    /// Target supplying assistant context, independent of keyboard ownership.
     pub context: App,
     layers: BTreeMap<App, Layer>,
     pub dialog: Option<Dialog>,
@@ -120,6 +129,9 @@ impl Desktop {
         let files = FilesController::new(source, live, App::Files, 0, &tx, &wake)?;
         let state = Self {
             windows: WindowBindings::new(mode, active),
+            default_presentation: Presentation::Inline,
+            anchor: Anchor::default(),
+            popup_focus: None,
             calendar: Calendar::example(date),
             browsers: BTreeMap::from([(App::Files, files)]),
             live,
@@ -180,6 +192,16 @@ impl Desktop {
     fn publish(&mut self, app: App, source: String, parsed: Option<Panel>) {
         let previous = self.layers.remove(&app);
         if let Some(panel) = parsed {
+            let mut presentation = previous
+                .as_ref()
+                .map_or(self.default_presentation, |l| l.presentation);
+            if app == App::Local {
+                presentation = Presentation::Window;
+            }
+            if matches!(app, App::Guest(_)) && presentation == Presentation::Inline {
+                presentation = Presentation::Popup;
+            }
+            let anchor = previous.as_ref().map_or(self.anchor, |l| l.anchor);
             let values = folio_html::Values::new(&panel, previous.as_ref().map(|l| &l.values));
             let draft = previous
                 .filter(|old| old.panel.field() == panel.field())
@@ -192,8 +214,18 @@ impl Desktop {
                     draft,
                     values,
                     excluded: vec![],
+                    presentation,
+                    anchor,
                 },
             );
+            if presentation == Presentation::Window {
+                self.windows.activate(Content::Tool(app));
+            }
+            if presentation == Presentation::Popup {
+                self.popup_focus = Some(app);
+            }
+        } else {
+            self.discard(app);
         }
         self.cancel();
     }
@@ -291,11 +323,13 @@ impl Desktop {
             );
         }
     }
-    pub fn guest_exited(&mut self, id: folio_wayland::WindowId) {
-        self.windows.closed(id, self.context);
-    }
-
     fn ensure_instance(&self, app: App) -> Result<()> {
+        if let App::Guest(id) = app {
+            ensure!(
+                self.windows.names.contains_key(&id),
+                "The client has closed"
+            );
+        }
         ensure!(
             !matches!(app, App::FilesWindow(_)) || self.browsers.contains_key(&app),
             "This window is closed"
@@ -304,9 +338,20 @@ impl Desktop {
     }
     pub fn command(&mut self, app: App, cmd: &str, value: &str) -> Result<LayoutEffect> {
         let action = Action::decode(app, cmd, &self.windows)?;
-        self.dispatch(app, action, value)
+        self.dispatch(app, action, value, false)
     }
-    fn dispatch(&mut self, app: App, action: Action, value: &str) -> Result<LayoutEffect> {
+    pub fn panel_command(&mut self, app: App, cmd: &str, value: &str) -> Result<LayoutEffect> {
+        ensure!(self.layer(app).is_some(), "The panel has closed");
+        let action = Action::decode(app, cmd, &self.windows)?;
+        self.dispatch(app, action, value, true)
+    }
+    fn dispatch(
+        &mut self,
+        app: App,
+        action: Action,
+        value: &str,
+        from_panel: bool,
+    ) -> Result<LayoutEffect> {
         use Action as A;
         self.ensure_instance(app)?;
         if let Some(dialog) = &self.dialog
@@ -315,8 +360,23 @@ impl Desktop {
             return Ok(LayoutEffect::Unchanged);
         }
         self.error = None;
-        let target = Content::Builtin(app);
+        let target = app.owner();
         match action {
+            A::Place(mode) => self.place_panel(app, mode)?,
+            A::CycleAnchor => {
+                let layer = self.layers.get_mut(&app).context("No panel")?;
+                layer.anchor = layer.anchor.next();
+                self.place_panel(app, Presentation::Popup)?;
+            }
+            A::ToolShow | A::ToolHide | A::ToolZoom => {
+                let tool = Content::Tool(app);
+                ensure!(self.windows.lookup(tool).is_some(), "Closed panel window");
+                match action {
+                    A::ToolShow => self.windows.show(tool),
+                    A::ToolHide => self.windows.hide(tool),
+                    _ => self.windows.toggle_zoom(tool),
+                }
+            }
             A::GuestShow(id) => self.windows.show(Content::Native(id)),
             A::GuestZoom(id) => self.windows.toggle_zoom(Content::Native(id)),
             A::GuestFocus(id) => self.windows.activate(Content::Native(id)),
@@ -328,7 +388,7 @@ impl Desktop {
             A::Show(slot) => {
                 self.ensure_instance(slot)?;
                 self.context = slot;
-                self.windows.show(Content::Builtin(slot));
+                self.windows.show(slot.owner());
             }
             A::Tile => {
                 self.windows.tile(self.context);
@@ -352,8 +412,11 @@ impl Desktop {
                     }
                     App::Files => self.open_browser(app)?,
                     App::Calendar => {}
+                    App::Guest(_) | App::Local => {
+                        bail!("Close native clients through their application")
+                    }
                 }
-                self.layers.remove(&app);
+                self.discard(app);
                 self.windows.close(target);
                 if self.context == app {
                     self.cancel();
@@ -377,6 +440,11 @@ impl Desktop {
                 return Ok(LayoutEffect::Unchanged);
             }
             action => {
+                let for_panel = from_panel
+                    || matches!(
+                        action,
+                        A::Preset(_) | A::Accept | A::ApplyNames | A::UndoNames
+                    );
                 match action {
                     A::Activate => {}
                     A::Adjust(name, up) => {
@@ -464,6 +532,17 @@ impl Desktop {
                     _ => unreachable!("shell actions handled above"),
                 }
                 self.context = app;
+                if app == App::Local && self.layer(app).is_none() {
+                    return Ok(LayoutEffect::Commit);
+                }
+                let target = if for_panel {
+                    self.panel_target(app)
+                } else {
+                    target
+                };
+                if for_panel && self.popup(app) {
+                    self.popup_focus = Some(app);
+                }
                 if self.windows.active() == Some(target)
                     && !self.windows.shell.awaiting_startup_focus()
                 {

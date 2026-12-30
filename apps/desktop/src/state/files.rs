@@ -209,3 +209,34 @@ impl FilesController {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Mode, state::Desktop};
+    #[test]
+    fn reopened_slot_ignores_the_previous_read() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut desktop = Desktop::new(
+            Mode::Files,
+            "2026-05-13".parse()?,
+            Source::disk(root.path())?,
+            None,
+            true,
+        )?;
+        let stale = desktop.rx.recv_timeout(std::time::Duration::from_secs(5))?;
+        std::fs::write(root.path().join("new.txt"), "new")?;
+        desktop.command(App::Files, "close", "")?;
+        desktop.command(App::Calendar, "show:files", "")?;
+        desktop.receive(stale)?;
+        assert!(desktop.browser(App::Files).reads.busy());
+        assert!(!desktop.browser(App::Files).files.loaded());
+        let fresh = desktop.rx.recv_timeout(std::time::Duration::from_secs(5))?;
+        desktop.receive(fresh)?;
+        assert_eq!(
+            desktop.browser(App::Files).files.entries()[0].name,
+            "new.txt"
+        );
+        Ok(())
+    }
+}
