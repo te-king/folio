@@ -150,7 +150,7 @@ For scheduled events the feed is $visibleEvents. Do not highlight.
 List limit is 1 through 10. Button actions include today and clearFilter.
 A form may submit filter (input named query) or draft (review only, never save).
 For draft include input#name { name: title; label: "Event"; required: true; }
-and optionally choice#calendar { name: group; label: "Calendar"; options: [work, personal, studio]; }
+and optionally choice#group { name: group; label: "Calendar"; options: [work, personal, studio]; }
 and toggle#length { name: long; label: "Two hours"; checked: false; }
 Omit the metric for a list only or omit the list for a count only.
 To close your panel return @drop assistant;
@@ -161,6 +161,36 @@ mod tests {
     use super::*;
     use folio_runtime::{Runtime, assistant::Change};
     const SEARCH: &str = include_str!("../../../../examples/assistant-search.fis");
+
+    #[test]
+    fn suggested_draft_fields_can_coexist_with_the_calendar_base() -> Result<()> {
+        // Exercise the literal snippets that the model can copy from its guide.
+        let mut fields = String::new();
+        for kind in ["input#", "choice#", "toggle#"] {
+            let start = GUIDE.find(kind).expect("missing draft field example");
+            fields.push_str(GUIDE[start..].lines().next().unwrap());
+            fields.push('\n');
+        }
+        let source = format!(
+            r#"@layer assistant {{
+            @create panel#info in #workspace {{
+                title: "Plan";
+                form#draft {{
+                    submit: draft;
+                    {fields}
+                    button#review {{ label: "Review"; action: submit; }}
+                }}
+            }}
+        }}"#
+        );
+        let layout = Runtime::<CalendarSchema>::new(BASE)?
+            .propose(&source)?
+            .transition
+            .next
+            .layout;
+        assert_eq!(layout.panel.unwrap().forms[0].submit, Intent::Draft);
+        Ok(())
+    }
 
     #[test]
     fn desktop_profile_requires_its_extension_targets() -> Result<()> {
