@@ -5,6 +5,7 @@ version.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+folio-interaction.workspace = true
 anyhow.workspace = true
 html5ever.workspace = true
 serde_json.workspace = true

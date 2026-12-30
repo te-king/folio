@@ -1203,6 +1203,7 @@ dependencies = [
  "anyhow",
  "clap",
  "folio-html",
+ "folio-interaction",
  "folio-ollama",
  "serde",
  "serde_json",
@@ -1224,6 +1225,7 @@ name = "folio-html"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "folio-interaction",
  "html5ever",
  "serde_json",
 ]

@@ -1,6 +1,6 @@
 use crate::{
     score::{Outcome, Score},
-    suite::{App, VERSION},
+    suite::{App, Suite},
 };
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
@@ -177,8 +177,16 @@ struct Answer {
     response: Option<String>,
 }
 impl Capture {
+    pub fn suite(&self) -> Result<Suite> {
+        use clap::ValueEnum;
+        Suite::value_variants()
+            .iter()
+            .copied()
+            .find(|suite| suite.version() == self.suite)
+            .ok_or_else(|| anyhow::anyhow!("unknown evaluation suite {}", self.suite))
+    }
+
     pub fn validate(&self, cases: &[crate::suite::Scenario]) -> Result<()> {
-        ensure!(self.suite == VERSION, "expected suite {VERSION}");
         let mut seen = std::collections::BTreeSet::new();
         for run in &self.scenarios {
             ensure!(seen.insert(&run.id), "duplicate scenario {}", run.id);

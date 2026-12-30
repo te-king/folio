@@ -1,8 +1,8 @@
 //! Translate provider data into host-owned widgets. Numeric inputs still use
 //! the panel expression engine. Other drafts stay local to this binding.
 use super::*;
-use folio_html::{Grant, Number};
-use folio_interaction::{Kind, SelectionMode, Value};
+use folio_html::Grant;
+use folio_interaction::{Kind, Value};
 
 pub struct Binding {
     pub snapshot: Snapshot,
@@ -21,56 +21,12 @@ impl Binding {
         }
     }
     pub fn grants(&self) -> Vec<Grant> {
-        let mut grants = Vec::new();
-        for p in &self.snapshot.properties {
-            let name = p.name.clone();
-            let kind = match &p.kind {
-                _ if p.readonly => "read-only",
-                Kind::Integer {
-                    min,
-                    max,
-                    step,
-                    value,
-                } => {
-                    grants.push(Grant::Number(Number {
-                        name,
-                        label: p.label.clone(),
-                        min: *min,
-                        max: *max,
-                        step: *step,
-                        initial: *value,
-                    }));
-                    continue;
-                }
-                Kind::Boolean { .. } => "boolean",
-                Kind::Choice { .. } => "choice",
-                Kind::Text { .. } => "text",
-            };
-            grants.push(Grant::Property { name, kind });
-        }
-        for c in &self.snapshot.collections {
-            let mode = match c.selection.as_ref().map(|s| s.mode) {
-                None => "read-only",
-                Some(SelectionMode::Single) => "single selection",
-                Some(SelectionMode::Multiple) => "multiple selection",
-            };
-            grants.push(Grant::Collection {
-                name: c.name.clone(),
-                mode,
-            });
-        }
-        for a in &self.snapshot.actions {
-            grants.push(Grant::Action {
-                name: a.name.clone(),
-                inputs: a.inputs.clone(),
-            });
-        }
-        grants
+        Grant::from_snapshot(&self.snapshot)
     }
     pub fn proposed(&self, layer: &Layer) -> Values {
         let mut values = self.snapshot.values();
         for (name, value) in &mut values {
-            if !visible(&layer.panel, name) {
+            if !layer.panel.has_binding(name) {
                 continue;
             }
             if let Some(v) = layer.values.get(name) {
@@ -85,7 +41,7 @@ impl Binding {
         let (values, request) = match &mode {
             ChangeMode::Action(name) => {
                 ensure!(
-                    visible(&layer.panel, name),
+                    layer.panel.has_binding(name),
                     "Action is absent from this layout"
                 );
                 let action = self.snapshot.action(name)?;
@@ -135,9 +91,6 @@ impl Binding {
         Ok(())
     }
 }
-fn visible(panel: &Panel, key: &str) -> bool {
-    panel.blocks.iter().any(|b| b.binding_name() == Some(key))
-}
 
 #[derive(Debug)]
 pub enum Edit {
@@ -154,7 +107,7 @@ impl Desktop {
     ) -> Result<()> {
         let layer = self.layers.get_mut(&app).context("Missing panel")?;
         ensure!(
-            visible(&layer.panel, name),
+            layer.panel.has_binding(name),
             "Field is absent from this layout"
         );
         layer
@@ -166,7 +119,7 @@ impl Desktop {
     pub(in crate::state) fn open_property(&mut self, app: App, name: String) -> Result<()> {
         let layer = self.layer(app).context("Missing panel")?;
         ensure!(
-            visible(&layer.panel, &name),
+            layer.panel.has_binding(&name),
             "Field is absent from this layout"
         );
         let b = layer.binding.as_ref().context("Missing grant")?;
@@ -200,21 +153,8 @@ impl Desktop {
         Ok(())
     }
     pub(super) fn show_binding(&mut self, app: App, binding: Binding) -> Result<()> {
-        let grants = binding.grants();
-        let mut source = String::from("<aside aria-label=\"App controls\">");
-        if grants.is_empty() {
-            source.push_str("<p>Read-only view</p>");
-        }
-        for grant in &grants {
-            source.push_str(&grant.markup());
-        }
-        source.push_str("</aside>");
-        let mut panel = folio_html::parse_granted(&source, &grants)?.context("Missing panel")?;
-        panel.title.clone_from(&binding.snapshot.title);
-        for metric in &binding.snapshot.metrics {
-            panel.add_local_metric(&metric.expression, metric.label.clone())?;
-        }
-        self.publish(app, source, Some(panel));
+        let inspection = folio_html::Inspection::new(&binding.snapshot)?;
+        self.publish(app, inspection.source, Some(inspection.panel));
         let layer = self.layers.get_mut(&app).unwrap();
         layer.values = folio_html::Values::new(&layer.panel, None);
         layer.binding = Some(binding);
@@ -260,14 +200,11 @@ impl Desktop {
         self.publish(app, src, panel);
         if let Some(layer) = self.layers.get_mut(&app)
             && let Some(mut binding) = binding
-            && binding
-                .grants()
-                .iter()
-                .any(|g| visible(&layer.panel, g.name()))
+            && layer.panel.uses_grants(binding.snapshot.binding_names())
         {
             // A removed draft must never reappear as a hidden proposed edit.
             for (name, value) in binding.snapshot.values() {
-                if !visible(&layer.panel, &name) {
+                if !layer.panel.has_binding(&name) {
                     binding.draft.insert(name, value);
                 }
             }

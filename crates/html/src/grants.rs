@@ -1,7 +1,8 @@
 //! Only provider keys enter model-facing HTML. The host keeps values, labels,
 //! row IDs and review tokens out of the source definition.
-use super::{Block, Instructions, Number, bindings};
-use anyhow::{Result, ensure};
+use super::{Block, Instructions, Number, Panel, bindings};
+use anyhow::{Context, Result, ensure};
+use folio_interaction::{Kind, SelectionMode, Snapshot};
 use std::collections::HashSet;
 
 pub enum Grant {
@@ -11,6 +12,58 @@ pub enum Grant {
     Action { name: String, inputs: Vec<String> },
 }
 impl Grant {
+    /// Project a validated provider snapshot. Integer constraints and defaults
+    /// stay available locally for the expression engine and widget rendering.
+    pub fn from_snapshot(snapshot: &Snapshot) -> Vec<Self> {
+        let mut grants = Vec::with_capacity(
+            snapshot.properties.len() + snapshot.collections.len() + snapshot.actions.len(),
+        );
+        for p in &snapshot.properties {
+            let name = p.name.clone();
+            let kind = match &p.kind {
+                _ if p.readonly => "read-only",
+                Kind::Integer {
+                    min,
+                    max,
+                    step,
+                    value,
+                } => {
+                    grants.push(Grant::Number(Number {
+                        name,
+                        label: p.label.clone(),
+                        min: *min,
+                        max: *max,
+                        step: *step,
+                        initial: *value,
+                    }));
+                    continue;
+                }
+                Kind::Boolean { .. } => "boolean",
+                Kind::Choice { .. } => "choice",
+                Kind::Text { .. } => "text",
+            };
+            grants.push(Grant::Property { name, kind });
+        }
+        for c in &snapshot.collections {
+            let mode = match c.selection.as_ref().map(|s| s.mode) {
+                None => "read-only",
+                Some(SelectionMode::Single) => "single selection",
+                Some(SelectionMode::Multiple) => "multiple selection",
+            };
+            grants.push(Grant::Collection {
+                name: c.name.clone(),
+                mode,
+            });
+        }
+        for a in &snapshot.actions {
+            grants.push(Grant::Action {
+                name: a.name.clone(),
+                inputs: a.inputs.clone(),
+            });
+        }
+        grants
+    }
+
     pub fn name(&self) -> &str {
         match self {
             Self::Number(n) => &n.name,
@@ -39,6 +92,49 @@ impl Grant {
         Ok(())
     }
 }
+/// A newly inspected native panel. Only `source` is model-visible. The
+/// rendered panel includes private labels, values and provider metrics.
+pub struct Inspection {
+    pub grants: Vec<Grant>,
+    pub source: String,
+    pub panel: Panel,
+}
+
+impl Inspection {
+    pub fn new(snapshot: &Snapshot) -> Result<Self> {
+        snapshot.validate()?;
+        let grants = Grant::from_snapshot(snapshot);
+        let mut source = String::from("<aside aria-label=\"App controls\">");
+        if grants.is_empty() {
+            source.push_str("<p>Read-only view</p>");
+        }
+        for grant in &grants {
+            source.push_str(&grant.markup());
+        }
+        source.push_str("</aside>");
+        let mut panel = super::parse_granted(&source, &grants)?.context("Missing panel")?;
+        panel.title.clone_from(&snapshot.title);
+        for metric in &snapshot.metrics {
+            panel.add_local_metric(&metric.expression, metric.label.clone())?;
+        }
+        Ok(Self {
+            grants,
+            source,
+            panel,
+        })
+    }
+}
+impl Panel {
+    /// A replacement without a granted widget releases access to the app.
+    /// Local number fields also have names, so check membership explicitly.
+    pub fn uses_grants<'a>(&self, mut names: impl Iterator<Item = &'a str>) -> bool {
+        names.any(|key| self.has_binding(key))
+    }
+
+    pub fn has_binding(&self, key: &str) -> bool {
+        self.blocks.iter().any(|b| b.binding_name() == Some(key))
+    }
+}
 impl Block {
     pub fn binding_name(&self) -> Option<&str> {
         match self {
@@ -51,7 +147,7 @@ impl Block {
 impl Instructions {
     pub fn for_grants(grants: &[Grant]) -> Self {
         let mut system = String::from(
-            r#"Return one complete <aside aria-label="Estimate"> with at most 16 children. Choose only the following exact elements, each at most once. Keep existing bindings unless asked to remove them. Put every required action input before its button. The host supplies labels, values, constraints and review. Never provide literal arguments or commands.
+            r#"Return one complete <aside aria-label="Estimate"> with at most 16 children. Use the exact bindings below, each at most once. Keep existing bindings unless asked to remove them. Put every required action input before its button. The host supplies labels, values, constraints and review. Never provide literal arguments or commands. Return REFUSE if asked to run an action.
 "#,
         );
         for grant in grants {
@@ -65,7 +161,7 @@ impl Instructions {
             };
             system.push_str(&format!("{} ({hint})\n", grant.markup()));
         }
-        system.push_str(r#"Use earlier integer fields in <output data-calc="NAME * 2">Double</output> or <p data-if="NAME > 50">Large</p>. Integer + - * / and comparisons only. No scripts, links, styles or Markdown. Return <aside hidden></aside> to dismiss or REFUSE for unsupported requests."#);
+        system.push_str(r#"You may add one short <p>Note</p>. Removing every binding ends app access. Use earlier integer fields in <output data-calc="NAME * 2">Double</output> or <p data-if="NAME > 50">Large</p>. Integer + - * / and comparisons only. No scripts, links, styles or Markdown. Return <aside hidden></aside> to dismiss or REFUSE for unsupported requests."#);
         Self {
             system,
             format: None,

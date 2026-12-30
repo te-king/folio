@@ -4,7 +4,7 @@ mod bindings;
 mod grants;
 use anyhow::{Context, Result, bail, ensure};
 pub use bindings::{Expression, Number, Values};
-pub use grants::Grant;
+pub use grants::{Grant, Inspection};
 use html5ever::tokenizer::{BufferQueue, StartTag, Token, TokenSink, TokenSinkResult, Tokenizer};
 use std::{cell::RefCell, collections::BTreeMap};
 

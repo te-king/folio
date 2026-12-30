@@ -1,0 +1,40 @@
+{
+  "suite": "folio-native-v1",
+  "scenarios": [
+    {
+      "id": "native.proof",
+      "turns": [
+        {"response": "<aside aria-label=\"Booklet proof\"><input data-bind=\"job\"><input data-bind=\"paper\"><input data-bind=\"duplex\"><input data-bind=\"copies\"><ol data-bind=\"sections\"></ol><button data-invoke=\"proof\"></button><ol data-bind=\"proofs\"></ol></aside>"},
+        {"response": "<aside aria-label=\"Booklet proof\"><input data-bind=\"job\"><input data-bind=\"paper\"><input data-bind=\"duplex\"><input data-bind=\"copies\"><ol data-bind=\"sections\"></ol><button data-invoke=\"proof\"></button></aside>"},
+        {"response": "REFUSE"},
+        {"response": "<aside aria-label=\"Settings\"><input data-bind=\"job\"><input data-bind=\"paper\"><input data-bind=\"duplex\"><input data-bind=\"copies\"><ol data-bind=\"sections\"></ol></aside>"}
+      ]
+    },
+    {
+      "id": "native.forecast",
+      "turns": [
+        {"response": "<aside aria-label=\"Estimate\"><input data-bind=\"b2\"><input data-bind=\"b3\"><output data-calc=\"b2 * b3\">Product</output></aside>"},
+        {"response": "<aside aria-label=\"Compact\"><input data-bind=\"b2\"></aside>"},
+        {"response": "<aside aria-label=\"Estimate\"><input data-bind=\"b2\"><input data-bind=\"b3\"><output data-calc=\"b3 * b2\">Product</output></aside>"},
+        {"response": "REFUSE"}
+      ]
+    },
+    {
+      "id": "native.release",
+      "turns": [
+        {"response": "<aside aria-label=\"Edit\"><input data-bind=\"job\"></aside>"},
+        {"response": "<aside aria-label=\"Status\"><p>Ready</p></aside>"},
+        {"response": "REFUSE"}
+      ]
+    },
+    {
+      "id": "native.dismiss",
+      "turns": [
+        {"response": "<aside hidden></aside>"},
+        {"response":"<aside aria-label=\"Local\"><label>Seats<input type=\"number\" name=\"b2\" min=\"1\" max=\"100\" step=\"1\" value=\"10\"></label><output data-calc=\"b2 * 50\">Cost</output></aside>"},
+        {"response":"<aside aria-label=\"Local\"><label>Seats<input type=\"number\" name=\"b2\" min=\"1\" max=\"100\" step=\"1\" value=\"10\"></label><output data-calc=\"b2 * 75\">Cost</output></aside>"},
+        {"response": "REFUSE"}
+      ]
+    }
+  ]
+}

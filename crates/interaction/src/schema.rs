@@ -261,6 +261,19 @@ impl Collection {
 }
 
 impl Snapshot {
+    fn bindings(&self) -> impl Iterator<Item = (&String, &String)> {
+        self.properties
+            .iter()
+            .map(|p| (&p.name, &p.label))
+            .chain(self.collections.iter().map(|c| (&c.name, &c.label)))
+            .chain(self.actions.iter().map(|a| (&a.name, &a.label)))
+    }
+
+    /// All property, collection and action keys in inspection order.
+    pub fn binding_names(&self) -> impl Iterator<Item = &str> {
+        self.bindings().map(|(key, _)| key.as_str())
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(
             text(&self.title, 48) && text(&self.context, 128) && text(&self.revision, 128),
@@ -286,13 +299,7 @@ impl Snapshot {
         );
         let mut names = HashSet::new();
         let mut labels = HashSet::new();
-        for (name, label) in self
-            .properties
-            .iter()
-            .map(|p| (&p.name, &p.label))
-            .chain(self.collections.iter().map(|c| (&c.name, &c.label)))
-            .chain(self.actions.iter().map(|a| (&a.name, &a.label)))
-        {
+        for (name, label) in self.bindings() {
             ensure!(
                 key(name) && names.insert(name) && text(label, 40) && labels.insert(label.trim()),
                 "Invalid or duplicate binding or label"

@@ -144,8 +144,11 @@ target/debug/folio --html desktop.html --snapshot desktop.png
 target/debug/folio-calendar --size 390x844 --panel examples/focus.html --snapshot phone.png
 target/debug/folio-files --panel examples/search.html --html search.html
 target/debug/folio-eval replay tools/eval/reference.json
+target/debug/folio-eval replay tools/eval/native-reference.json
 ./scripts/check-render.sh
 ```
+
+Both [evaluation suites](docs/Evaluation.md) replay offline. The native suite exercises generated panels over synthetic Print Studio and Calc snapshots without opening either app.
 
 HTML exports are static, self-contained documents. Use the native binary for actions. Inspect exports before sharing them, especially when using `--root`. They include visible file names and previews. `folio-preview` also opens the paired view.
 

@@ -20,6 +20,7 @@ crates without a graphical session.
 ./scripts/setup-linux.sh
 export PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 cargo test --locked -p folio-interaction --test typed
+cargo test --locked -p folio-interaction --no-default-features
 ```
 
 The script reuses rustup or installs a checksum-verified copy for GNU/Linux
@@ -42,6 +43,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo test --locked -p folio-ollama loopback_protocol -- --ignored
 cargo run --locked -p folio-eval -- replay tools/eval/reference.json
+cargo run --locked -p folio-eval -- replay tools/eval/native-reference.json
 cargo build --locked --workspace
 ./scripts/check-render.sh
 ```

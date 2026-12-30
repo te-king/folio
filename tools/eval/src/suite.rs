@@ -1,21 +1,37 @@
 //! The oracle is independent of the prompts and the replay data. Only the
 //! prompt, previous accepted source and production guide reach the model.
 use serde::Serialize;
-pub const VERSION: &str = "folio-html-v1";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Default, clap::ValueEnum)]
+pub enum Suite {
+    #[default]
+    Html,
+    Native,
+}
+
+impl Suite {
+    pub fn version(self) -> &'static str {
+        match self {
+            Self::Html => "folio-html-v1",
+            Self::Native => "folio-native-v1",
+        }
+    }
+
+    pub fn scenarios(self) -> Vec<Scenario> {
+        match self {
+            Self::Html => scenarios(),
+            Self::Native => crate::native::scenarios(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Serialize, clap::ValueEnum)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "kebab-case")]
 pub enum App {
     Calendar,
     Files,
-}
-
-impl From<App> for folio_html::Capabilities {
-    fn from(app: App) -> Self {
-        match app {
-            App::Calendar => Self::Calendar,
-            App::Files => Self::Files,
-        }
-    }
+    PrintStudio,
+    Calc,
 }
 pub struct Scenario {
     pub id: &'static str,
@@ -29,6 +45,7 @@ pub struct Turn {
 }
 pub enum Goal {
     Show(Panel),
+    Layout(&'static [crate::native::Widget]),
     Dismiss,
     Unsupported,
 }
@@ -48,7 +65,7 @@ pub struct Form {
     pub caption: Option<&'static str>,
 }
 
-fn ask(prompt: &'static str, goal: Goal) -> Turn {
+pub fn ask(prompt: &'static str, goal: Goal) -> Turn {
     Turn { prompt, goal }
 }
 fn show(prompt: &'static str, spec: Panel) -> Turn {

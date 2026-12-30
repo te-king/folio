@@ -1,0 +1,13 @@
+{
+  "title": "Ticket forecast",
+  "context": "Launch.B2:B3",
+  "revision": "calc-demo-r1",
+  "live": true,
+  "controls": [
+    {"name":"b2","label":"Attendance · B2","min":-1000000,"max":1000000,"step":1,"value":380},
+    {"name":"b3","label":"Ticket price · B3","min":-1000000,"max":1000000,"step":1,"value":55}
+  ],
+  "facts": ["Current revenue  20,900"],
+  "metrics": [{"label":"Projected revenue","expression":"b2 * b3"}],
+  "reversible": true
+}

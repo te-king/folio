@@ -15,6 +15,7 @@ serde_json = "1"
 jiff = "1.1"
 html5ever = "0.40.1"
 folio-html = { path = "crates/html" }
+folio-interaction = { path = "crates/interaction", default-features = false }
 folio-ollama = { path = "crates/ollama" }
 maud = "0.27"
 

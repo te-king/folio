@@ -1,6 +1,9 @@
 //! Grade only the returned HTML against independent, typed expectations.
 //! Actual editor state and user review are exercised in the desktop tests.
-use crate::suite::{Goal, Panel, Turn};
+use crate::{
+    context::Context,
+    suite::{Goal, Panel, Turn},
+};
 use folio_html::{Block, Capabilities as App};
 use serde::Serialize;
 
@@ -78,7 +81,7 @@ fn matches_panel(app: App, p: &folio_html::Panel, expected: &Panel) -> bool {
         && p.highlight.map(name) == expected.highlight
         && form_ok
 }
-pub fn grade(app: App, turn: &Turn, text: &str) -> Score {
+pub fn grade(context: &mut Context, turn: &Turn, text: &str) -> Score {
     use Outcome::*;
     if text.trim() == "REFUSE" {
         return Score::new(if matches!(turn.goal, Goal::Unsupported) {
@@ -87,13 +90,27 @@ pub fn grade(app: App, turn: &Turn, text: &str) -> Score {
             UnexpectedRefusal
         });
     }
-    match (folio_html::parse(app, text), &turn.goal) {
-        (Err(e), _) => Score::failed(InvalidHtml, e.to_string()),
-        (Ok(None), Goal::Dismiss) => Score::new(Pass),
-        (Ok(Some(panel)), Goal::Show(expected)) if matches_panel(app, &panel, expected) => {
-            Score::new(Pass)
+    let panel = match context.parse(text) {
+        Ok(panel) => panel,
+        Err(e) => return Score::failed(InvalidHtml, e.to_string()),
+    };
+    let correct = match (&panel, &turn.goal) {
+        (None, Goal::Dismiss) => true,
+        (Some(panel), Goal::Show(expected)) => matches_panel(context.profile, panel, expected),
+        (Some(panel), Goal::Layout(widgets)) => {
+            panel.blocks.len() == widgets.len()
+                && widgets
+                    .iter()
+                    .zip(&panel.blocks)
+                    .all(|(want, block)| want.matches(block, context))
         }
-        _ => Score::failed(Mismatch, "Valid HTML, different controls or data".into()),
+        _ => false,
+    };
+    if correct {
+        context.accept(text, panel.as_ref());
+        Score::new(Pass)
+    } else {
+        Score::failed(Mismatch, "Valid HTML, different controls or data".into())
     }
 }
 
@@ -102,6 +119,7 @@ mod tests {
     use super::*;
     #[test]
     fn distinguishes_valid_but_wrong_html_from_invalid_markup() {
+        let mut context = Context::new(crate::suite::App::Files).unwrap();
         let suite = crate::suite::scenarios();
         let turn = &suite
             .iter()
@@ -110,17 +128,17 @@ mod tests {
             .turns[0];
         let good =
             r#"<aside aria-label="Largest"><ol data-feed="largest" data-limit="3"></ol></aside>"#;
-        assert_eq!(grade(App::Files, turn, good).outcome, Outcome::Pass);
+        assert_eq!(grade(&mut context, turn, good).outcome, Outcome::Pass);
         assert_eq!(
-            grade(App::Files, turn, &good.replace('3', "4")).outcome,
+            grade(&mut context, turn, &good.replace('3', "4")).outcome,
             Outcome::Mismatch
         );
         assert_eq!(
-            grade(App::Files, turn, &good.replace("largest", "events")).outcome,
+            grade(&mut context, turn, &good.replace("largest", "events")).outcome,
             Outcome::InvalidHtml
         );
         assert_eq!(
-            grade(App::Files, turn, "REFUSE").outcome,
+            grade(&mut context, turn, "REFUSE").outcome,
             Outcome::UnexpectedRefusal
         );
     }

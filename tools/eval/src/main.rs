@@ -1,7 +1,11 @@
 //! Evaluate the production HTML contract without a window, GPU or application data.
+mod context;
+mod native;
 mod report;
 mod score;
 mod suite;
+#[cfg(test)]
+mod tests;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
@@ -9,16 +13,19 @@ use clap::{Parser, Subcommand};
 use report::{Capture, Report, ResultRow, Run, Summary};
 use score::{Outcome, Score};
 use std::{fs, path::PathBuf, process::ExitCode, time::Instant};
-use suite::{App, Scenario, VERSION};
+use suite::{App, Scenario, Suite};
 
 #[derive(Parser)]
 #[command(
     version,
-    about = "Evaluate model-generated Calendar and Files interfaces"
+    about = "Evaluate model-generated HTML for built-in and inspected native apps"
 )]
 struct Cli {
     #[command(subcommand)]
     command: Mode,
+    /// Select html (default) or native. Replay infers this from the capture.
+    #[arg(long, global = true, value_enum)]
+    suite: Option<Suite>,
     /// Select a single conversation by its ID.
     #[arg(long, global = true, value_name = "ID")]
     case: Option<String>,
@@ -50,15 +57,13 @@ enum Source {
 }
 
 fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
-    let app = folio_html::Capabilities::from(scenario.app);
-    let mut current = None;
+    let mut context = context::Context::new(scenario.app)?;
     let mut turns = vec![];
     let mut blocked = false;
     for (i, turn) in scenario.turns.iter().enumerate() {
         let mut row = ResultRow {
             prompt: turn.prompt,
             response: None,
-
             elapsed_ms: None,
             ollama: None,
             score: Score::new(Outcome::Blocked),
@@ -76,11 +81,11 @@ fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
                         scenario.turns.len(),
                         turn.prompt
                     );
-                    let instructions = app.instructions();
+                    let (instructions, prompt) = context.request(turn.prompt);
                     let start = Instant::now();
                     let result = folio_ollama::generate(
                         model,
-                        &folio_html::prompt(turn.prompt, current.as_deref()),
+                        &prompt,
                         &instructions.system,
                         instructions.format.as_ref(),
                     );
@@ -95,14 +100,7 @@ fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
                 }
             }
             if let Some(text) = &row.response {
-                row.score = score::grade(app, turn, text);
-                if row.score.outcome == Outcome::Pass {
-                    current = if matches!(turn.goal, suite::Goal::Dismiss) {
-                        None
-                    } else {
-                        Some(text.clone())
-                    };
-                }
+                row.score = score::grade(&mut context, turn, text);
             }
             blocked = !row.score.outcome.passed();
         }
@@ -117,30 +115,24 @@ fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
 
 fn main() -> Result<ExitCode> {
     let cli = Cli::parse();
-    let cases = suite::scenarios();
-    let selected: Vec<_> = cases
-        .iter()
-        .filter(|c| cli.case.as_ref().is_none_or(|id| c.id == id))
-        .collect();
-    ensure!(
-        !selected.is_empty(),
-        "unknown scenario, see folio-eval list"
-    );
     let source = match cli.command {
         Mode::List => {
             ensure!(cli.json.is_none(), "--json requires run or replay");
-            for case in selected {
-                println!("{}", case.id);
-                for (i, t) in case.turns.iter().enumerate() {
-                    println!("  {}. {}", i + 1, t.prompt);
-                }
-            }
-            return Ok(ExitCode::SUCCESS);
+            None
         }
         Mode::Capabilities { app } => {
-            ensure!(cli.case.is_none(), "--case does not apply to capabilities");
-            let app = folio_html::Capabilities::from(app);
-            let value = serde_json::json!({"collections":app.feeds().iter().map(|(name,_)|name).collect::<Vec<_>>(),"instructions":app.instructions().system});
+            ensure!(
+                cli.case.is_none() && cli.suite.is_none(),
+                "--case and --suite do not apply to capabilities"
+            );
+            let context = context::Context::new(app)?;
+            let mut value = serde_json::json!({
+                "collections": context.collections(),
+                "instructions": context.instructions().system,
+            });
+            if let Some(current) = context.current {
+                value["current"] = current.into();
+            }
             let json = serde_json::to_string_pretty(&value)?;
             if let Some(path) = cli.json.filter(|p| p.as_os_str() != "-") {
                 fs::write(path, json + "\n")?;
@@ -151,11 +143,41 @@ fn main() -> Result<ExitCode> {
         }
         Mode::Replay { file } => {
             let bytes = fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
-            let capture: Capture = serde_json::from_slice(&bytes)?;
-            capture.validate(&cases)?;
-            Source::Replay(capture)
+            Some(Source::Replay(serde_json::from_slice(&bytes)?))
         }
-        Mode::Run { ollama } => Source::Live(ollama),
+        Mode::Run { ollama } => Some(Source::Live(ollama)),
+    };
+    let suite = match &source {
+        Some(Source::Replay(capture)) => {
+            let suite = capture.suite()?;
+            ensure!(
+                cli.suite.is_none_or(|s| s == suite),
+                "capture suite does not match --suite"
+            );
+            suite
+        }
+        _ => cli.suite.unwrap_or_default(),
+    };
+    let cases = suite.scenarios();
+    if let Some(Source::Replay(capture)) = &source {
+        capture.validate(&cases)?;
+    }
+    let selected: Vec<_> = cases
+        .iter()
+        .filter(|c| cli.case.as_ref().is_none_or(|id| c.id == id))
+        .collect();
+    ensure!(
+        !selected.is_empty(),
+        "unknown scenario, see folio-eval list for the selected suite"
+    );
+    let Some(source) = source else {
+        for case in selected {
+            println!("{}", case.id);
+            for (i, t) in case.turns.iter().enumerate() {
+                println!("  {}. {}", i + 1, t.prompt);
+            }
+        }
+        return Ok(ExitCode::SUCCESS);
     };
     let scenarios = selected
         .into_iter()
@@ -168,8 +190,7 @@ fn main() -> Result<ExitCode> {
     };
     let summary = Summary::collect(&scenarios);
     let report = Report {
-        suite: VERSION,
-
+        suite: suite.version(),
         mode,
         model,
         summary,
