@@ -126,8 +126,16 @@ pub enum Target {
     Scroll(i32),
 }
 
+pub(crate) struct Anchor {
+    pub list: Identity,
+    pub item: crate::ItemId,
+    pub scroll_origin: Option<f64>,
+}
+
 #[derive(Default)]
 pub struct FormState {
+    pub(crate) lists: BTreeMap<Identity, folio_ui::accesskit::NodeId>,
+    pub(crate) anchor: Option<Anchor>,
     access: access::Nodes,
     drafts: folio_runtime::Drafts,
     focus: Option<Identity>,
@@ -145,6 +153,14 @@ impl FormState {
         panel: Option<&Panel<F, I>>,
         retained: &BTreeSet<String>,
     ) {
+        self.lists.retain(|key, _| retained.contains(&key.owner));
+        if self
+            .anchor
+            .as_ref()
+            .is_some_and(|anchor| !retained.contains(&anchor.list.owner))
+        {
+            self.first_page();
+        }
         let rebound = self.drafts.reconcile(panel, retained);
         self.access.reconcile(panel, retained, &rebound);
         if let Some(key) = &self.focus {
@@ -164,7 +180,6 @@ impl FormState {
         if panel.is_none_or(|p| !retained.contains(&p.owner)) {
             self.first_page();
             self.viewport = None;
-            self.offset = 0.;
             self.reveal = true;
         }
     }
@@ -172,9 +187,12 @@ impl FormState {
         self.page
     }
     pub fn first_page(&mut self) {
+        self.anchor = None;
         self.page = 0;
+        self.offset = 0.;
     }
     pub fn turn_page(&mut self, delta: i32) {
+        self.anchor = None;
         self.page = self.page.saturating_add_signed(delta as isize);
     }
     /// Consume wheel motion over the panel without scrolling the host view.
@@ -182,6 +200,7 @@ impl FormState {
         if !self.viewport.is_some_and(|r| r.contains(point)) {
             return false;
         }
+        self.anchor = None;
         self.offset = (self.offset + rows * 48.).max(0.);
         self.reveal = false;
         true
@@ -251,6 +270,7 @@ impl<S: Schema> Interface<S> {
         let state = &mut self.forms;
         let index = match target {
             Target::Scroll(n) => {
+                state.anchor = None;
                 state.offset = (state.offset + f64::from(n) * state.step).max(0.);
                 state.reveal = false;
                 return Ok(None);

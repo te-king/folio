@@ -40,16 +40,10 @@ impl<A> Ui<'_, A> {
     pub fn button(&mut self, r: Rect, label: &str, a: A) {
         self.item_button(r, label, a, None);
     }
-    fn item_button(
-        &mut self,
-        r: Rect,
-        label: &str,
-        action: A,
-        list: Option<&crate::widgets::Identity>,
-    ) {
+    fn item_button(&mut self, r: Rect, label: &str, action: A, list: Option<accesskit::NodeId>) {
         let id = if let Some(crate::ItemId(generation, item)) = self.hits.item(&action) {
             let key = match list {
-                Some(k) => format!("list/{}/{}/{generation}/{item}", k.owner, k.id),
+                Some(k) => format!("list/{}/{generation}/{item}", k.0),
                 None => format!("main/{generation}/{item}"),
             };
             self.c.access.item_button(key, label, r)

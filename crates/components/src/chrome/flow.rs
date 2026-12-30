@@ -4,11 +4,19 @@ use super::{
     layout::{Item, Mode},
     *,
 };
+use crate::forms::Anchor;
 use crate::{
     Answer, Panel, Target,
     forms::ControlLayout,
     widgets::{Control, Field, Kind},
 };
+
+impl Anchor {
+    fn matches<A>(&self, u: &Ui<A>, row: &Item<'_, A>) -> bool {
+        matches!(row, Item::Entry(_,_,_,action,list)
+            if **list == self.list && u.hits.item(action) == Some(self.item))
+    }
+}
 
 // Summary panels have at most one metric followed by uniform list rows.
 // Keep the metric fixed and move the visible slice as a single block.
@@ -17,11 +25,11 @@ fn paginate<A: Copy>(
     u: &mut Ui<A>,
     viewport: Rect,
     layout: &mut Measured<Item<'_, A>>,
-    page_index: &mut usize,
+    forms: &mut crate::FormState,
     turn: fn(i32) -> A,
 ) -> bool {
     if layout.height <= viewport.height() {
-        *page_index = 0;
+        forms.page = 0;
         return true;
     }
     let items = &mut layout.leaves;
@@ -36,8 +44,18 @@ fn paginate<A: Copy>(
     }
     let capacity = (space / row.height()).floor().max(1.) as usize;
     let last = (items.len() - first - 1) / capacity;
-    let page = (*page_index).min(last);
-    *page_index = page;
+    // Keep the same item in view when the number of rows per page changes.
+    let page = forms
+        .anchor
+        .as_ref()
+        .and_then(|anchor| {
+            items[first..]
+                .iter()
+                .position(|row| anchor.matches(u, &row.item))
+        })
+        .map_or(forms.page, |row| row / capacity)
+        .min(last);
+    forms.page = page;
     if page > 0 {
         u.icon(
             "Previous page",
@@ -90,6 +108,21 @@ fn scroll<A: Copy, F, I>(
         viewport.y1 = r.y1 - 40.;
     }
     let max = (total - viewport.height()).max(0.);
+    if let Some(anchor) = &forms.anchor
+        && let Some(row) = layout
+            .leaves
+            .iter()
+            .find(|row| anchor.matches(u, &row.item))
+    {
+        // Apply only the geometry delta. Reconstructing an unchanged scroll
+        // offset from screen coordinates can move it off an exact end stop.
+        let origin = row.area.y0 - viewport.y0;
+        if let Some(previous) = anchor.scroll_origin {
+            forms.offset += origin - previous;
+        } else {
+            forms.offset = origin;
+        }
+    }
     forms.step = (viewport.height() - 48.).max(40.);
     if forms.viewport.replace(r) != Some(r) || forms.reveal {
         for item in &layout.leaves {
@@ -168,12 +201,15 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
     state.layout.prepare(u.c, viewport, mode, panel, &feeds);
     forms.reveal |= state.layout.stats().computed;
     let mut measured = state.layout.project(viewport, &feeds);
-    if mode == Mode::Scroll || !paginate(u, viewport, &mut measured, &mut forms.page, state.turn) {
+    if mode == Mode::Scroll || !paginate(u, viewport, &mut measured, forms, state.turn) {
         viewport = scroll(u, r, viewport, panel, forms, state.target, &measured);
     } else {
         forms.viewport = None;
         forms.offset = 0.;
     }
+    // Preserve a surviving anchor through a temporary expansion where all
+    // items fit. Explicit scrolling and page turns choose a new one.
+    let mut next_anchor = None;
     u.c.clip(viewport, 0.);
     for placed in measured.leaves {
         let b = placed.area - Vec2::new(0., forms.offset);
@@ -214,10 +250,26 @@ pub(super) fn draw<A: Copy, F: Copy + Eq, I: Copy>(
             }
             Item::Entry(title, detail, icon, action, list) => {
                 entry(u, b, mode, title, detail, icon);
-                u.item_button(visible, &format!("{title}, {detail}"), action, Some(list));
+                if let Some(item) = u.hits.item(&action)
+                    && (next_anchor.is_none()
+                        || forms
+                            .anchor
+                            .as_ref()
+                            .is_some_and(|a| a.item == item && a.list == *list))
+                {
+                    let scroll_origin = forms.viewport.map(|_| placed.area.y0 - viewport.y0);
+                    next_anchor = Some(Anchor {
+                        list: list.clone(),
+                        item,
+                        scroll_origin,
+                    });
+                }
+                let scope = *forms.lists.entry(list.clone()).or_insert_with(node_id);
+                u.item_button(visible, &format!("{title}, {detail}"), action, Some(scope));
             }
         }
     }
+    forms.anchor = next_anchor;
     u.c.end_clip();
     u.c.clip_editor(viewport);
 }

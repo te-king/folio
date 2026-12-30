@@ -802,7 +802,8 @@ fn paged_panel_clamps_the_page_and_keeps_row_actions_after_resize() -> Result<()
                 if w == 360. {
                     &images[1..2]
                 } else {
-                    &images[2..]
+                    // The second image stays visible when two rows now fit.
+                    &images[..2]
                 }
             );
         }
@@ -1175,5 +1176,39 @@ fn button_emphasis_keeps_the_displayed_back_target_live() -> Result<()> {
     assert_eq!(a.ui.revision, 2);
     a.input(Input::Click(back.center()));
     assert_eq!(a.data.location.name(), "Studio");
+    Ok(())
+}
+
+#[test]
+fn a_visible_image_survives_resize_and_changes_in_overflow_mode() -> Result<()> {
+    let mut a = app();
+    a.patch(sheet::IMAGES)?;
+    let mut c = Canvas::default();
+    let mut rows = |a: &mut Files, width, height| {
+        c.clear();
+        a.draw(&mut c, width, height);
+        a.hits
+            .iter()
+            .filter_map(|(_, act)| match act {
+                Action::Open(id) if a.data.entry(*id)?.kind == Kind::Image => Some(*id),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    a.data.selection = None;
+    rows(&mut a, 360., 480.);
+    a.perform(Action::Page(1))?;
+    let reading = rows(&mut a, 360., 480.)[0];
+    assert!(rows(&mut a, 1280., 900.).contains(&reading));
+    assert_eq!(rows(&mut a, 360., 480.)[0], reading);
+    a.patch(
+        r#"@layer help { @create text#hint in #photos { value: "Click an image to open it"; } }"#,
+    )?;
+    assert!(rows(&mut a, 360., 480.).contains(&reading));
+    a.patch("@drop help;")?;
+    assert_eq!(rows(&mut a, 360., 480.)[0], reading);
+    a.patch("@layer short { #matches { limit: 1; } }")?;
+    assert_ne!(rows(&mut a, 360., 480.)[0], reading);
+    assert_eq!(a.ui.forms.page(), 0);
     Ok(())
 }
