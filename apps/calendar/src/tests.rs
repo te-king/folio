@@ -10,7 +10,7 @@ fn model_reply(app: &mut CalendarApp, result: Result<String>) {
 use crate::sheet::{DISMISS, Feed};
 use folio_ui::Point;
 fn app() -> CalendarApp {
-    CalendarApp::new(BASE, "2026-05-13".parse().unwrap(), true).unwrap()
+    CalendarApp::new(BASE, "2026-05-13".parse().unwrap()).unwrap()
 }
 
 #[test]
@@ -99,10 +99,10 @@ fn dates_and_leap_year() {
 fn click_and_keyboard_reach_calendar_and_layers() {
     let mut a = app();
     let mut c = Canvas::default();
-    a.draw(&mut c, 1280., 800.);
+    preview::draw_preview(&mut a, &mut c, 1280., 800.);
     a.input(Input::Click(Point::new(360., 750.)));
     assert!(matches!(a.overlay, Overlay::Assistant));
-    a.draw(&mut c, 1280., 800.);
+    preview::draw_preview(&mut a, &mut c, 1280., 800.);
     a.input(Input::Click(Point::new(346., 559.)));
     assert!(a.ui.layout.panel.is_some());
     a.input(Input::Key(Key::Character("c".into())));
@@ -352,7 +352,7 @@ fn calendar_cli_checks_dates_before_opening_a_window() {
 fn both_calendar_limits_are_navigable_and_renderable() {
     for (day, direction) in [("0001-01-01", -1), ("9999-12-31", 1)] {
         let date = parse_date(day).unwrap();
-        let mut app = CalendarApp::new(BASE, date, true).unwrap();
+        let mut app = CalendarApp::new(BASE, date).unwrap();
         let mut c = Canvas::default();
         for view in [View::Day, View::Week, View::Month] {
             app.data.view = view;

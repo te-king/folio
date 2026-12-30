@@ -92,14 +92,16 @@ impl<A: Copy> HitMap<A> {
         use InputScope::*;
         let modal = matches!(scope, Modal(_));
         match event {
-            Input::Click(p) => match self.iter().rev().find(|(r, _)| r.contains(p)) {
-                Some((_, action)) => Route::Action(*action),
-                None if self.hits.is_empty() => Route::Ignore,
-                None => {
-                    ui.forms.blur();
-                    Route::Redraw
+            Input::Click(p) | Input::Touch(p) => {
+                match self.iter().rev().find(|(r, _)| r.contains(p)) {
+                    Some((_, action)) => Route::Action(*action),
+                    None if self.hits.is_empty() => Route::Ignore,
+                    None => {
+                        ui.forms.blur();
+                        Route::Redraw
+                    }
                 }
-            },
+            }
             Input::Access(request) => {
                 if request.action == Action::Click
                     && let Some(&slot) = self.nodes.get(&request.target_node)

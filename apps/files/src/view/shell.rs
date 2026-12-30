@@ -2,7 +2,7 @@ use super::*;
 pub(super) fn header(u: &mut Ui, f: &Frame, d: &Browser, layout: &Layout<FilesSchema>) {
     let r = f.toolbar;
     let y = r.center().y;
-    let step = if f.mobile { 32. } else { 40. };
+    let step = if f.compact { 32. } else { 40. };
     let mut x = r.x0;
     for (icon, a, enabled) in [
         (BACK, Action::Back, !d.back.is_empty()),
@@ -51,12 +51,12 @@ pub(super) fn header(u: &mut Ui, f: &Frame, d: &Browser, layout: &Layout<FilesSc
             },
             b,
             icon,
-            if f.mobile { 17. } else { 19. },
+            if f.compact { 17. } else { 19. },
             WHITE,
             action,
         );
     }
-    x += if f.mobile { 1. } else { 14. };
+    x += if f.compact { 1. } else { 14. };
     if let Some(parent) = d.location.parent() {
         if right - x > 260. {
             let name = parent.name();
@@ -82,7 +82,7 @@ pub(super) fn header(u: &mut Ui, f: &Frame, d: &Browser, layout: &Layout<FilesSc
     u.text(
         rect(x, y - 19., right - x - 6., 38.),
         &d.location.name(),
-        if f.mobile { 14 } else { 19 },
+        if f.compact { 14 } else { 19 },
         true,
         WHITE,
     );
@@ -116,7 +116,7 @@ pub(super) fn sidebar(u: &mut Ui, frame: &Frame, d: &Browser, places: &[Place], 
     let width = (r.width() / (items.len() + 1) as f64).min(66.);
     let mut y = r.y0;
     for (i, (location, icon, a)) in items.into_iter().enumerate() {
-        if !frame.mobile && i == boundary {
+        if !frame.compact && i == boundary {
             y += if compact { 4. } else { 20. };
             let h = if compact { 23. } else { 30. };
             u.text(
@@ -128,7 +128,7 @@ pub(super) fn sidebar(u: &mut Ui, frame: &Frame, d: &Browser, places: &[Place], 
             );
             y += h;
         }
-        let b = if frame.mobile {
+        let b = if frame.compact {
             rect(r.x0 + i as f64 * width, y, width - 2., 36.)
         } else {
             rect(r.x0, y, r.width() - 14., line - 2.)
@@ -142,7 +142,7 @@ pub(super) fn sidebar(u: &mut Ui, frame: &Frame, d: &Browser, places: &[Place], 
         if selected {
             u.c.fill(b, 9., rgba(WHITE, 46))
         }
-        if frame.mobile {
+        if frame.compact {
             u.icon(&location.name(), b, icon, 19., WHITE, a);
         } else {
             u.c.icon(icon, Point::new(b.x0 + 20., b.center().y), 20., rgb(WHITE));
@@ -157,7 +157,7 @@ pub(super) fn sidebar(u: &mut Ui, frame: &Frame, d: &Browser, places: &[Place], 
             y += line;
         }
     }
-    let b = if frame.mobile {
+    let b = if frame.compact {
         rect(r.x1 - width, r.y0, width, 36.)
     } else {
         rect(r.x0, r.y1 - 36., r.width() - 14., 36.)
@@ -165,7 +165,7 @@ pub(super) fn sidebar(u: &mut Ui, frame: &Frame, d: &Browser, places: &[Place], 
     if active {
         u.c.fill(b, 9., rgba(WHITE, 44))
     }
-    if frame.mobile {
+    if frame.compact {
         u.icon("Ask Folio", b, SPARK, 19., WHITE, Action::Ask)
     } else {
         u.c.icon(SPARK, Point::new(b.x0 + 20., b.center().y), 19., rgb(WHITE));

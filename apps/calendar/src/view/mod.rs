@@ -11,7 +11,7 @@ const CHECK: &str = "M5 12 L10 17 L19 7";
 fn color(g: Group) -> u32 {
     [0xff947e, 0xaa88fa, 0x71b9d9][g as usize]
 }
-pub fn draw(app: &mut CalendarApp, c: &mut Canvas, w: f64, h: f64) {
+pub fn draw(app: &mut CalendarApp, c: &mut Canvas, area: ClientArea) {
     let mut u = Ui {
         c,
         hits: &mut app.hits,
@@ -23,25 +23,21 @@ pub fn draw(app: &mut CalendarApp, c: &mut Canvas, w: f64, h: f64) {
     let focus = runtime.has("focus");
     let frame = Frame::paint(
         &mut u,
-        w,
-        h,
+        area,
         Chrome {
             title: &layout.title,
             icon: CAL,
-            desktop: app.desktop,
-            assistant_active: focus,
-            ask: Action::Ask,
             window: Action::Window,
         },
     );
-    let screen = frame.screen;
+    let screen = area.overlays;
     shell::header(&mut u, &frame, data, layout);
     shell::nav(
         &mut u,
         frame.sidebar,
         data,
         &layout.sidebar,
-        frame.mobile,
+        frame.compact,
         focus,
     );
     let (grid, side) = frame.workspace(&mut u, layout.panel.as_ref());

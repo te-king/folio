@@ -1,7 +1,8 @@
 //! Shared desktop launch options and FIS transport for native apps.
+use crate::preview::{Client, draw_preview, draw_window};
 use anyhow::{Context, Result};
 use clap::{Arg, ArgAction, ArgMatches, Args, Command, FromArgMatches, Parser};
-use folio_ui::{App, Canvas};
+use folio_ui::{App, Canvas, Command as Response, Decorations, Input};
 use std::{fs, path::PathBuf};
 
 #[derive(Args)]
@@ -18,6 +19,9 @@ struct Common {
     /// Run as a standalone client without the desktop and dock.
     #[arg(long)]
     window: bool,
+    /// Let the window system supply the standalone title bar and borders.
+    #[arg(long, requires = "window")]
+    system_decorations: bool,
     /// Set the initial width and height.
     #[arg(long, value_name = "WIDTHxHEIGHT", default_value = "1280x800", value_parser = parse_size)]
     size: (u32, u32),
@@ -32,7 +36,7 @@ struct Common {
     once: bool,
 }
 
-fn parse_size(value: &str) -> Result<(u32, u32), &'static str> {
+pub fn parse_size(value: &str) -> Result<(u32, u32), &'static str> {
     let (w, h) = value.split_once('x').ok_or("use WIDTHxHEIGHT")?;
     match (w.parse(), h.parse()) {
         (Ok(w @ 360..=4096), Ok(h @ 480..=4096)) => Ok((w, h)),
@@ -67,9 +71,60 @@ enum Layer {
     Builtin(&'static str),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Presentation {
+    Preview,
+    Window(Decorations),
+}
+
+impl Presentation {
+    fn decorations(self) -> Decorations {
+        match self {
+            Self::Preview => Decorations::System,
+            Self::Window(policy) => policy,
+        }
+    }
+}
+
+struct Hosted<C> {
+    client: C,
+    presentation: Presentation,
+}
+
+impl<C: Client> App for Hosted<C> {
+    type Message = C::Message;
+    fn connect(&mut self, send: Box<dyn Fn(Self::Message) -> bool + Send>) {
+        self.client.connect(send)
+    }
+    fn set_redraw(&mut self, redraw: Box<dyn Fn() + Send>) {
+        self.client.set_redraw(redraw)
+    }
+    fn message(&mut self, message: Self::Message) -> Response<Self::Message> {
+        self.client.message(message)
+    }
+    fn input(&mut self, event: Input) -> Response<Self::Message> {
+        self.client.input(event)
+    }
+    fn presentation_token(&self) -> Option<u64> {
+        self.client.presentation_token()
+    }
+    fn presented(&mut self, token: u64) {
+        self.client.presented(token)
+    }
+    fn draw(&mut self, c: &mut Canvas, w: f64, h: f64) {
+        match self.presentation {
+            Presentation::Preview => draw_preview(&mut self.client, c, w, h),
+            Presentation::Window(Decorations::Client) => self.client.draw(c, w, h),
+            Presentation::Window(Decorations::System) => {
+                draw_window(&mut self.client, c, w, h, Decorations::System)
+            }
+        }
+    }
+}
+
 pub struct Launch {
     pub base: String,
-    pub desktop: bool,
+    presentation: Presentation,
     pub model: Option<String>,
     patches: Vec<Layer>,
     width: u32,
@@ -106,7 +161,13 @@ impl Launch {
         layers.sort_by_key(|(i, _)| *i);
         Ok(Self {
             base,
-            desktop: !common.window,
+            presentation: if common.system_decorations {
+                Presentation::Window(Decorations::System)
+            } else if common.window {
+                Presentation::Window(Decorations::Client)
+            } else {
+                Presentation::Preview
+            },
             model: common.ollama,
             patches: layers.into_iter().map(|(_, src)| src).collect(),
             width: common.size.0,
@@ -116,14 +177,14 @@ impl Launch {
             stream: common.stdin,
         })
     }
-    pub fn start<A: App>(
+    pub fn start<A: Client>(
         self,
         mut app: A,
         title: &str,
         apply: fn(&mut A, &str) -> Result<()>,
     ) -> Result<()> {
         let Self {
-            desktop,
+            presentation,
             patches,
             width,
             height,
@@ -153,6 +214,10 @@ impl Launch {
                 return Err(err);
             }
         }
+        let mut app = Hosted {
+            client: app,
+            presentation,
+        };
         if let Some(path) = snapshot {
             let mut c = Canvas::default();
             app.draw(&mut c, width as f64, height as f64);
@@ -167,7 +232,14 @@ impl Launch {
         } else {
             None
         };
-        folio_ui::run(app, title, (width, height), desktop, once, source)
+        folio_ui::run(
+            app,
+            title,
+            (width, height),
+            presentation.decorations(),
+            once,
+            source,
+        )
     }
 }
 
@@ -229,7 +301,8 @@ mod tests {
         let parse = |args: &[&str]| command::<Demo>(PRESETS).try_get_matches_from(args);
         let defaults = Launch::from_matches("base", PRESETS, &parse(&["demo"])?)?;
         assert_eq!((defaults.width, defaults.height), (1280, 800));
-        assert!(defaults.desktop && defaults.patches.is_empty());
+        assert_eq!(defaults.presentation, Presentation::Preview);
+        assert!(defaults.patches.is_empty());
         let repeated = parse(&[
             "demo",
             "--size",
@@ -240,7 +313,16 @@ mod tests {
         ])?;
         let selected = Launch::from_matches("base", PRESETS, &repeated)?;
         assert_eq!((selected.width, selected.height), (800, 600));
-        assert!(!selected.desktop);
+        assert_eq!(
+            selected.presentation,
+            Presentation::Window(Decorations::Client)
+        );
+        assert!(parse(&["demo", "--system-decorations"]).is_err());
+        let system = parse(&["demo", "--window", "--system-decorations"])?;
+        assert_eq!(
+            Launch::from_matches("base", PRESETS, &system)?.presentation,
+            Presentation::Window(Decorations::System)
+        );
         for size in ["360x480", "4096x4096"] {
             parse(&["demo", "--size", size])?;
         }

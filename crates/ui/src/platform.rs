@@ -26,9 +26,17 @@ impl<M> From<AccessEvent> for HostEvent<M> {
         Self::Access(event)
     }
 }
+/// Who handles the native top-level window's frame and edge resizes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decorations {
+    System,
+    Client,
+}
+
 pub enum Input {
     Access(accesskit::ActionRequest),
     Click(Point),
+    Touch(Point),
     Scroll(Point, f64),
     Key(Key),
     Edit(Edit),
@@ -100,12 +108,12 @@ impl Graphics {
         proxy: winit::event_loop::EventLoopProxy<HostEvent<M>>,
         title: &str,
         size: (u32, u32),
-        decorated: bool,
+        decorations: Decorations,
     ) -> Result<Self> {
         let attributes = Window::default_attributes()
             .with_title(title)
             .with_visible(false)
-            .with_decorations(decorated)
+            .with_decorations(decorations == Decorations::System)
             .with_min_inner_size(LogicalSize::new(360, 480))
             .with_inner_size(LogicalSize::new(size.0, size.1));
         let window = Arc::new(event_loop.create_window(attributes)?);
@@ -226,28 +234,30 @@ struct Host<A: App> {
     modifiers: ModifiersState,
     title: String,
     size: (u32, u32),
-    decorated: bool,
+    decorations: Decorations,
     once: bool,
     error: Option<anyhow::Error>,
 }
 impl<A: App> Host<A> {
-    fn edge(decorated: bool, window: &Window, pos: Point) -> Option<ResizeDirection> {
-        if decorated || window.is_maximized() {
+    fn edge(decorations: Decorations, window: &Window, pos: Point) -> Option<ResizeDirection> {
+        if decorations == Decorations::System || window.is_maximized() {
             return None;
         }
         let size = window.inner_size().to_logical::<f64>(window.scale_factor());
         resize_edge(pos, size.width, size.height)
     }
     fn input(&mut self, el: &ActiveEventLoop, input: Input) {
-        if let Input::Click(p) = input
+        if let Input::Click(p) | Input::Touch(p) = input
             && let Some(g) = &self.graphics
-            && let Some(edge) = Self::edge(self.decorated, &g.window, p)
+            && let Some(edge) = Self::edge(self.decorations, &g.window, p)
         {
             let _ = g.window.drag_resize_window(edge);
             return;
         }
         let input = match input {
-            Input::Click(p) if self.canvas.ime.is_some_and(|(area, _)| area.contains(p)) => {
+            Input::Click(p) | Input::Touch(p)
+                if self.canvas.ime.is_some_and(|(area, _)| area.contains(p)) =>
+            {
                 Input::Edit(Edit::Point(p))
             }
             other => other,
@@ -286,7 +296,7 @@ impl<A: App> ApplicationHandler<HostEvent<A::Message>> for Host<A> {
                 self.proxy.clone(),
                 &self.title,
                 self.size,
-                self.decorated,
+                self.decorations,
             ) {
                 Ok(g) => {
                     if !self.once {
@@ -351,8 +361,8 @@ impl<A: App> ApplicationHandler<HostEvent<A::Message>> for Host<A> {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.pos = Point::new(position.x / scale, position.y / scale);
-                if !self.decorated {
-                    let cursor = Self::edge(self.decorated, &g.window, self.pos)
+                if self.decorations == Decorations::Client {
+                    let cursor = Self::edge(self.decorations, &g.window, self.pos)
                         .map(CursorIcon::from)
                         .unwrap_or_default();
                     g.window.set_cursor(cursor)
@@ -375,7 +385,7 @@ impl<A: App> ApplicationHandler<HostEvent<A::Message>> for Host<A> {
             } => self.input(el, Input::Click(self.pos)),
             WindowEvent::Touch(t) if t.phase == TouchPhase::Started => self.input(
                 el,
-                Input::Click(Point::new(t.location.x / scale, t.location.y / scale)),
+                Input::Touch(Point::new(t.location.x / scale, t.location.y / scale)),
             ),
             WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
             WindowEvent::Ime(Ime::Preedit(s, cursor)) => {
@@ -421,7 +431,7 @@ pub fn run<A: App>(
     mut app: A,
     title: &str,
     size: (u32, u32),
-    decorated: bool,
+    decorations: Decorations,
     once: bool,
     source: Option<Source>,
 ) -> Result<()> {
@@ -453,7 +463,7 @@ pub fn run<A: App>(
         modifiers: ModifiersState::default(),
         title: title.into(),
         size,
-        decorated,
+        decorations,
         once,
         error: None,
     };

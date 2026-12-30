@@ -69,7 +69,7 @@ fn large_folder_redraws() -> Result<()> {
         std::hint::black_box(canvas);
         start.elapsed()
     }
-    let mut app = crate::Files::new(crate::sheet::BASE, Source::Demo, true)?;
+    let mut app = crate::Files::new(crate::sheet::BASE, Source::Demo)?;
     app.data.entries = (0..100_000u64)
         .map(|i| Entry {
             path: format!("{i}.txt").into(),

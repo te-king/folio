@@ -161,7 +161,7 @@ fn overlay(u: &mut Ui, screen: Rect, app: &mut Files) {
         _ => {}
     }
 }
-pub fn paint(app: &mut Files, c: &mut Canvas, w: f64, h: f64) {
+pub fn paint(app: &mut Files, c: &mut Canvas, area: ClientArea) {
     let mut hits = std::mem::take(&mut app.hits);
     let mut u = Ui { c, hits: &mut hits };
     let (runtime, forms, panel_layout) = app.ui.render_parts();
@@ -169,14 +169,10 @@ pub fn paint(app: &mut Files, c: &mut Canvas, w: f64, h: f64) {
     let d = &app.data;
     let frame = Frame::paint(
         &mut u,
-        w,
-        h,
+        area,
         Chrome {
             title: &layout.title,
             icon: FOLDER,
-            desktop: app.desktop,
-            assistant_active: layout.panel.is_some(),
-            ask: Action::Ask,
             window: Action::Window,
         },
     );
@@ -223,9 +219,9 @@ pub fn paint(app: &mut Files, c: &mut Canvas, w: f64, h: f64) {
         },
     );
     u.c.end_clip();
-    overlay(&mut u, frame.screen, app);
+    overlay(&mut u, area.overlays, app);
     if app.ui.has_offer() && matches!(app.overlay, Overlay::None) && app.notice.is_empty() {
-        chrome::review_banner(&mut u, frame.screen, Action::Ask);
+        chrome::review_banner(&mut u, area.overlays, Action::Ask);
     }
     let activity = if app.assistant.pending() {
         Some("Waiting for local model…")
@@ -238,6 +234,6 @@ pub fn paint(app: &mut Files, c: &mut Canvas, w: f64, h: f64) {
     } else {
         None
     };
-    chrome::status(&mut u, frame.screen, activity, &app.notice);
+    chrome::status(&mut u, area.overlays, activity, &app.notice);
     app.hits = hits;
 }

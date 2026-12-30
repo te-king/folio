@@ -3,10 +3,10 @@ use crate::sheet::Layout;
 pub(super) fn header(u: &mut Ui, frame: &Frame, d: &Calendar, layout: &Layout) {
     let r = frame.toolbar;
     let y = r.center().y;
-    let mobile = frame.mobile;
+    let compact = frame.compact;
     let mut x = r.x0;
     let mut right = r.x1;
-    let step = if mobile { 30. } else { 38. };
+    let step = if compact { 30. } else { 38. };
     let label = if !frame.show_title && r.width() < 488. {
         92.
     } else {
@@ -32,7 +32,7 @@ pub(super) fn header(u: &mut Ui, frame: &Frame, d: &Calendar, layout: &Layout) {
     u.centered(
         rect(x, y - 18., label, 36.),
         &date,
-        if mobile { 16 } else { 19 },
+        if compact { 16 } else { 19 },
         true,
         WHITE,
     );
@@ -86,10 +86,10 @@ pub(super) fn header(u: &mut Ui, frame: &Frame, d: &Calendar, layout: &Layout) {
         }
     }
 }
-pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], mobile: bool, focus: bool) {
+pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], compact: bool, focus: bool) {
     // Reserve the footer and full-size filters first. Short desktop windows
     // give up the gap above the heading, then tighten the view rows.
-    let footer = if mobile {
+    let footer = if compact {
         rect(r.x1 - 36., r.y0, 36., 34.)
     } else {
         rect(r.x0, r.y1 - 38., r.width() - 15., 36.)
@@ -100,7 +100,7 @@ pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], mobile: boo
         (r.y0 + count * 40. + 56.).min(footer.y0 - 4. - filter_height * Group::ALL.len() as f64);
     let step = ((filters_y - r.y0 - 36.) / count).min(40.);
     for (i, &v) in views.iter().enumerate() {
-        let b = if mobile {
+        let b = if compact {
             rect(r.x0 + i as f64 * 60., r.y0, 59., 34.)
         } else {
             rect(r.x0, r.y0 + step * i as f64, r.width() - 14., step.min(36.))
@@ -108,7 +108,7 @@ pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], mobile: boo
         if d.view == v {
             u.c.fill(b, 9., rgba(WHITE, 44))
         }
-        if mobile {
+        if compact {
             u.centered(b, v.name(), 13, false, WHITE)
         } else {
             u.c.icon(
@@ -131,7 +131,7 @@ pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], mobile: boo
         }
         u.button(b, v.name(), Action::View(v));
     }
-    if !mobile {
+    if !compact {
         u.text(
             rect(r.x0 + 10., filters_y - 33., 100., 26.),
             "Calendars",
@@ -141,7 +141,7 @@ pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], mobile: boo
         );
     }
     for (i, g) in Group::ALL.into_iter().enumerate() {
-        let b = if mobile {
+        let b = if compact {
             rect(r.x1 - 136. + i as f64 * 32., r.y0, 32., filter_height)
         } else {
             rect(
@@ -152,7 +152,7 @@ pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], mobile: boo
             )
         };
         let ck = rect(
-            b.x0 + if mobile { 6. } else { 11. },
+            b.x0 + if compact { 6. } else { 11. },
             b.center().y - 8.,
             16.,
             16.,
@@ -163,7 +163,7 @@ pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], mobile: boo
         } else {
             u.c.border(ck, 4., 1.5, rgb(WHITE))
         }
-        if !mobile {
+        if !compact {
             u.text(
                 rect(b.x0 + 41., b.y0, 94., b.height()),
                 g.name(),
@@ -180,7 +180,7 @@ pub(super) fn nav(u: &mut Ui, r: Rect, d: &Calendar, views: &[View], mobile: boo
         u.c.fill(b, 9., rgba(WHITE, 42))
     }
     u.c.icon(SPARK, Point::new(b.x0 + 18., b.center().y), 18., rgb(WHITE));
-    if !mobile {
+    if !compact {
         u.text(
             rect(b.x0 + 37., b.y0, b.width() - 38., 36.),
             "Focus time",

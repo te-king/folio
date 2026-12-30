@@ -43,6 +43,10 @@ impl Default for Accessibility {
     }
 }
 impl Accessibility {
+    pub fn has_dialog(&self) -> bool {
+        self.dialog.is_some()
+    }
+
     pub fn child(&mut self, parent: &mut Node, id: NodeId, node: Node, focused: bool) {
         parent.push_child(id);
         self.update.nodes.push((id, node));

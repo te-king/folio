@@ -98,62 +98,45 @@ impl WindowAction {
     }
 }
 
+/// Bounds are logical coordinates in the host scene. A host may give
+/// transient dialogs more space than the client itself.
+#[derive(Clone, Copy)]
+pub struct ClientArea {
+    pub bounds: Rect,
+    pub overlays: Rect,
+    pub frame: FrameStyle,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum FrameStyle {
+    Floating,
+    Client,
+    System,
+}
+
 /// App content is confined to the slot between the title and window controls.
 pub struct Frame {
-    pub screen: Rect,
     pub toolbar: Rect,
     pub sidebar: Rect,
     pub paper: Rect,
-    pub mobile: bool,
+    pub compact: bool,
     pub show_title: bool,
 }
 pub struct Chrome<'a, A> {
     pub title: &'a str,
     pub icon: &'a str,
-    pub desktop: bool,
-    pub assistant_active: bool,
-    pub ask: A,
     pub window: fn(WindowAction) -> A,
 }
 impl Frame {
-    pub fn paint<A>(u: &mut Ui<A>, w: f64, h: f64, chrome: Chrome<A>) -> Self {
+    pub fn paint<A>(u: &mut Ui<A>, area: ClientArea, chrome: Chrome<A>) -> Self {
         u.hits.clear();
-        u.c.begin_frame();
-        let desktop = chrome.desktop;
-        let screen = rect(0., 0., w, h);
-
-        let mobile = w < 700.;
-        let dock_h = if desktop {
-            if mobile { 68. } else { 94. }
-        } else {
-            0.
-        };
-        let gap = if !desktop {
-            0.
-        } else if mobile {
-            8.
-        } else if w < 1050. {
-            22.
-        } else {
-            (w * 0.095).min(170.)
-        };
-        let vgap = if desktop && h < 620. {
-            10.
-        } else if desktop {
-            ((h - dock_h) * 0.08).clamp(10., 88.)
-        } else {
-            0.
-        };
-        let window = Rect::new(gap, vgap, w - gap, h - dock_h - vgap);
-        background(u, screen, window, desktop);
-
-        if desktop {
-            dock(u, screen, chrome.assistant_active, chrome.icon, chrome.ask)
-        }
-        let pad = if mobile { 8. } else { 16. };
-        let top = if mobile { 54. } else { 70. };
+        let window = area.bounds;
+        glass(u.c, window, area.frame == FrameStyle::Floating);
+        let compact = window.width() < 700.;
+        let pad = if compact { 8. } else { 16. };
+        let top = if compact { 54. } else { 70. };
         let parts = split(window, true, &[Some(top), None]);
-        let sidebar = if mobile {
+        let sidebar = if compact {
             48.
         } else {
             (window.width() * 0.185).clamp(148., 205.)
@@ -164,14 +147,17 @@ impl Frame {
             window.x1 - pad,
             window.y1 - pad,
         );
-        let boxes = split(body, mobile, &[Some(sidebar), None]);
+        let boxes = split(body, compact, &[Some(sidebar), None]);
         let paper = boxes[1];
 
         let r = parts[0];
         let y = r.center().y;
-        u.hit(r, (chrome.window)(WindowAction::Drag));
+        let controls = area.frame != FrameStyle::System;
+        if controls {
+            u.hit(r, (chrome.window)(WindowAction::Drag));
+        }
         let show_title = r.width() > 795.;
-        let mut x = r.x0 + if mobile { 6. } else { 16. };
+        let mut x = r.x0 + if compact { 6. } else { 16. };
         if show_title {
             u.c.icon(chrome.icon, Point::new(x + 12., y), 22., rgb(WHITE));
             u.text(
@@ -183,8 +169,8 @@ impl Frame {
             );
             x += (r.width() * 0.185).clamp(148., 205.);
         }
-        let mut right = r.x1 - if mobile { 6. } else { 14. };
-        if !mobile {
+        let mut right = r.x1 - if compact { 6. } else { 14. };
+        if controls && !compact {
             for (path, a) in [
                 (CLOSE, WindowAction::Close),
                 ("M4 4H20V20H4Z", WindowAction::Maximize),
@@ -208,7 +194,7 @@ impl Frame {
             right -= 10.;
             u.c.fill(rect(right, y - 11., 1., 22.), 0., rgba(WHITE, 110));
             right -= 10.;
-        } else if !desktop {
+        } else if area.frame == FrameStyle::Client {
             right -= 28.;
             u.icon(
                 "Close window",
@@ -221,11 +207,10 @@ impl Frame {
         }
 
         Self {
-            screen,
             sidebar: boxes[0],
             paper,
             toolbar: Rect::new(x, r.y0, right, r.y1),
-            mobile,
+            compact,
             show_title,
         }
     }
@@ -255,36 +240,40 @@ impl Frame {
         (parts[0], Some((parts[1], stacked)))
     }
 }
-fn background<A>(u: &mut Ui<A>, screen: Rect, window: Rect, desktop: bool) {
+/// The glass palette doubles as an opaque tint behind native surfaces
+/// where no compositor-provided backdrop is available.
+pub(crate) fn backdrop(c: &mut Canvas, screen: Rect) {
     let w = screen.width();
     let h = screen.height();
-    u.c.gradient(
+    c.gradient(
         screen,
         0.,
         Point::ZERO,
         Point::new(w, h * 0.33),
         &[rgb(0xb07bc0), rgb(0x7580d6), rgb(0x4d9ad9)],
     );
-    u.c.gradient(
+    c.gradient(
         screen,
         0.,
         Point::new(w * 0.55, 0.),
         Point::new(w * 0.35, h),
         &[rgba(0xfbb2c1, 0), rgba(0xe490cd, 135), rgb(0xf0b5c6)],
     );
-    u.c.gradient(
+    c.gradient(
         screen,
         0.,
         Point::new(w * 0.3, h * 0.22),
         Point::new(w * 0.92, h),
         &[rgba(0xb6b6fa, 0), rgba(0xabbafa, 145), rgb(0xcaceff)],
     );
-    let radius = if desktop { 16. } else { 0. };
-    if desktop {
-        u.c.shadow(window + Vec2::new(0., 15.), radius, 20., rgba(0x372450, 65));
-        u.c.shadow(window + Vec2::new(0., 6.), radius, 7., rgba(0x372450, 35));
+}
+
+fn glass(c: &mut Canvas, window: Rect, floating: bool) {
+    if !floating {
+        backdrop(c, window);
     }
-    u.c.gradient(
+    let radius = if floating { 16. } else { 0. };
+    c.gradient(
         window,
         radius,
         window.origin(),
@@ -295,113 +284,9 @@ fn background<A>(u: &mut Ui<A>, screen: Rect, window: Rect, desktop: bool) {
             rgba(0x7977bb, 135),
         ],
     );
-    if desktop {
-        u.c.border(window, radius, 1., rgba(WHITE, 205))
+    if floating {
+        c.border(window, radius, 1., rgba(WHITE, 205))
     }
-}
-
-fn dock<A>(u: &mut Ui<A>, s: Rect, active: bool, icon: &str, ask_action: A) {
-    let w = (s.width() - 22.).min(720.);
-    let small = w < 610.;
-    let r = rect(
-        (s.width() - w) * 0.5,
-        s.y1 - if small { 60. } else { 76. },
-        w,
-        if small { 48. } else { 58. },
-    );
-    let y = r.center().y;
-    u.c.shadow(r + Vec2::new(0., 7.), 30., 10., rgba(0x584379, 52));
-    u.c.fill(r, 30., rgba(0xf7f4ff, 181));
-    u.c.border(r, 30., 1., rgba(WHITE, 220));
-    let x = r.x0 + if small { 15. } else { 34. };
-    let coral = rgb(CORAL);
-    u.c.path(
-        &[
-            (x, y - 10.),
-            (x + 10., y - 7.),
-            (x + 14., y - 2.),
-            (x + 19., y - 6.),
-            (x + 25., y - 2.),
-            (x + 20., y - 2.),
-            (x + 15., y + 6.),
-            (x + 5., y + 11.),
-            (x + 9., y + 3.),
-        ],
-        0.,
-        coral,
-    );
-    let ask = rect(r.x0, r.y0, if small { 116. } else { 185. }, r.height());
-    u.text(
-        rect(x + 32., r.y0, 76., r.height()),
-        "Ask Folio",
-        if small { 13 } else { 15 },
-        true,
-        INK,
-    );
-    if !small {
-        u.c.icon(
-            "M5 8L12 15L19 8",
-            Point::new(ask.x1 - 33., y),
-            17.,
-            rgb(INK),
-        )
-    }
-    u.button(ask, "Ask Folio", ask_action);
-    let end = if small { r.x1 - 83. } else { r.x1 - 257. };
-    for xx in [ask.x1, end] {
-        u.c.fill(rect(xx, y - 12., 1., 24.), 0., rgba(INK, 65))
-    }
-    let icons = [
-        FOLDER,
-        "M22 12A10 10 0 1 0 2 12A10 10 0 1 0 22 12M2 12H22M12 2Q3 12 12 22Q21 12 12 2",
-        "M4 3H20V16L15 21H4ZM15 21V16H20M8 8H16M8 12H12",
-        CAL,
-        "M4 5L11 12L4 19M13 19H21",
-    ];
-    for (i, path) in icons.iter().enumerate() {
-        let px = ask.x1 + (end - ask.x1) * (i + 1) as f64 / 6.;
-        u.c.icon(
-            path,
-            Point::new(px, y),
-            if small { 15. } else { 22. },
-            rgb(INK),
-        );
-        if *path == icon {
-            u.c.dot(Point::new(px, y + if small { 13. } else { 18. }), 3., coral)
-        }
-    }
-    if active {
-        u.c.dot(Point::new(x + 12., y + 16.), 2.5, coral)
-    }
-    if !small {
-        for (i, path) in [
-            "M2 8Q12 0 22 8M6 12Q12 7 18 12M9 16Q12 13 15 16M12 20V19",
-            "M3 9H7L12 5V19L7 15H3ZM16 8Q20 12 16 16M19 5Q26 12 19 19",
-            "M2 6H20V18H2ZM23 10V14M5 10H17M5 13H17",
-        ]
-        .iter()
-        .enumerate()
-        {
-            u.c.icon(
-                path,
-                Point::new(end + 37. + 42. * i as f64, y),
-                21.,
-                rgb(INK),
-            )
-        }
-    }
-    u.centered(
-        rect(
-            end + if small { 0. } else { 138. },
-            r.y0,
-            if small { 78. } else { 100. },
-            r.height(),
-        ),
-        "Wed 9:41",
-        if small { 12 } else { 14 },
-        true,
-        INK,
-    );
 }
 
 /// A feed can have many items. Count all of them, but format only rows
@@ -515,9 +400,9 @@ pub fn assistant<A: Copy>(
     cancel: A,
 ) {
     let w = (screen.width() - 32.).min(430.);
-    let x = (screen.center().x - 350.).max(16.);
+    let x = (screen.center().x - 350.).max(screen.x0 + 16.);
     let extra = (options.len() as f64 - 3.) * 44.;
-    let y = screen.y1 - 342. - extra;
+    let y = (screen.y1 - 342. - extra).max(screen.y0 + 8.);
     let b = rect(x, y, w, 258. + extra);
     u.begin_dialog("Ask Folio", b);
     u.hit(screen, cancel);
@@ -574,13 +459,13 @@ pub fn status<A>(u: &mut Ui<A>, screen: Rect, pending: Option<&str>, notice: &st
     if let Some(activity) = pending
         && notice.is_empty()
     {
-        let b = rect(w / 2. - 112., 10., 224., 33.);
+        let b = rect(screen.center().x - 112., screen.y0 + 10., 224., 33.);
         u.c.access.status(activity, b);
         u.c.fill(b, 16., rgb(INK));
         u.centered(b, activity, 13, true, WHITE)
     }
     if !notice.is_empty() {
-        let banner = rect(w * 0.08, 10., w * 0.84, 40.);
+        let banner = rect(screen.x0 + w * 0.08, screen.y0 + 10., w * 0.84, 40.);
         u.c.access.status(notice, banner);
         u.c.fill(banner, 10., rgb(0x8e354b));
         u.centered(inset(banner, 5.), notice, 14, true, WHITE)
@@ -589,7 +474,7 @@ pub fn status<A>(u: &mut Ui<A>, screen: Rect, pending: Option<&str>, notice: &st
 
 /// A late destructive reply must not take keyboard or IME focus.
 pub fn review_banner<A>(u: &mut Ui<A>, screen: Rect, open: A) {
-    let area = rect(screen.center().x - 121., 8., 242., 36.);
+    let area = rect(screen.center().x - 121., screen.y0 + 8., 242., 36.);
     u.c.access.status("Panel change ready for review", area);
     u.chip(area, "Review proposed panel change", true, open);
 }

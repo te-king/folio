@@ -24,7 +24,7 @@ fn live() -> Result<(Root, Files, Receiver<Message>)> {
         fs::write(root.0.join(name).join("plan.txt"), name)?;
     }
     let browser = Browser::empty(Source::disk(&root.0)?);
-    let mut app = Files::with_browser(sheet::BASE, browser, true)?;
+    let mut app = Files::with_browser(sheet::BASE, browser)?;
     let (tx, rx) = mpsc::channel();
     app.connect(Box::new(move |m| tx.send(m).is_ok()));
     Ok((root, app, rx))

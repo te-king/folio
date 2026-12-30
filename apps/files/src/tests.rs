@@ -11,7 +11,7 @@ use folio_components::agent;
 use std::{fs, os::unix::fs::symlink, path::Path, time::Duration};
 
 fn app() -> Files {
-    Files::new(sheet::BASE, Source::Demo, true).unwrap()
+    Files::new(sheet::BASE, Source::Demo).unwrap()
 }
 fn press(a: &mut Files, k: Key) {
     a.input(Input::Key(k));
@@ -19,7 +19,7 @@ fn press(a: &mut Files, k: Key) {
 }
 fn click(a: &mut Files, c: &mut Canvas, matches: impl Fn(Action) -> bool) {
     c.clear();
-    a.draw(c, 1280., 800.);
+    preview::draw_preview(a, c, 1280., 800.);
     let target = a
         .hits
         .iter()
@@ -208,26 +208,26 @@ fn feeds_follow_navigation_and_filter() -> Result<()> {
 fn scrolling_zoom_and_resize_keep_items_reachable() -> Result<()> {
     let mut a = app();
     let mut c = Canvas::default();
-    a.draw(&mut c, 390., 844.);
+    preview::draw_preview(&mut a, &mut c, 390., 844.);
     assert_eq!(
         (a.viewport.first, a.viewport.columns, a.viewport.rows),
         (0, 2, 4)
     );
     a.perform(Action::ClearSelection)?;
     a.perform(Action::Zoom(4))?;
-    a.draw(&mut c, 360., 480.);
+    preview::draw_preview(&mut a, &mut c, 360., 480.);
     a.input(Input::Scroll(folio_ui::Point::ZERO, 1.));
-    a.draw(&mut c, 360., 480.);
+    preview::draw_preview(&mut a, &mut c, 360., 480.);
     assert_eq!(a.viewport.first, 1);
     a.input(Input::Scroll(folio_ui::Point::ZERO, 99.));
-    a.draw(&mut c, 360., 480.);
+    preview::draw_preview(&mut a, &mut c, 360., 480.);
     assert!(
         a.hits
             .iter()
             .any(|(_, a)| matches!(a, Action::Select(EntryId { index: 7, .. })))
     );
     press(&mut a, Key::Named(NamedKey::ArrowRight));
-    a.draw(&mut c, 360., 480.);
+    preview::draw_preview(&mut a, &mut c, 360., 480.);
     assert_eq!(a.data.selection, Some(0));
     assert_eq!(a.viewport.first, 0);
     for (w, h) in [
@@ -241,10 +241,13 @@ fn scrolling_zoom_and_resize_keep_items_reachable() -> Result<()> {
         for mode in [View::Grid, View::List] {
             a.perform(Action::View(mode))?;
             a.perform(Action::Images)?;
-            for desktop in [false, true] {
-                a.desktop = desktop;
+            for preview in [false, true] {
                 c.clear();
-                a.draw(&mut c, w, h);
+                if preview {
+                    preview::draw_preview(&mut a, &mut c, w, h);
+                } else {
+                    a.draw(&mut c, w, h);
+                }
                 for (r, _) in &a.hits {
                     assert!(
                         r.x0 >= 0.
@@ -279,7 +282,7 @@ fn disk_reads_are_rooted_and_history_failures_are_atomic() -> Result<()> {
     fs::write(root.join("bad.png"), b"broken")?;
     symlink("Folder", root.join("link"))?;
     let source = Source::disk(&root)?;
-    let mut app = Files::new(sheet::BASE, source.clone(), true)?;
+    let mut app = Files::new(sheet::BASE, source.clone())?;
     assert_eq!(app.data.entries().len(), 2);
     assert_eq!(app.data.entries()[0].name, "Folder");
     assert_eq!(app.data.feed(Feed::Largest, 1).ids, [1]);
@@ -755,7 +758,7 @@ fn paged_panel_clamps_the_page_and_keeps_row_actions_after_resize() -> Result<()
     let mut a = app();
     a.patch(sheet::IMAGES)?;
     let mut c = Canvas::default();
-    a.draw(&mut c, 360., 480.);
+    preview::draw_preview(&mut a, &mut c, 360., 480.);
     let next = a
         .hits
         .iter()
@@ -767,7 +770,7 @@ fn paged_panel_clamps_the_page_and_keeps_row_actions_after_resize() -> Result<()
     let images = a.data.feed(Feed::Images, 10).ids.to_vec();
     for (w, h) in [(360., 480.), (390., 720.), (1280., 900.)] {
         c.clear();
-        a.draw(&mut c, w, h);
+        preview::draw_preview(&mut a, &mut c, w, h);
         let tree = c.access.tree("Files", folio_ui::rect(0., 0., w, h), 1.);
         let metric = tree
             .nodes
@@ -1144,7 +1147,7 @@ fn same_label_in_another_folder_gets_a_fresh_accessible_target() -> Result<()> {
     fs::create_dir(root.join("child"))?;
     fs::write(root.join("plan.txt"), b"one")?;
     fs::write(root.join("child/plan.txt"), b"two")?;
-    let mut a = Files::new(sheet::BASE, Source::disk(&root)?, true)?;
+    let mut a = Files::new(sheet::BASE, Source::disk(&root)?)?;
     let mut canvas = Canvas::default();
     let mut id = |app: &mut Files| {
         canvas.clear();
