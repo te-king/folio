@@ -199,7 +199,7 @@ For example, a Calendar query named `query` submitted to `filter` cannot become 
 
 The host records the interface revision and an edit counter at request time. A replacement or dismissal that would interrupt an active field, discard edits or follow an edit during the request is held for review. You can keep typing. Open **Review proposed panel change** or **Ask Folio** to decide. **Keep editing**, Escape and Enter keep the draft. Only the explicit discard button applies the offer. A new successful layer transaction retires an outstanding offer.
 
-The adapter sends the prompt, guide and last accepted model definition. It never sends the draft, edit counter, resolved data or local overrides. A local layer named `assistant` cannot supply model history. Ordinary local directives still reject duplicate layer names. An explicit drop and recreation always start a new lifetime.
+The [model adapter](Capabilities.md) accepts FIS or translates a strict panel plan into FIS before validation. It sends the prompt, generated guide and last accepted model definition, plus a static output schema in constrained mode. It never sends the draft, edit counter, resolved data or local overrides. A local layer named `assistant` cannot supply model history. Ordinary local directives still reject duplicate layer names. An explicit drop and recreation always start a new lifetime.
 
 ### Limits
 

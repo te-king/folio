@@ -61,7 +61,7 @@ cargo tree --locked -p folio-files-profile --edges normal
 
 ## Evaluating generated interfaces
 
-[`folio-eval`](../tools/eval/src/main.rs) and the graphical clients use [`folio-ollama`](../crates/ollama/src/lib.rs) for the same local request, control examples and response limits. The transport has no window or app dependency. The evaluator selects the actual guide and base from each app profile, then checks replies with `Runtime` and `Drafts`. [Evaluation](Evaluation.md) describes the scenarios, scoring and offline replay. The profile crates and runtime remain independent of the HTTP client.
+[`folio-eval`](../tools/eval/src/main.rs) and the graphical clients use [`folio-ollama`](../crates/ollama/src/lib.rs) for the same local request and response limits. The transport has no window or app dependency. [`folio-model`](../crates/model/src/lib.rs) builds short FIS instructions or JSON plan instructions from [each app's capabilities](Capabilities.md). In constrained mode it also generates the Ollama output schema. Both clients and the evaluator use the same decoder, then check the resulting FIS with `Runtime` and `Drafts`. [Evaluation](Evaluation.md) describes the scenarios, scoring and offline replay. The profile crates and runtime remain independent of the HTTP client.
 
 ## Background work
 

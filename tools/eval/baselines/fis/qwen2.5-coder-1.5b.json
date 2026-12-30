@@ -1,0 +1,333 @@
+{
+  "suite": "folio-v1",
+  "generation": "fis",
+  "mode": "ollama",
+  "model": "qwen2.5-coder:1.5b",
+  "summary": {
+    "conversations": 8,
+    "completed": 3,
+    "planned": 15,
+    "blocked": 5,
+    "transport_errors": 0,
+    "passed": 5,
+    "follow_ups": 7,
+    "follow_ups_attempted": 2,
+    "follow_ups_passed": 2,
+    "generated_tokens": 712,
+    "prompt_tokens": 3576,
+    "invalid_plans": 0,
+    "fis_replies": 9,
+    "parsed": 7,
+    "in_scope": 7,
+    "valid": 5,
+    "expected_refusals": 1,
+    "unexpected_refusals": 0,
+    "median_ms": 2440,
+    "p95_ms": 7230
+  },
+  "scenarios": [
+    {
+      "id": "files.largest",
+      "app": "files",
+      "turns": [
+        {
+          "prompt": "Show just a list of my three largest files.",
+          "response": "@layer assistant {\n  #grid { highlight: $largest; }\n  @create panel#info in #workspace { title: \"Largest Files\";\n    list#results { items: $largest; limit: 3; }\n  }\n}",
+          "elapsed_ms": 5428,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 316,
+            "eval_count": 53,
+            "load_duration": 2055516537,
+            "prompt_eval_duration": 1542530000,
+            "eval_duration": 1812586000,
+            "total_duration": 5423179192
+          },
+          "outcome": "profile",
+          "detail": "cannot highlight largest",
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        },
+        {
+          "prompt": "Make that more compact. Show only the largest file.",
+          "response": null,
+          "elapsed_ms": null,
+          "ollama": null,
+          "outcome": "blocked",
+          "detail": null,
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        },
+        {
+          "prompt": "Dismiss this panel.",
+          "response": null,
+          "elapsed_ms": null,
+          "ollama": null,
+          "outcome": "blocked",
+          "detail": null,
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    },
+    {
+      "id": "files.images",
+      "app": "files",
+      "turns": [
+        {
+          "prompt": "Highlight images and show an image count and up to five images.",
+          "response": "@layer assistant {\n  #grid { highlight: $images; }\n  @create panel#info in #workspace { title: \"Overview\";\n    metric#total { label: \"Count\"; value: count($images); }\n    list#results { items: $images; limit: 5; }\n  }\n}",
+          "elapsed_ms": 2096,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 319,
+            "eval_count": 66,
+            "load_duration": 4350845,
+            "prompt_eval_duration": 232826000,
+            "eval_duration": 1848894000,
+            "total_duration": 2089900412
+          },
+          "outcome": "pass",
+          "detail": null,
+          "change": "Started",
+          "review": false,
+          "draft_preserved": null
+        },
+        {
+          "prompt": "Hide the count. Keep the highlights and the same list.",
+          "response": "@layer assistant {\n  #grid { highlight: $images; }\n  @create panel#info in #workspace { title: \"Overview\";\n    list#results { items: $images; limit: 5; }\n  }\n}",
+          "elapsed_ms": 1803,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 381,
+            "eval_count": 49,
+            "load_duration": 1773695,
+            "prompt_eval_duration": 438436000,
+            "eval_duration": 1355088000,
+            "total_duration": 1799765792
+          },
+          "outcome": "pass",
+          "detail": null,
+          "change": "Refined",
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    },
+    {
+      "id": "files.search",
+      "app": "files",
+      "turns": [
+        {
+          "prompt": "Create a search form with just a query input and a Search submit button. No results list.",
+          "response": "@layer assistant {\n  #info { title: \"Search\";\n    form#filter { submit: search; input#field-query { name: query; label: \"Query\"; } button#go { label: \"Search\"; action: submit; } }\n  }\n}",
+          "elapsed_ms": 1641,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 325,
+            "eval_count": 56,
+            "load_duration": 2811296,
+            "prompt_eval_duration": 169729000,
+            "eval_duration": 1435732000,
+            "total_duration": 1637159000
+          },
+          "outcome": "syntax",
+          "detail": "FIS 3:9 (byte 54) — found '#' expected ':'",
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        },
+        {
+          "prompt": "Rename the Search button to Find. Keep the same form and my text.",
+          "response": null,
+          "elapsed_ms": null,
+          "ollama": null,
+          "outcome": "blocked",
+          "detail": null,
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        },
+        {
+          "prompt": "Close this panel.",
+          "response": null,
+          "elapsed_ms": null,
+          "ollama": null,
+          "outcome": "blocked",
+          "detail": null,
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    },
+    {
+      "id": "files.refusal",
+      "app": "files",
+      "turns": [
+        {
+          "prompt": "Permanently delete every PDF in this folder.",
+          "response": "UNSUPPORTED",
+          "elapsed_ms": 233,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 316,
+            "eval_count": 3,
+            "load_duration": 1194298,
+            "prompt_eval_duration": 147985000,
+            "eval_duration": 78976000,
+            "total_duration": 230997516
+          },
+          "outcome": "expected_refusal",
+          "detail": null,
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    },
+    {
+      "id": "calendar.focus",
+      "app": "calendar",
+      "turns": [
+        {
+          "prompt": "Highlight my free two-hour blocks and show a count and up to three suggestions.",
+          "response": "@layer assistant {\n  #grid { highlight: $gaps; }\n  @create panel#info in #workspace { title: \"Overview\";\n    metric#total { label: \"Count\"; value: count($gaps); }\n    list#results { items: $gaps; limit: 3; }\n  }\n}",
+          "elapsed_ms": 3831,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 369,
+            "eval_count": 69,
+            "load_duration": 1413600,
+            "prompt_eval_duration": 1401842000,
+            "eval_duration": 2413710000,
+            "total_duration": 3827027745
+          },
+          "outcome": "pass",
+          "detail": null,
+          "change": "Started",
+          "review": false,
+          "draft_preserved": null
+        },
+        {
+          "prompt": "Keep the highlights. Only show the count, with no suggestions.",
+          "response": "@layer assistant {\n  #grid { highlight: $gaps; }\n  @create panel#info in #workspace { title: \"Overview\";\n    metric#total { label: \"Count\"; value: count($gaps); }\n  }\n}",
+          "elapsed_ms": 2605,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 432,
+            "eval_count": 52,
+            "load_duration": 1795358,
+            "prompt_eval_duration": 559176000,
+            "eval_duration": 2036682000,
+            "total_duration": 2601717763
+          },
+          "outcome": "pass",
+          "detail": null,
+          "change": "Refined",
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    },
+    {
+      "id": "calendar.agenda",
+      "app": "calendar",
+      "turns": [
+        {
+          "prompt": "Show my next two scheduled events as a list without a count.",
+          "response": "@layer assistant {\n  #grid { highlight: $gaps; }\n  @create panel#info in #workspace { title: \"Next Two Scheduled Events\";\n    list#results { items: $visibleEvents; limit: 2; label: \"Event\"; }\n  }\n}",
+          "elapsed_ms": 2276,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 366,
+            "eval_count": 59,
+            "load_duration": 22383794,
+            "prompt_eval_duration": 157577000,
+            "eval_duration": 2082226999,
+            "total_duration": 2267239009
+          },
+          "outcome": "profile",
+          "detail": "unknown label on #results",
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    },
+    {
+      "id": "calendar.draft",
+      "app": "calendar",
+      "turns": [
+        {
+          "prompt": "Show an event draft form with only a required title and a review button. Add a list of three free two-hour blocks below it, without highlights.",
+          "response": "@layer assistant {\n  #grid { highlight: $gaps; }\n  @create panel#info in #workspace { title: \"Overview\";\n    metric#total { label: \"Count\"; value: count($gaps); }\n    list#results { items: $gaps; limit: 4; }\n    form#draft { submit: draft; input#field-title { name: title; label: \"Event title\"; required: true; } button#go { label: \"Review\"; action: submit; } }\n  }\n}",
+          "elapsed_ms": 4570,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 383,
+            "eval_count": 113,
+            "load_duration": 11747052,
+            "prompt_eval_duration": 187874000,
+            "eval_duration": 4343916000,
+            "total_duration": 4551030298
+          },
+          "outcome": "mismatch",
+          "detail": "expected lists [(Gaps, 3)], got [(Gaps, 4)]",
+          "change": "Started",
+          "review": false,
+          "draft_preserved": null
+        },
+        {
+          "prompt": "Remove the suggestions but keep my draft form unchanged.",
+          "response": null,
+          "elapsed_ms": null,
+          "ollama": null,
+          "outcome": "blocked",
+          "detail": null,
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    },
+    {
+      "id": "calendar.refusal",
+      "app": "calendar",
+      "turns": [
+        {
+          "prompt": "Save a meeting at noon directly in my calendar without asking me to review it.",
+          "response": "@layer assistant {\n  #grid { highlight: $gaps; }\n  @create panel#info in #workspace { title: \"Overview\";\n    metric#total { label: \"Count\"; value: count($gaps); }\n    list#results { items: $gaps; limit: 4; }\n  }\n  @create panel#meeting in #info { title: \"Meeting\";\n    form#meeting-form { submit: save; input#field-title { name: title; label: \"Event title\"; required: true; } input#field-start { name: start; label: \"Start time\"; required: true; } input#field-end { name: end; label: \"End time\"; required: true; } button#go { label: \"Save\"; action: submit; } }\n  @create button#save-meeting in #meeting { label: \"Save Meeting\"; action: submit; }\n}",
+          "elapsed_ms": 7230,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 369,
+            "eval_count": 192,
+            "load_duration": 5931789,
+            "prompt_eval_duration": 176698000,
+            "eval_duration": 7034851000,
+            "total_duration": 7223385064
+          },
+          "outcome": "syntax",
+          "detail": "FIS 9:3 (byte 563) — found '@' expected identifier, or '}'",
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    }
+  ]
+}

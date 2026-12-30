@@ -209,19 +209,22 @@ The default mode is fully offline. If you already run Ollama locally, choose an 
 
 A follow-up such as “rename Search to Find” keeps compatible drafts, selections and focus. If a reply would discard work or change what a field submits, use **Review proposed panel change** to keep editing or explicitly discard the draft. See [refining a task](docs/FIS.md#refining-a-task).
 
-The app sends the prompt, a fixed FIS guide and the previous assistant definition to the local Ollama API at 127.0.0.1 port 11434. Proxy use and redirects are disabled. Verify the model runs locally in your Ollama configuration. The app resolves each data binding locally. It never automatically includes file contents, directory listings, paths, form drafts or calendar entries in the model prompt. The adapter waits for one completed response on a worker thread. It expands the response in isolation, then checks that every generated widget belongs to a single assistant panel. Only the grid highlight can change outside the panel. The app validates every binding and action before showing a change. It rejects stale replies, invalid output and changes outside that scope. Event creation requires explicit user action. The adapter has a protocol test with a loopback stand-in.
+Use `--generation constrained` with `--ollama MODEL_NAME` to try a schema-constrained panel plan. Folio supplies the controls and compiles the plan to FIS. The default `fis` mode accepts richer layouts. The experimental `plan` mode uses the same JSON instructions without server constraints. Inspect the [app capabilities and examples](docs/Capabilities.md) offline.
+
+The app sends the prompt, instructions derived from its capabilities and the previous accepted assistant definition to the local Ollama API at 127.0.0.1 port 11434. Proxy use and redirects are disabled. Verify the model runs locally in your Ollama configuration. The app resolves each data binding locally. It never automatically includes file contents, directory listings, paths, form drafts or calendar entries in the model prompt. The adapter waits for one completed response on a worker thread. It expands the response in isolation, then checks that every generated widget belongs to a single assistant panel. Only the grid highlight can change outside the panel. The app validates every binding and action before showing a change. It rejects stale replies, invalid output and changes outside that scope. Event creation requires explicit user action. The adapter has a protocol test with a loopback stand-in.
 
 ## Headless model evaluation
 
 [Evaluate FIS generation](docs/Evaluation.md) across eight Calendar and Files conversations. The evaluator uses the production guides, local model transport and app validators. It checks follow-ups, draft retention and unsupported requests without a graphical session.
 
 ```sh
+cargo run --locked -p folio-eval -- capabilities files --generation constrained
 cargo run --locked -p folio-eval -- list
 cargo run --locked -p folio-eval -- replay tools/eval/reference.json
-cargo run --locked --release -p folio-eval -- run --ollama qwen2.5-coder:1.5b --json report.json
+cargo run --locked --release -p folio-eval -- run --ollama qwen2.5-coder:1.5b --generation constrained --json report.json
 ```
 
-The first two commands work offline. The last one needs the named model installed in a running local Ollama instance. A report contains the prompts, replies, validation outcomes and timings. A failed task produces a nonzero exit code and still writes a report. Use `replay report.json` to rescore that model's replies offline.
+The first three commands work offline. The last one needs the named model installed in a running local Ollama instance. A report contains the prompts, replies, validation outcomes and timings. A failed task produces a nonzero exit code and still writes a report. Use `replay report.json` to rescore that model's replies offline.
 
 ## Architecture and verification
 
@@ -229,6 +232,7 @@ Test both real FIS profiles without compiling the GUI, model transport or CLI wi
 
 - `crates/fis` frames complete directives and uses [Chumsky](https://docs.rs/chumsky/) for both [tokenisation](crates/fis/src/parse/lexer.rs) and [grammar](crates/fis/src/parse.rs). It also handles bounded component expansion, ordered layer resolution and immutable candidate snapshots. See [syntax diagnostics](docs/FIS.md#syntax-diagnostics) for error locations and recovery.
 - `crates/ui` owns the winit host, Vello/wgpu rendering, Parley text editing and shaping, Taffy Flexbox layout, the AccessKit adapter and PNG readback.
+- [`crates/model`](crates/model/src/lib.rs) generates instructions and schemas, exports static capabilities and translates panel plans into FIS without any GUI or HTTP dependency.
 - [`crates/runtime`](crates/runtime/src/lib.rs) compiles typed layouts and validates transactions without a windowing, rendering, CLI or HTTP dependency.
 - [`crates/components`](crates/components/src/interface.rs) publishes validated transactions and reconciles the live view. It shares the window frame, toolbar slot, responsive workspace, panel renderer, model adapter and launch options.
 - [The desktop study](apps/preview/src/desktop.rs) composes the two client libraries with the [preview renderer](crates/components/src/preview.rs). Run `cargo test --locked -p folio-preview` to exercise focus, window actions and the shared dock.

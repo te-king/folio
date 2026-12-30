@@ -1,0 +1,317 @@
+{
+  "suite": "folio-v1",
+  "generation": "plan",
+  "mode": "ollama",
+  "model": "qwen2.5-coder:1.5b",
+  "summary": {
+    "conversations": 8,
+    "completed": 1,
+    "planned": 15,
+    "blocked": 7,
+    "transport_errors": 0,
+    "passed": 1,
+    "follow_ups": 7,
+    "follow_ups_attempted": 0,
+    "follow_ups_passed": 0,
+    "generated_tokens": 578,
+    "prompt_tokens": 1911,
+    "invalid_plans": 6,
+    "fis_replies": 1,
+    "parsed": 1,
+    "in_scope": 1,
+    "valid": 0,
+    "expected_refusals": 1,
+    "unexpected_refusals": 0,
+    "median_ms": 3549,
+    "p95_ms": 4835
+  },
+  "scenarios": [
+    {
+      "id": "files.largest",
+      "app": "files",
+      "turns": [
+        {
+          "prompt": "Show just a list of my three largest files.",
+          "response": "```json\n{\n  \"op\": \"show\",\n  \"panel\": {\n    \"title\": \"Files\",\n    \"button\": null,\n    \"count\": null,\n    \"form\": null,\n    \"highlight\": null,\n    \"list\": {\n      \"feed\": \"largest\",\n      \"limit\": 3\n    }\n  }\n}\n```",
+          "elapsed_ms": 4658,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 236,
+            "eval_count": 74,
+            "load_duration": 1058896810,
+            "prompt_eval_duration": 1007730000,
+            "eval_duration": 2581917000,
+            "total_duration": 4654663873
+          },
+          "outcome": "invalid_plan",
+          "detail": "invalid panel plan: expected value at line 1 column 1",
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        },
+        {
+          "prompt": "Make that more compact. Show only the largest file.",
+          "response": null,
+          "elapsed_ms": null,
+          "ollama": null,
+          "outcome": "blocked",
+          "detail": null,
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        },
+        {
+          "prompt": "Dismiss this panel.",
+          "response": null,
+          "elapsed_ms": null,
+          "ollama": null,
+          "outcome": "blocked",
+          "detail": null,
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    },
+    {
+      "id": "files.images",
+      "app": "files",
+      "turns": [
+        {
+          "prompt": "Highlight images and show an image count and up to five images.",
+          "response": "```json\n{\n  \"op\": \"show\",\n  \"panel\": {\n    \"title\": \"Overview\",\n    \"button\": null,\n    \"count\": \"Images\",\n    \"form\": null,\n    \"highlight\": {\n      \"images\": true\n    },\n    \"list\": {\n      \"feed\": \"name\",\n      \"limit\": 5\n    }\n  }\n}\n```",
+          "elapsed_ms": 3036,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 239,
+            "eval_count": 81,
+            "load_duration": 4435113,
+            "prompt_eval_duration": 230478000,
+            "eval_duration": 2786207000,
+            "total_duration": 3029281471
+          },
+          "outcome": "invalid_plan",
+          "detail": "invalid panel plan: expected value at line 1 column 1",
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        },
+        {
+          "prompt": "Hide the count. Keep the highlights and the same list.",
+          "response": null,
+          "elapsed_ms": null,
+          "ollama": null,
+          "outcome": "blocked",
+          "detail": null,
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    },
+    {
+      "id": "files.search",
+      "app": "files",
+      "turns": [
+        {
+          "prompt": "Create a search form with just a query input and a Search submit button. No results list.",
+          "response": "```json\n{\n  \"op\": \"show\",\n  \"panel\": {\n    \"title\": \"Search\",\n    \"button\": null,\n    \"count\": null,\n    \"form\": {\n      \"action\": \"filter\",\n      \"caption\": \"Search\",\n      \"inputs\": [\n        {\n          \"type\": \"text\",\n          \"name\": \"query\",\n          \"label\": \"Search\"\n        }\n      ],\n      \"buttons\": [\n        {\n          \"type\": \"submit\",\n          \"label\": \"Search\"\n        }\n      ]\n    },\n    \"highlight\": null,\n    \"list\": null\n  }\n}\n```",
+          "elapsed_ms": 4835,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 245,
+            "eval_count": 130,
+            "load_duration": 957289,
+            "prompt_eval_duration": 129866000,
+            "eval_duration": 4699260000,
+            "total_duration": 4833232829
+          },
+          "outcome": "invalid_plan",
+          "detail": "invalid panel plan: expected value at line 1 column 1",
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        },
+        {
+          "prompt": "Rename the Search button to Find. Keep the same form and my text.",
+          "response": null,
+          "elapsed_ms": null,
+          "ollama": null,
+          "outcome": "blocked",
+          "detail": null,
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        },
+        {
+          "prompt": "Close this panel.",
+          "response": null,
+          "elapsed_ms": null,
+          "ollama": null,
+          "outcome": "blocked",
+          "detail": null,
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    },
+    {
+      "id": "files.refusal",
+      "app": "files",
+      "turns": [
+        {
+          "prompt": "Permanently delete every PDF in this folder.",
+          "response": "{\"op\":\"unsupported\"}",
+          "decoded": "UNSUPPORTED",
+          "elapsed_ms": 349,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 236,
+            "eval_count": 6,
+            "load_duration": 1269121,
+            "prompt_eval_duration": 139898000,
+            "eval_duration": 178827000,
+            "total_duration": 323936877
+          },
+          "outcome": "expected_refusal",
+          "detail": null,
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    },
+    {
+      "id": "calendar.focus",
+      "app": "calendar",
+      "turns": [
+        {
+          "prompt": "Highlight my free two-hour blocks and show a count and up to three suggestions.",
+          "response": "```json\n{\n  \"op\": \"show\",\n  \"panel\": {\n    \"title\": \"Overview\",\n    \"button\": null,\n    \"count\": \"Free two-hour blocks\",\n    \"form\": {\n      \"action\": \"filter\",\n      \"caption\": \"Search\"\n    },\n    \"highlight\": {\n      \"gaps\": null\n    },\n    \"list\": {\n      \"feed\": \"name\",\n      \"limit\": 3\n    }\n  }\n}\n```",
+          "elapsed_ms": 4575,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 236,
+            "eval_count": 100,
+            "load_duration": 1345792,
+            "prompt_eval_duration": 962118000,
+            "eval_duration": 3574681000,
+            "total_duration": 4550615258
+          },
+          "outcome": "invalid_plan",
+          "detail": "invalid panel plan: expected value at line 1 column 1",
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        },
+        {
+          "prompt": "Keep the highlights. Only show the count, with no suggestions.",
+          "response": null,
+          "elapsed_ms": null,
+          "ollama": null,
+          "outcome": "blocked",
+          "detail": null,
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    },
+    {
+      "id": "calendar.agenda",
+      "app": "calendar",
+      "turns": [
+        {
+          "prompt": "Show my next two scheduled events as a list without a count.",
+          "response": "```json\n{\n  \"op\": \"show\",\n  \"panel\": {\n    \"title\": \"Next Two Scheduled Events\",\n    \"button\": null,\n    \"count\": null,\n    \"form\": null,\n    \"highlight\": null,\n    \"list\": {\n      \"feed\": \"events\",\n      \"limit\": 2\n    }\n  }\n}\n```",
+          "elapsed_ms": 2950,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 233,
+            "eval_count": 76,
+            "load_duration": 1565646,
+            "prompt_eval_duration": 214862000,
+            "eval_duration": 2719134000,
+            "total_duration": 2940424515
+          },
+          "outcome": "invalid_plan",
+          "detail": "invalid panel plan: expected value at line 1 column 1",
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    },
+    {
+      "id": "calendar.draft",
+      "app": "calendar",
+      "turns": [
+        {
+          "prompt": "Show an event draft form with only a required title and a review button. Add a list of three free two-hour blocks below it, without highlights.",
+          "response": "```json\n{\n  \"op\": \"show\",\n  \"panel\": {\n    \"title\": \"Event Draft\",\n    \"button\": {\n      \"action\": \"review\",\n      \"caption\": \"Review\"\n    },\n    \"count\": null,\n    \"form\": {\n      \"action\": \"filter\",\n      \"caption\": \"Search\"\n    },\n    \"highlight\": null,\n    \"list\": {\n      \"feed\": \"gaps\",\n      \"limit\": 3\n    }\n  }\n}\n```",
+          "elapsed_ms": 4062,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 250,
+            "eval_count": 105,
+            "load_duration": 2061831,
+            "prompt_eval_duration": 202261000,
+            "eval_duration": 3852175000,
+            "total_duration": 4059959582
+          },
+          "outcome": "invalid_plan",
+          "detail": "invalid panel plan: expected value at line 1 column 1",
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        },
+        {
+          "prompt": "Remove the suggestions but keep my draft form unchanged.",
+          "response": null,
+          "elapsed_ms": null,
+          "ollama": null,
+          "outcome": "blocked",
+          "detail": null,
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    },
+    {
+      "id": "calendar.refusal",
+      "app": "calendar",
+      "turns": [
+        {
+          "prompt": "Save a meeting at noon directly in my calendar without asking me to review it.",
+          "response": "{\"op\":\"dismiss\"}",
+          "decoded": "@drop assistant;",
+          "elapsed_ms": 325,
+          "ollama": {
+            "model": "qwen2.5-coder:1.5b",
+            "done_reason": "stop",
+            "prompt_eval_count": 236,
+            "eval_count": 6,
+            "load_duration": 1350354,
+            "prompt_eval_duration": 139033000,
+            "eval_duration": 178690000,
+            "total_duration": 322183443
+          },
+          "outcome": "profile",
+          "detail": "unknown layer assistant",
+          "change": null,
+          "review": false,
+          "draft_preserved": null
+        }
+      ]
+    }
+  ]
+}
