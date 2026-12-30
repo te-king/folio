@@ -70,9 +70,27 @@ impl std::fmt::Display for WindowId {
     }
 }
 
+/// Identity of the initiating button press across the host/compositor boundary.
+/// A delayed client request cannot take over a subsequent drag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PressId(u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowDrag {
+    Move,
+    Top,
+    Bottom,
+    Left,
+    Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
 #[derive(Debug)]
 enum Request {
-    Input(WindowId, Input),
+    Input(WindowId, Input, Option<PressId>),
     Size(WindowId, Size),
     Visible(WindowId, bool),
     Close(WindowId),
@@ -89,11 +107,15 @@ pub enum Update {
 pub struct Changes {
     pub windows: BTreeMap<WindowId, Update>,
     pub minimized: BTreeSet<WindowId>,
+    pub drag: Option<(WindowId, PressId, WindowDrag)>,
     pub exits: BTreeMap<usize, Result<(), String>>,
 }
 impl Changes {
     pub fn is_empty(&self) -> bool {
-        self.windows.is_empty() && self.exits.is_empty() && self.minimized.is_empty()
+        self.windows.is_empty()
+            && self.exits.is_empty()
+            && self.minimized.is_empty()
+            && self.drag.is_none()
     }
 }
 struct Mailbox {
@@ -128,7 +150,22 @@ impl Control {
         let _ = self.0.send(Request::Visible(self.1, visible));
     }
     pub fn input(&self, event: Input) {
-        let _ = self.0.send(Request::Input(self.1, event));
+        self.input_with_token(event);
+    }
+    /// Returns the token for a primary press, used by xdg-shell drag requests.
+    pub fn input_with_token(&self, event: Input) -> Option<PressId> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let press = matches!(
+            event,
+            Input::Button {
+                code: 0x110,
+                down: true
+            }
+        )
+        .then(|| PressId(NEXT.fetch_add(1, Ordering::Relaxed)));
+        self.0.send(Request::Input(self.1, event, press)).ok()?;
+        press
     }
     pub fn resize(&self, size: Size) {
         if size.0 > 0 && size.1 > 0 {

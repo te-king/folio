@@ -24,6 +24,9 @@ struct Options {
     /// Open one window or the paired desktop.
     #[arg(long, value_enum)]
     app: Option<Mode>,
+    /// Start with overlapping windows instead of responsive tiles.
+    #[arg(long)]
+    cascade: bool,
     /// Logical dimensions, e.g. 1440x900 or 390x844.
     #[arg(long,value_parser=size)]
     size: Option<(u32, u32)>,
@@ -123,6 +126,11 @@ pub fn run(default: Mode) -> Result<()> {
                 .join(" ")
         });
         state.windows.launch(titles, include_app);
+    }
+    if options.cascade {
+        state
+            .windows
+            .float(windows::Area::new(w as i32, h as i32), Vec::new());
     }
     if live {
         return host::launch(state, w, h, &clients);

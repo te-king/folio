@@ -2,7 +2,7 @@
 
 A Rust desktop experiment for Linux. Calendar, Files, the floating dock and Ask Folio share one HTML document and a responsive stylesheet. [Blitz](https://github.com/DioxusLabs/blitz) handles HTML, CSS, input and layout. Vello paints the native window and headless snapshots.
 
-![Two Folio windows with an inset white workspace and a floating dock](previews/desktop.png)
+![Calendar in front of Files with the floating dock below](previews/floating.png)
 
 ## Try it
 
@@ -10,11 +10,18 @@ The workspace pins Rust 1.96.0. On Linux, install a native build toolchain, pkg-
 
 ```sh
 cargo run --locked -p folio-desktop
+cargo run --locked -p folio-desktop -- --cascade
 cargo run --locked -p folio-desktop -- --app calendar --panel examples/focus.html
 cargo run --locked -p folio-desktop -- --app files --root "$HOME/Documents"
 ```
 
-Use the dock to switch apps or show both windows. Narrow layouts show the active app. In Calendar, pick **Focus time**, choose an open block and review it before saving. In Files, use **Ask Folio** to try **Quick search**, **Images** or **Largest files**. Dismiss a panel with its × button. Calendar changes last for the session. Files defaults to sample content and browses an explicit root read-only. The demo date defaults to 13 May 2026 and accepts `--date YYYY-MM-DD`.
+Folio starts [tiled](previews/desktop.png). Drag a title or a blank part of a header to move a window. Drag an edge or corner to resize. The first drag detaches the windows at their current positions. Start with `--cascade` to try overlapping windows immediately.
+
+- Click a window or its dock icon to bring it forward. Minimize and maximize preserve the floating position and size.
+- Press **Escape** during a drag to undo it. **Tile windows** in the dock resets the arrangement.
+- At 720 logical pixels wide or less, only the active window is shown. Widening the desktop restores the floating arrangement.
+
+In Calendar, pick **Focus time**, choose an open block and review it before saving. In Files, use **Ask Folio** to try **Quick search**, **Images** or **Largest files**. Dismiss a panel with its × button. Calendar changes last for the session. Files defaults to sample content and browses an explicit root read-only. The demo date defaults to 13 May 2026 and accepts `--date YYYY-MM-DD`.
 
 | Calendar | Files |
 | --- | --- |
@@ -29,7 +36,7 @@ Each native window lives in its own `<folio-surface>` and shares the dock with C
 
 ```sh
 cargo run --locked -p folio-desktop -- --embed weston-image apps/files/assets/Hills.jpg --embed weston-terminal
-cargo run --locked -p folio-desktop -- --app files --embed weston-image apps/files/assets/Hills.jpg
+cargo run --locked -p folio-desktop -- --cascade --app files --embed weston-image apps/files/assets/Hills.jpg
 cargo run --locked -p folio-desktop -- --embed weston-image apps/files/assets/Hills.jpg apps/files/assets/Coast.jpg
 ```
 
@@ -38,7 +45,7 @@ cargo run --locked -p folio-desktop -- --embed weston-image apps/files/assets/Hi
 Put all Folio options first. Each `--embed` starts a separate program and owns its arguments up to the next `--embed`. The launcher passes arguments directly without a shell. Use `--app calendar`, `--app files` or `--app both` to include built-in windows. An app can open more windows on its existing connection.
 
 - Click a window to type there. Right-click in Weston Terminal to try its menu. Escape, an outside click or switching windows dismisses a grabbed menu.
-- Use the title bar to minimize, maximize, restore or request close. Select an app in the dock to show it alone. The tile button brings native windows back alongside the current built-in app. Up to four tiles fit on a page. Narrow screens show the active tile.
+- Use the title bar to minimize, maximize, restore or request close. In tiled mode, select an app in the dock to show it alone. The tile button brings native windows back alongside the current built-in app. Up to four tiles fit on a page. Floating windows share a single stack.
 - Add `--snapshot windows.png` before the first `--embed` to capture a headless render. Static `--html` export cannot include live clients.
 
 **Run only trusted programs.** A private Wayland connection isolates display access. Programs retain your user permissions, including file access outside the Files root. Use fresh instances and save work before exiting Folio. Exiting the preview shuts down its children. Assistant HTML cannot launch programs or grant access to a surface.
@@ -71,7 +78,7 @@ HTML exports are static, self-contained documents. Use the native binary for act
 
 ## Current boundary
 
-Folio runs inside one native window. Its nested compositor supports xdg-shell windows, subsurfaces and popups using shared-memory buffers. Menus stay inside their parent work area. Some toolkits draw their own title bars inside the Folio frame. GPU-only buffers, clipboard sharing, IME integration, free window placement and a standalone desktop session remain future work. The status indicators and clock are illustrative.
+Folio runs inside one native window. Its nested compositor supports xdg-shell windows, subsurfaces and popups using shared-memory buffers. Menus stay inside their parent work area. Some toolkits draw their own title bars inside the Folio frame. GPU-only buffers, clipboard sharing, IME integration and a standalone desktop session remain future work. The status indicators and clock are illustrative.
 
 The earlier FIS implementation and measurements are preserved in [the pre-pivot revision](https://github.com/te-king/folio/tree/215ecc2). This workspace uses HTML throughout.
 

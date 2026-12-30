@@ -16,25 +16,35 @@ The HTML export contains the complete stylesheet, inline SVG and data images. Th
 
 ## Window management
 
-`apps/desktop/src/windows.rs` owns the tiled order, active window, dock entries and expanded state. A tile is a built-in app or a Wayland `WindowId`. Native IDs pair a launch index with a monotonically increasing toplevel number on that connection. A new application window can never inherit a closed window's controls. The last active built-in app supplies the context for Ask Folio.
+`apps/desktop/src/windows.rs` owns the active window, dock entries and placement. A window is a built-in app or a Wayland `WindowId`. Native IDs pair a launch index with a monotonically increasing toplevel number on that connection. A new application window can never inherit a closed window's controls. The last active built-in app supplies the context for Ask Folio.
 
 The trusted template creates one `<folio-surface id="wayland-0-0" tabindex="0" role="application">` per native window, with a distinct ID for each. The assistant HTML contract rejects shell elements. The CLI supplies programs and argument lists. Nothing in the DOM grants process or socket access.
+
+### Window placement
+
+Responsive tiles supply the starting rectangles. On the first drag, the host measures the visible frames in CSS pixels. With `--cascade`, or for a new floating window, the workspace supplies a staggered position. Floating placements are ordered back to front, separate from document order. Minimizing keeps the placement, closing a native window removes it, and maximizing temporarily displays one window. Tiling clears manual placements.
+
+`windows/geometry.rs` constrains the moving edges against the opposite edges, the window minimum and the work area above the dock. A smaller viewport temporarily fits stored rectangles to the available space. Below 721 logical pixels CSS switches to the active window.
+
+`host/frames.rs` routes a press on a title or resize handle before ordinary HTML or Wayland input. Pointer identity and the initial rectangle stay fixed during the drag. Escape and pointer cancellation restore the starting layout. Motion updates the frame's inline CSS properties in place. Blitz uses the same stacking order for painting and hit testing. A separate stacking context keeps the dock and dialogs above the windows.
 
 ### Display, clients and lifetime
 
 `crates/wayland` serves a single Smithay display and seat on a calloop thread. Each program inherits its own end of a fresh Unix socket pair via `WAYLAND_SOCKET`. No listening socket is created. The caller’s permissions apply to each child. Launch errors and disconnects are reported by launch index. Unrelated windows stay live. Closing a window sends `xdg_toplevel.close`. On shutdown Folio closes the display and reaps launched processes, forcibly if necessary.
 
-The first tile for each launch is reserved before the handshake. Additional xdg-toplevels receive their own tile on first presentation. A mailbox coalesces frames per window. It preserves lifecycle changes separately from other windows' frames and uses a wakeup to schedule a repaint. A session retains the connection and image slots independently of their Blitz nodes, so replacing the workspace or minimizing a tile does not restart the process.
+The first window for each launch is reserved before the handshake. Additional xdg-toplevels receive their own frames on first presentation. A mailbox coalesces frames per window. It preserves lifecycle changes separately from other windows' frames and uses a wakeup to schedule a repaint. A session retains the connection and image slots independently of their Blitz nodes, so replacing the workspace or minimizing a window does not restart the process.
 
 ### Geometry and rendering
 
-Blitz resolves CSS rectangles in logical pixels. A visible tile sends its size to its xdg-toplevel. Smithay offers server decorations through xdg-decoration and an output at scale 1. Fixed-size surfaces are centered and scaled uniformly. Hidden windows pause their frame callbacks. Visible windows share a callback cadence of up to 60 Hz.
+Blitz resolves CSS rectangles in logical pixels. When a visible native surface changes size, the host sends the new dimensions to its xdg-toplevel. Smithay offers server decorations through xdg-decoration and an output at scale 1. Fixed-size surfaces are centered and scaled uniformly. Hidden windows pause their frame callbacks. Visible windows share a callback cadence of up to 60 Hz.
 
 The buffer path validates XRGB8888 and ARGB8888 `wl_shm` buffers, copies cropped rows into owned premultiplied RGBA, then releases the buffer. Each committed window tree is limited to 128 layers and 64 MiB, with at most 8192 pixels per axis per buffer after cropping. Unchanged layers share pixel storage. Vello paints subsurfaces in stacking order, then popups, clipped to the rounded work area. Headless renders wait up to eight seconds for initial frames and up to half a second more for additional toplevels and resize replies.
 
 ### Focus and popups
 
 The host maps pointer input through the inverse paint transform. Smithay hit-tests front to back, including client input regions. Hover and keyboard focus are independent. Pointer drags retain the pressed target. A focus transfer releases held keys and buttons, clears grab serials and updates xdg activation. Key events tagged for a different owner are discarded. Folio dialogs take priority over client input.
+
+A client can initiate a drag from its own decorations with `xdg_toplevel.move` or `resize`. Smithay checks the seat, target, focus and implicit grab serial for the held primary button. A press token lets the host reject a delayed request after release or a subsequent press. On transfer the host releases the client button and takes over the gesture with the original pointer coordinates.
 
 `popup.rs` tracks parent chains and stacks up to 32 popups per window. The positioner uses the parent’s window geometry. Reposition tokens and reactive size changes are handled through xdg-shell. Hit testing and painting use the same committed offsets. A popup grab needs the focused client, the shared seat, a recent input serial and the current grab parent. The top grabbed menu takes keyboard focus. Dismissal proceeds from child to parent.
 

@@ -1,6 +1,6 @@
 mod input;
 use super::{
-    Input, Mailbox, ManagedProcess, Request, Size, Update, shm,
+    Input, Mailbox, ManagedProcess, PressId, Request, Size, Update, WindowDrag, shm,
     tree::{Tree, belongs_to},
 };
 use super::{WindowId, popup::Popups};
@@ -151,6 +151,7 @@ struct Server {
     focused: Option<WindowId>,
     hovering: Option<WindowId>,
     buttons: Vec<u32>,
+    primary: Option<(Serial, PressId)>,
     serials: VecDeque<Serial>,
     stop: bool,
 }
@@ -235,6 +236,7 @@ pub(super) fn run(
         focused: None,
         hovering: None,
         buttons: vec![],
+        primary: None,
         serials: VecDeque::new(),
         stop: false,
     };
@@ -368,7 +370,7 @@ impl Server {
     }
     fn request(&mut self, req: Request) {
         match req {
-            Request::Input(id, input) => self.input(id, input),
+            Request::Input(id, input, press) => self.input(id, input, press),
             Request::Size(id, size) => {
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.size = size;
@@ -469,6 +471,30 @@ impl XdgShellHandler for Server {
             self.windows.remove(&id);
             self.mailbox.update(id, Update::Closed);
         }
+    }
+    fn move_request(&mut self, top: ToplevelSurface, seat: WlSeat, serial: Serial) {
+        self.window_drag(top, seat, serial, WindowDrag::Move);
+    }
+    fn resize_request(
+        &mut self,
+        top: ToplevelSurface,
+        seat: WlSeat,
+        serial: Serial,
+        edges: xdg_toplevel::ResizeEdge,
+    ) {
+        use xdg_toplevel::ResizeEdge::*;
+        let kind = match edges {
+            Top => WindowDrag::Top,
+            Bottom => WindowDrag::Bottom,
+            Left => WindowDrag::Left,
+            Right => WindowDrag::Right,
+            TopLeft => WindowDrag::TopLeft,
+            TopRight => WindowDrag::TopRight,
+            BottomLeft => WindowDrag::BottomLeft,
+            BottomRight => WindowDrag::BottomRight,
+            _ => return,
+        };
+        self.window_drag(top, seat, serial, kind);
     }
     fn minimize_request(&mut self, top: ToplevelSurface) {
         if let Some(id) = self.owner(top.wl_surface()) {

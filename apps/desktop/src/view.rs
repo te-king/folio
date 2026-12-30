@@ -8,7 +8,7 @@ use crate::{
     icons::{self, dark, icon},
     name,
     state::{Desktop, Dialog},
-    windows::Window,
+    windows::{HANDLES, Rect, Window},
 };
 use folio_calendar::{Group, View};
 use folio_files::model::{Location, Place, View as FileView};
@@ -16,15 +16,39 @@ use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 pub type Parts = [(&'static str, String); 4];
 pub fn page(s: &mut Desktop) -> String {
-    document(&parts(s))
+    // Static exports use the same CSS properties the host updates in place.
+    let mut geometry = String::new();
+    for &window in s.windows.shown() {
+        if let Some((rect, z)) = s.windows.placement(window) {
+            geometry.push_str(&format!(
+                "#{}{{{}}}",
+                window.element(),
+                frame_style(rect, z)
+            ));
+        }
+    }
+    document(&parts(s), &geometry)
 }
-pub fn document(parts: &Parts) -> String {
+
+pub fn frame_style(r: Rect, z: usize) -> String {
+    format!(
+        "--x:{}px;--y:{}px;--w:{}px;--h:{}px;--z:{};--optional:{}",
+        r.x,
+        r.y,
+        r.width,
+        r.height,
+        z,
+        if r.width < 670 { "none" } else { "flex" }
+    )
+}
+
+pub fn document(parts: &Parts, geometry: &str) -> String {
     html! {(DOCTYPE) html lang="en"{
         head{
             meta charset="utf-8";
             meta name="viewport" content="width=device-width,initial-scale=1";
             title{"Folio"}
-            style{(PreEscaped(include_str!("../ui/desktop.css")))}
+            style{(PreEscaped(include_str!("../ui/desktop.css"))) (PreEscaped(geometry))}
         }
         body{@for (id,part) in parts{div id=(id){(PreEscaped(part))}}}
     }}
@@ -33,14 +57,22 @@ pub fn document(parts: &Parts) -> String {
 pub fn parts(s: &mut Desktop) -> Parts {
     files::prepare(s);
     let shown = s.windows.shown().to_vec();
-    let layout = match shown.len() {
+    let layout = match s.windows.frame_count() {
+        0 | 1 if s.windows.floating() => "paired single",
         0 | 1 => "single",
         2 => "paired",
         3 => "paired grid three",
         _ => "paired grid",
     };
+    let mode = if s.windows.expanded {
+        "expanded"
+    } else if s.windows.floating() {
+        "floating"
+    } else {
+        ""
+    };
     let desktop = html! {
-        main class=(format!("{} {}",layout,if s.windows.expanded{"expanded"}else{""})) {
+        main class=(format!("{layout} {mode}")) {
             @for tile in shown{
                 @match tile{
                     Window::Builtin(app)=>(window(s,app)),
@@ -71,14 +103,23 @@ fn guest_icon(title: &str) -> &'static str {
         _ => "application",
     }
 }
+fn handles() -> Markup {
+    html! {
+        @for (edge,_) in HANDLES {
+            i.grip data-edge=(edge) aria-hidden="true" {}
+        }
+    }
+}
+
 fn embedded(id: folio_wayland::WindowId, title: &str, active: bool, expanded: bool) -> Markup {
-    html! {folio-window class=(if active{"guest active"}else{"guest inactive"}) aria-label=(title){
-        header data-action=(format!("guest-focus:{id}")){
+    html! {folio-window id=(Window::Native(id).element()) class=(if active{"guest active"}else{"guest inactive"}) aria-label=(title) data-action=(format!("guest-focus:{id}")){
+        header{
             h1{(icon(guest_icon(title))) (title)}
             (tool(&format!("guest-hide:{id}"),"Minimize","minimize",false))
             (tool(&format!("guest-zoom:{id}"),"Maximize or restore","maximize",expanded))
             (tool(&format!("guest-close:{id}"),"Ask application to close","close",false))
         }
+        (handles())
         folio-surface id=(format!("wayland-{id}")) tabindex="0" role="application" aria-label=(title){}
     }}
 }
@@ -114,7 +155,7 @@ fn window(s: &mut Desktop, app: App) -> Markup {
     let f = &s.files;
     let query = if cal { &c.query } else { f.query() };
     let title = if cal { "Calendar" } else { "Files" };
-    html! {folio-window class=(if s.windows.active==Some(Window::Builtin(app)){"active"}else{"inactive"}) aria-label=(title) data-app=(name(app)){
+    html! {folio-window id=(Window::Builtin(app).element()) class=(if s.windows.active==Some(Window::Builtin(app)){"active"}else{"inactive"}) aria-label=(title) data-app=(name(app)){
         header{
             h1{(icon(name(app)))(title)}
             @if cal{
@@ -143,6 +184,7 @@ fn window(s: &mut Desktop, app: App) -> Markup {
                 (tool("close","Close","close",false))
             }
         }
+        (handles())
         div.content{
             aside.rail{
                 @if cal{

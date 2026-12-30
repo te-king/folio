@@ -6,6 +6,10 @@ This is a design brief. See [Architecture](Architecture.md) for the responsibili
 
 Use screen-aligned floating windows, a soft translucent frame and an opaque work surface. Keep line icons simple and use the coral bird to identify the combined Ask Folio control. Keep the assistant available on demand. The work surface should be readable over any wallpaper.
 
+## Window placement
+
+The [overlapping desktop](../previews/floating.png) keeps both titles visible at launch. Keep inactive frames quiet and make the foreground glass dense enough to read over another window. The title and empty header space are drag targets. Buttons and text fields retain their own actions. Use the perimeter for resizing and leave the dock accessible.
+
 ## Floating dock
 
 [Calendar and floating dock](../previews/calendar.png) is the single-client baseline. The [two-client study](../previews/desktop.png) shows both apps and one active marker. Center one pale frosted capsule near the bottom edge with wallpaper visible on all sides. Use dark icons and two subtle dividers to separate these groups.

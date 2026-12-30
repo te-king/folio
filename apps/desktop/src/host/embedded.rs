@@ -3,8 +3,8 @@
 use anyhow::Result;
 use anyrender::{PaintScene, Scene};
 use blitz_dom::{BaseDocument, BoundingRect, Widget};
-use blitz_traits::events::{MouseEventButton, PointerCoords, UiEventData};
-use folio_wayland::{Compositor, Frame, Input, Launch, Size, WindowId};
+use blitz_traits::events::{BlitzPointerEvent, MouseEventButton, PointerCoords, UiEventData};
+use folio_wayland::{Compositor, Frame, Input, Launch, PressId, Size, WindowId};
 use kurbo::{Affine, Rect, RoundedRect};
 use peniko::{Blob, Fill, ImageAlphaType, ImageBrush, ImageData, ImageFormat};
 use std::{cell::RefCell, collections::BTreeMap, ffi::OsString, rc::Rc, time::Duration};
@@ -134,6 +134,7 @@ pub(super) struct Session {
     slots: BTreeMap<WindowId, Rc<RefCell<Slot>>>,
     hovering: Option<WindowId>,
     buttons: Vec<u32>,
+    primary: Option<(PressId, BlitzPointerEvent)>,
     pub focused: Option<WindowId>,
 }
 
@@ -165,6 +166,7 @@ impl Session {
             slots: BTreeMap::new(),
             hovering: None,
             buttons: vec![],
+            primary: None,
             focused: None,
         };
         for (i, launch) in launches.iter().enumerate() {
@@ -262,12 +264,33 @@ impl Session {
     fn send(&self, id: WindowId, input: Input) {
         self.display.control(id).input(input);
     }
-    fn leave(&mut self) {
+    pub fn grabbed(&self) -> bool {
+        !self.buttons.is_empty()
+    }
+    pub fn leave(&mut self) {
         if let Some(id) = self.hovering.take() {
             self.send(id, Input::Leave);
         }
     }
+    /// Hand the implicit client grab to the frame manager. Balance the
+    /// original press now, since the shell will own the physical release.
+    pub fn take_press(&mut self, id: WindowId, token: PressId) -> Option<BlitzPointerEvent> {
+        if self.focused != Some(id) || self.buttons != [0x110] || self.primary.as_ref()?.0 != token
+        {
+            return None;
+        }
+        self.buttons.clear();
+        self.send(
+            id,
+            Input::Button {
+                code: 0x110,
+                down: false,
+            },
+        );
+        self.primary.take().map(|(_, p)| p)
+    }
     pub fn blur(&mut self) {
+        self.primary = None;
         if let Some(id) = self.focused.take() {
             for code in std::mem::take(&mut self.buttons) {
                 self.send(id, Input::Button { code, down: false });
@@ -352,15 +375,22 @@ impl Session {
                 };
                 if down {
                     self.focus(dom, Some(id));
-                    if !self.buttons.contains(&code) {
-                        self.buttons.push(code);
+                    if self.buttons.contains(&code) {
+                        return true;
                     }
+                    self.buttons.push(code);
                 } else if let Some(i) = self.buttons.iter().position(|&button| button == code) {
                     self.buttons.swap_remove(i);
                 } else {
                     return false;
                 }
-                self.send(id, Input::Button { code, down });
+                let press = self
+                    .display
+                    .control(id)
+                    .input_with_token(Input::Button { code, down });
+                if code == 0x110 {
+                    self.primary = press.map(|token| (token, p.clone()));
+                }
                 if !down && self.buttons.is_empty() {
                     self.motion(dom, p.coords);
                 }

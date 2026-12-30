@@ -13,6 +13,11 @@ render() {
     grep -q '<folio-mark' "$out/$name.html"
 }
 render desktop
+render floating --cascade
+if cmp -s "$out/desktop.png" "$out/floating.png"; then
+    echo 'Cascading windows did not change the desktop' >&2
+    exit 1
+fi
 render calendar --app calendar
 render focus --app calendar --panel examples/focus.html
 render narrow --app calendar --panel examples/focus.html --size 390x844

@@ -64,6 +64,7 @@ impl Server {
             w.configure(false);
         }
         self.serials.clear();
+        self.primary = None;
         self.focused = next;
         if let Some(id) = next
             && let Some(w) = self.windows.get(&id)
@@ -79,7 +80,31 @@ impl Server {
         }
         self.serials.push_back(serial);
     }
-    pub(super) fn input(&mut self, id: WindowId, event: Input) {
+    pub(super) fn window_drag(
+        &mut self,
+        top: ToplevelSurface,
+        seat: WlSeat,
+        serial: Serial,
+        kind: WindowDrag,
+    ) {
+        let pointer = self.seat.get_pointer().unwrap();
+        if let Some((pressed, token)) = self.primary
+            && pressed == serial
+            && pointer.has_grab(serial)
+            && self.seat.owns(&seat)
+            && self.buttons == [0x110]
+            && let Some(id) = self.owner(top.wl_surface())
+            && self.focused == Some(id)
+            && self.hovering == Some(id)
+            && let Some(surface) = pointer.current_focus()
+            && belongs_to(surface, top.wl_surface())
+        {
+            self.primary = None;
+            self.mailbox.publish(|c| c.drag = Some((id, token, kind)));
+        }
+    }
+
+    pub(super) fn input(&mut self, id: WindowId, event: Input, press: Option<PressId>) {
         if !self.windows.get(&id).is_some_and(|w| w.visible) {
             return;
         }
@@ -149,6 +174,9 @@ impl Server {
                     self.buttons.swap_remove(i);
                 } else {
                     return;
+                }
+                if code == 0x110 {
+                    self.primary = press.map(|token| (serial, token));
                 }
                 self.remember(serial);
                 pointer.button(

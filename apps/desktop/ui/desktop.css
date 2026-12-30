@@ -33,7 +33,7 @@ button:hover {background-color:var(--hover)}
 button:focus-visible, input:focus {outline:2px solid #9395ef; outline-offset:-2px}
 .spacer {flex:1}
 main {width:100%;height:100%;display:flex;align-items:stretch;justify-content:center;gap:2.4vw;padding:7vh 9.5vw 19vh}
-main.paired {padding:8vh 2.5vw 18vh;--rail:130px;--inset:13px;--heading:60px;--gap:9px}
+main.paired:where(:not(.single)) {padding:8vh 2.5vw 18vh;--rail:130px;--inset:13px;--heading:60px;--gap:9px}
 main.expanded {padding:12px 12px 96px}
 folio-window {
   flex:1; min-width:0; display:flex; flex-direction:column; padding:0 var(--inset) var(--inset);
@@ -186,7 +186,7 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
 .paired .panel {width:100%;height:32%}
 .paired .panel li button {flex-direction:row;justify-content:space-between}
 @media (max-width:1400px) {
-  main.paired {--rail:112px;--inset:10px;--gap:7px;padding:6vh 1.8vw 16vh;gap:1.7vw}
+  main.paired:where(:not(.single)) {--rail:112px;--inset:10px;--gap:7px;padding:6vh 1.8vw 16vh;gap:1.7vw}
   .paired .today,.paired .parent,.paired .slash {display:none}
   .paired .art {max-height:108px}
   .paired .dayname {font-size:13px}
@@ -323,4 +323,36 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
 @media (max-width:420px) {
   .tasks.with-guest .task {width:26px}
   .tasks.with-guest ~ .status svg:first-child {display:none}
+}
+
+/* Keep the entire window stack under the dock, dialogs and notifications. */
+#workspace {position:relative;z-index:0}
+#dock {z-index:1}
+.scrim {z-index:2}
+.toast {z-index:3}
+.grip {display:none}
+@media (min-width:721px) {
+  main:not(.expanded):not(.floating) folio-window {position:relative}
+  main:not(.expanded) header {cursor:grab}
+  main:not(.expanded) .grip {display:block;position:absolute;z-index:1}
+  [data-edge=n],[data-edge=s] {left:14px;right:14px;height:6px;cursor:ns-resize}
+  [data-edge=w],[data-edge=e] {top:14px;bottom:14px;width:6px;cursor:ew-resize}
+  [data-edge=nw],[data-edge=se] {width:14px;height:14px;cursor:nwse-resize}
+  [data-edge=ne],[data-edge=sw] {width:14px;height:14px;cursor:nesw-resize}
+  [data-edge^=n] {top:-1px}
+  [data-edge^=s] {bottom:-1px}
+  [data-edge$=w] {left:-1px}
+  [data-edge$=e] {right:-1px}
+
+  main.floating {display:block;position:relative;padding:0}
+  main.floating folio-window {
+    display:flex;position:absolute;left:var(--x);top:var(--y);z-index:var(--z);
+    width:var(--w);height:var(--h);min-height:0;
+    background-color:rgba(72,72,137,.88);
+  }
+  main.floating.single {--rail:130px}
+  .floating .inactive {box-shadow:0 9px 23px rgba(36,30,90,.2)}
+  .floating .content {overflow:auto}
+  .floating header .parent,.floating header .slash,.floating header .today {display:var(--optional)}
+  .floating .guest h1 {min-width:0}
 }

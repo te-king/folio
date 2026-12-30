@@ -35,7 +35,15 @@ impl Client {
         let r = self.rect(selector);
         assert!(r.width > 0. && r.height > 0., "No bounds for {selector}");
         let (x, y) = ((r.x + r.width / 2.) as f32, (r.y + r.height / 2.) as f32);
-        let mut e = BlitzPointerEvent {
+        let mut e = Self::pointer(x, y, button);
+        self.send(UiEventData::PointerMove(e.clone()));
+        e.buttons = MouseEventButtons::Primary;
+        self.send(UiEventData::PointerDown(e.clone()));
+        e.buttons = MouseEventButtons::None;
+        self.send(UiEventData::PointerUp(e));
+    }
+    fn pointer(x: f32, y: f32, button: MouseEventButton) -> BlitzPointerEvent {
+        BlitzPointerEvent {
             id: BlitzPointerId::MOUSE,
             is_primary: true,
             coords: PointerCoords {
@@ -52,12 +60,43 @@ impl Client {
             details: Default::default(),
             element: Point { x, y },
             active_pointers: Default::default(),
-        };
-        self.send(UiEventData::PointerMove(e.clone()));
-        e.buttons = MouseEventButtons::Primary;
-        self.send(UiEventData::PointerDown(e.clone()));
-        e.buttons = MouseEventButtons::None;
-        self.send(UiEventData::PointerUp(e));
+        }
+    }
+    fn begin_drag(&mut self, selector: &str) -> (f32, f32) {
+        let r = self.rect(selector);
+        assert!(
+            r.width > 0. && r.height > 0.,
+            "Missing drag handle: {selector}"
+        );
+        let x = (r.x + r.width / 2.) as f32;
+        let y = (r.y + r.height / 2.) as f32;
+        let mut p = Self::pointer(x, y, MouseEventButton::Main);
+        self.send(UiEventData::PointerMove(p.clone()));
+        p.buttons = MouseEventButtons::Primary;
+        self.send(UiEventData::PointerDown(p));
+        assert!(self.grab.is_some(), "Missed handle: {selector} {x} {y}");
+        (x, y)
+    }
+    fn drag(&mut self, selector: &str, dx: f32, dy: f32) {
+        let (x, y) = self.begin_drag(selector);
+        let mut p = Self::pointer(x + dx, y + dy, MouseEventButton::Main);
+        p.buttons = MouseEventButtons::Primary;
+        self.send(UiEventData::PointerMove(p.clone()));
+        p.buttons = MouseEventButtons::None;
+        self.send(UiEventData::PointerUp(p));
+        assert!(self.grab.is_none());
+    }
+    fn window_at(&self, x: f32, y: f32) -> Option<&str> {
+        let mut node = self.dom.element_from_point(x, y)?;
+        loop {
+            let current = self.dom.get_node(node)?;
+            if let Some(el) = current.element_data()
+                && &*el.name.local == "folio-window"
+            {
+                return el.attr(blitz_dom::local_name!("id"));
+            }
+            node = current.parent?;
+        }
     }
     fn send(&mut self, data: UiEventData) {
         self.handle_ui_event(UiEvent::untimed(data));
@@ -320,6 +359,22 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
     c.click("[data-action='guest-show:0-0']");
     let _ = ink(&mut c);
     wait_until(&mut c, |c| ink(c) > blank + 100);
+    let before = c.rect("#wayland-0-0");
+    c.drag(".guest h1", -75., 26.);
+    let moved = c.rect(".guest");
+    let old = c.rect("#wayland-0-0");
+    assert_eq!(old.width, before.width.round());
+    assert_eq!(old.height, before.height.round());
+    c.drag(".guest [data-edge=se]", -130., -80.);
+    let resized = c.rect("#wayland-0-0");
+    assert_eq!(c.rect(".guest").x, moved.x);
+    assert_eq!(resized.width, old.width - 130.);
+    assert_eq!(resized.height, old.height - 80.);
+    wait_until(&mut c, |c| {
+        c.session.as_ref().unwrap().dimensions(FIRST)
+            == Some((resized.width as i32, resized.height as i32))
+            && ink(c) > blank + 100
+    });
     c.click("[data-action='guest-close:0-0']");
     wait_until(&mut c, |c| c.state.windows.names.is_empty());
     assert!(c.state.windows.guest().is_none());
@@ -376,9 +431,13 @@ fn embedded_windows_transfer_focus_and_dismiss_popup() -> Result<()> {
     ])?;
     c.session.as_ref().unwrap().snapshot()?;
     c.dom.resolve_at_time_origin();
+    c.drag("#window-native-1-0 h1", -245., 36.);
+    assert_eq!(c.window_at(690., 315.), Some("window-native-1-0"));
     c.click("#wayland-0-0");
+    assert_eq!(c.window_at(690., 315.), Some("window-native-0-0"));
     assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
     c.click_button("#wayland-1-0", MouseEventButton::Secondary);
+    assert_eq!(c.window_at(690., 315.), Some("window-native-1-0"));
     assert_eq!(c.session.as_ref().unwrap().focused, Some(second));
     let deadline = Instant::now() + Duration::from_secs(8);
     while c.session.as_ref().unwrap().layer_count(second) < 2 {
@@ -416,4 +475,191 @@ fn embedded_windows_transfer_focus_and_dismiss_popup() -> Result<()> {
     assert!(c.state.dialog.is_some());
     assert!(c.session.as_ref().unwrap().focused.is_none());
     Ok(())
+}
+
+#[test]
+fn moving_and_raising_changes_hit_testing_without_moving_siblings() {
+    let mut c = client(Mode::Both, 1600, 880);
+    let calendar = c.rect("#window-calendar");
+    let files = c.rect("#window-files");
+    c.drag("#window-calendar h1", 380., 65.);
+    let moved = c.rect("#window-calendar");
+    assert_eq!(
+        (moved.x, moved.y),
+        (calendar.x.round() + 380., calendar.y.round() + 65.)
+    );
+    assert_eq!(c.rect("#window-files").x, files.x.round());
+    assert_eq!(c.window_at(935., 310.), Some("window-calendar"));
+    c.click("#window-files h1");
+    assert_eq!(c.state.active, App::Files);
+    assert_eq!(c.window_at(935., 310.), Some("window-files"));
+    c.click("[data-action='show:calendar']");
+    assert_eq!(c.window_at(935., 310.), Some("window-calendar"));
+    c.click("#window-calendar [data-action=maximize]");
+    assert!(c.state.windows.expanded);
+    c.click("#window-calendar [data-action=maximize]");
+    assert_eq!(c.rect("#window-calendar").x, moved.x);
+    c.click("#window-calendar [data-action=minimize]");
+    assert_eq!(c.state.active, App::Files);
+    assert_eq!(c.window_at(935., 310.), Some("window-files"));
+    c.click("[data-action='show:calendar']");
+    assert_eq!(c.rect("#window-calendar").x, moved.x);
+    c.click("[data-action=split]");
+    assert!(!c.state.windows.floating());
+    assert_eq!(c.rect("#window-calendar").x, calendar.x);
+}
+
+#[test]
+fn resizing_tracks_pointer_outside_handle_and_escape_restores_frame() {
+    let mut c = client(Mode::Calendar, 1280, 800);
+    let r = c.rect("folio-window");
+    c.drag("[data-edge=nw]", 100., 80.);
+    let moved = c.rect("folio-window");
+    assert_eq!(moved.width, r.width.round() - 100.);
+    assert_eq!(moved.height, r.height.round() - 80.);
+    assert_eq!(moved.x, r.x.round() + 100.);
+    assert_eq!(moved.y, r.y.round() + 80.);
+    let (x, y) = c.begin_drag("[data-edge=se]");
+    c.send(UiEventData::PointerMove(Client::pointer(
+        x - 120.,
+        y - 75.,
+        MouseEventButton::Main,
+    )));
+    assert_eq!(c.rect("folio-window").width, moved.width - 120.);
+    c.send(UiEventData::KeyDown(BlitzKeyEvent {
+        key: Key::Named(NamedKey::Escape),
+        code: Code::Escape,
+        location: Location::Standard,
+        is_auto_repeating: false,
+        is_composing: false,
+        state: KeyState::Pressed,
+        modifiers: Default::default(),
+        text: None,
+    }));
+    assert!(c.grab.is_none());
+    assert_eq!(c.rect("folio-window").width, moved.width);
+    c.drag("[data-edge=se]", 2048., 2048.);
+    let big = c.rect("folio-window");
+    assert_eq!(big.x + big.width, 1280.);
+    assert!(big.y + big.height < c.rect("#dock nav").y);
+    c.drag("[data-edge=e]", -2048., 0.);
+    let small = c.rect("folio-window");
+    assert_eq!(small.width, 540.);
+    let close = c.rect("[data-action=close]");
+    assert!(close.x + close.width <= small.x + small.width);
+    c.click("[data-action=new]");
+    assert!(c.state.dialog.is_some());
+    assert!(c.window_at(470., 300.).is_none());
+}
+
+#[test]
+fn floating_geometry_survives_hidpi_and_phone_layouts() {
+    let mut c = client(Mode::Both, 1600, 880);
+    c.drag("#window-calendar h1", 690., 50.);
+    let r = c.rect("#window-calendar");
+    for (w, h, scale) in [(1600, 1200, 2.), (390, 844, 1.), (1600, 880, 1.)] {
+        c.dom
+            .set_viewport(Viewport::new(w, h, scale, ColorScheme::Light));
+        c.resize_desktop();
+        c.dom.resolve_at_time_origin();
+        let frame = c.rect("#window-calendar");
+        assert!(
+            frame.x + frame.width <= w as f64 / scale as f64 + 0.1,
+            "{frame:?}"
+        );
+        assert!(frame.y + frame.height < c.rect("#dock nav").y);
+        if w == 390 {
+            assert_eq!(c.rect("#window-files").width, 0.);
+            assert_eq!(c.rect(".grip").width, 0.);
+        }
+    }
+    assert_eq!(c.rect("#window-calendar").x, r.x);
+}
+
+// Like weston_menu, this probes toolkit-specific chrome outside the generic CI set.
+#[test]
+#[ignore = "requires Weston 14 client-side title bars"]
+fn weston_title_bar_transfers_the_pointer_grab() -> Result<()> {
+    use std::time::{Duration, Instant};
+    let mut c = client(Mode::Calendar, 1400, 840);
+    c.state.windows.launch(["Terminal".into()], false);
+    c.update();
+    c.embed(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
+    c.session.as_ref().unwrap().snapshot()?;
+    c.dom.resolve_at_time_origin();
+    // Weston compares the first click time with zero for double-click detection.
+    std::thread::sleep(Duration::from_millis(550));
+    let terminal = c.rect("#wayland-0-0");
+    let frame = c.rect(".guest");
+    let x = (terminal.x + terminal.width / 2.) as f32;
+    let y = terminal.y as f32 + 12.;
+    let mut p = Client::pointer(x, y, MouseEventButton::Main);
+    c.send(UiEventData::PointerMove(p.clone()));
+    p.buttons = MouseEventButtons::Primary;
+    c.send(UiEventData::PointerDown(p));
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while c.grab.is_none() {
+        assert!(Instant::now() < deadline, "Missing client move request");
+        std::thread::sleep(Duration::from_millis(10));
+        c.read_guest();
+    }
+    assert!(!c.session.as_ref().unwrap().grabbed());
+    c.send(UiEventData::PointerUp(Client::pointer(
+        x + 60.,
+        y + 30.,
+        MouseEventButton::Main,
+    )));
+    assert_eq!(c.rect(".guest").x, frame.x.round() + 60.);
+    assert_eq!(c.rect(".guest").y, frame.y.round() + 30.);
+    Ok(())
+}
+
+#[test]
+fn cancelled_detachment_restores_tiles_and_only_the_initiating_pointer_moves() {
+    let mut c = client(Mode::Both, 1600, 880);
+    let (x, y) = c.begin_drag("#window-files h1");
+    let mut p = Client::pointer(x - 360., y, MouseEventButton::Main);
+    p.id = BlitzPointerId::PEN;
+    c.send(UiEventData::PointerMove(p.clone()));
+    c.send(UiEventData::PointerUp(p.clone()));
+    assert!(!c.state.windows.floating());
+    assert!(c.grab.is_some());
+    p.id = BlitzPointerId::MOUSE;
+    c.send(UiEventData::PointerMove(p.clone()));
+    assert!(c.state.windows.floating());
+    assert!(c.poll(None));
+    c.send(UiEventData::PointerCancel(p));
+    assert!(!c.state.windows.floating());
+    assert!(c.grab.is_none());
+    c.drag("#window-files h1", -360., 0.);
+    assert_eq!(c.window_at(550., 270.), Some("window-files"));
+    c.click("#window-calendar [data-action=month]");
+    assert_eq!(c.state.calendar.view, View::Month);
+    assert_eq!(c.window_at(550., 270.), Some("window-calendar"));
+    c.begin_drag("#window-calendar h1");
+    c.send(UiEventData::WindowBlur);
+    assert!(c.grab.is_none());
+}
+
+#[test]
+fn cascade_can_raise_and_reopen_a_fifth_independent_window() {
+    let mut c = client(Mode::Both, 1600, 880);
+    c.state
+        .windows
+        .launch(["One".into(), "Two".into(), "Three".into()], true);
+    c.state
+        .windows
+        .float(crate::windows::Area::new(1600, 880), vec![]);
+    c.update();
+    c.dom.resolve_at_time_origin();
+    assert_eq!(c.state.windows.shown().len(), 5);
+    let last = WindowId::first(2);
+    let previous = WindowId::first(1);
+    c.click("[data-action='guest-hide:2-0']");
+    assert_eq!(c.state.windows.guest(), Some(previous));
+    c.click("[data-action='guest-show:2-0']");
+    assert_eq!(c.state.windows.guest(), Some(last));
+    c.state.guest_exited(last);
+    assert_eq!(c.state.windows.guest(), Some(previous));
+    assert!(c.state.windows.placement(Window::Native(last)).is_none());
 }

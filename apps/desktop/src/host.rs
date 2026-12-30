@@ -1,5 +1,6 @@
 //! The shell and the snapshot renderer share the parser, resources and widgets.
 mod embedded;
+mod frames;
 use crate::windows::Window;
 use embedded::Session;
 use folio_wayland::{Update, WindowId};
@@ -185,17 +186,25 @@ struct Client {
     dom: HtmlDocument,
     state: Desktop,
     previous: view::Parts,
+    grab: Option<frames::Grab>,
+    frame_dirty: bool,
+    focused: bool,
 }
 impl Client {
     fn new(mut state: Desktop, w: u32, h: u32) -> Self {
         let previous = view::parts(&mut state);
-        let dom = parse(&view::document(&previous), w, h);
-        Self {
+        let dom = parse(&view::document(&previous, ""), w, h);
+        let mut client = Self {
             session: None,
             dom,
             state,
             previous,
-        }
+            grab: None,
+            frame_dirty: false,
+            focused: true,
+        };
+        client.apply_layout();
+        client
     }
     fn embed(&mut self, argv: &[&[OsString]]) -> Result<()> {
         let wake = self.state.wake.clone();
@@ -270,13 +279,16 @@ impl Client {
         if rebuild {
             self.update();
         }
-        rebuild || repaint
+        let drag = updates
+            .drag
+            .is_some_and(|(id, press, kind)| self.client_drag(id, press, kind));
+        rebuild || repaint || drag
     }
     fn update(&mut self) -> bool {
         let parts = view::parts(&mut self.state);
         let mut changed = false;
-        for ((name, fragment), (_, old)) in parts.iter().zip(self.previous.iter()) {
-            if fragment == old {
+        for (index, (name, fragment)) in parts.iter().enumerate() {
+            if fragment == &self.previous[index].1 {
                 continue;
             }
             let id = self
@@ -291,10 +303,11 @@ impl Client {
                     .map(str::to_owned)
             });
             self.dom.mutate().set_inner_html(id, fragment);
-            if *name == "workspace"
-                && let Some(session) = &mut self.session
-            {
-                session.rebind(&mut self.dom);
+            if *name == "workspace" {
+                self.apply_layout();
+                if let Some(session) = &mut self.session {
+                    session.rebind(&mut self.dom);
+                }
             }
             if *name == "dock" {
                 attach(&mut self.dom);
@@ -315,7 +328,7 @@ impl Client {
             changed = true;
         }
         if let Some(session) = &mut self.session {
-            let target = if self.state.dialog.is_some() {
+            let target = if self.state.dialog.is_some() || !self.focused {
                 None
             } else {
                 self.state.windows.guest()
@@ -338,12 +351,35 @@ impl Document for Client {
             self.state.wake.register(w);
         }
         self.read_guest();
+        self.resize_desktop();
         self.dom.resolve_and_settle(now, waker);
         if let Some(session) = &mut self.session {
             session.sync_layout(&self.dom);
         }
     }
     fn handle_ui_event(&mut self, event: UiEvent) {
+        use blitz_traits::events::UiEventData;
+        if self.frame_event(&event.data) {
+            return;
+        }
+        match &event.data {
+            UiEventData::WindowBlur => {
+                self.focused = false;
+                if let Some(session) = &mut self.session {
+                    session.leave();
+                    session.blur();
+                }
+            }
+            UiEventData::WindowFocus => {
+                self.focused = true;
+                if self.state.dialog.is_none()
+                    && let Some(session) = &mut self.session
+                {
+                    session.focus(&mut self.dom, self.state.windows.guest());
+                }
+            }
+            _ => {}
+        }
         if self.state.dialog.is_none()
             && let Some(session) = &mut self.session
             && session.input(&mut self.dom, &event.data)
@@ -411,7 +447,8 @@ impl Document for Client {
         }
         let changed = self.dom.poll(cx);
         let guest_changed = self.read_guest();
-        (self.state.poll() && self.update()) || guest_changed || changed
+        let frame_changed = std::mem::take(&mut self.frame_dirty);
+        (self.state.poll() && self.update()) || guest_changed || changed || frame_changed
     }
 }
 pub fn launch(state: Desktop, w: u32, h: u32, argv: &[&[OsString]]) -> Result<()> {
