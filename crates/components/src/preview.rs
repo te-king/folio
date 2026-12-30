@@ -1,21 +1,31 @@
 //! The simulated desktop. A native client only receives its rectangle and
 //! an optional global Ask target. The host owns placement, focus and status.
-use crate::HitMap;
 use crate::chrome::{self, CAL, CORAL, ClientArea, FOLDER, FrameStyle, INK, Ui, WHITE};
+use crate::{AppId, Client, HitMap};
 use accesskit::NodeId;
 use folio_ui::*;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AppId {
-    Calendar,
-    Files,
+/// Start a single shared scene, even when several clients are visible.
+pub fn begin_desktop(c: &mut Canvas, screen: Rect) {
+    c.begin_frame();
+    chrome::backdrop(c, screen);
 }
 
-pub trait Client: App {
-    const ID: AppId;
-    fn paint_client(&mut self, canvas: &mut Canvas, area: ClientArea);
-    fn assistant_active(&self) -> bool;
-    fn bind_ask(&mut self, id: NodeId, bounds: Rect);
+/// The inactive client contributes only pixels. In particular it cannot take
+/// IME focus, erase a foreground dialog, or publish accessible actions.
+pub fn background(client: &mut impl Client, c: &mut Canvas, bounds: Rect) {
+    shadow(c, bounds);
+    c.decorative(|c| {
+        client.paint_client(
+            c,
+            ClientArea {
+                bounds,
+                overlays: bounds,
+                frame: FrameStyle::Floating,
+            },
+        );
+    });
+    c.fill(bounds, 16., rgba(0x777bc6, 35));
 }
 
 /// In a single-client study, the outer surface also hosts modal overlays.
@@ -36,32 +46,8 @@ pub fn draw_preview(client: &mut impl Client, c: &mut Canvas, w: f64, h: f64) {
         ((h - dock_h) * 0.08).clamp(10., 88.)
     };
     let window = Rect::new(gap, vgap, w - gap, h - dock_h - vgap);
-    c.begin_frame();
-    chrome::backdrop(c, screen);
-    foreground(client, c, window, screen, &mut HitMap::default(), false);
-}
-
-pub fn draw_window(
-    client: &mut impl Client,
-    c: &mut Canvas,
-    w: f64,
-    h: f64,
-    decorations: Decorations,
-) {
-    let bounds = rect(0., 0., w, h);
-    c.begin_frame();
-    let frame = match decorations {
-        Decorations::Client => FrameStyle::Client,
-        Decorations::System => FrameStyle::System,
-    };
-    client.paint_client(
-        c,
-        ClientArea {
-            bounds,
-            overlays: bounds,
-            frame,
-        },
-    );
+    begin_desktop(c, screen);
+    foreground(client, c, window, screen, Dock::Study);
 }
 
 fn shadow(c: &mut Canvas, window: Rect) {
@@ -69,21 +55,36 @@ fn shadow(c: &mut Canvas, window: Rect) {
     c.shadow(window + Vec2::new(0., 6.), 16., 7., rgba(0x372450, 35));
 }
 
-fn foreground<C: Client>(
+pub enum Dock<'a> {
+    /// The original illustrative icons for single-client previews.
+    Study,
+    Running {
+        apps: &'a [AppId],
+        switches: &'a mut HitMap<AppId>,
+    },
+}
+
+/// Only the foreground client gets the global Ask target.
+pub fn foreground<C: Client>(
     client: &mut C,
     c: &mut Canvas,
     bounds: Rect,
     screen: Rect,
-    hits: &mut HitMap<AppId>,
-    switching: bool,
+    tasks: Dock<'_>,
 ) {
+    let mut empty = HitMap::default();
+    let (running, hits) = match tasks {
+        Dock::Study => (None, &mut empty),
+        Dock::Running { apps, switches } => (Some(apps), switches),
+    };
+    hits.clear();
     shadow(c, bounds);
     let ask = dock(
         &mut Ui { c, hits },
         screen,
         client.assistant_active(),
         C::ID,
-        switching,
+        running,
     );
     client.paint_client(
         c,
@@ -105,7 +106,7 @@ fn dock(
     s: Rect,
     active: bool,
     current: AppId,
-    switching: bool,
+    running: Option<&[AppId]>,
 ) -> (NodeId, Rect) {
     let w = (s.width() - 22.).min(720.);
     let small = w < 610.;
@@ -157,18 +158,28 @@ fn dock(
     for xx in [ask.x1, end] {
         u.c.fill(rect(xx, y - 12., 1., 24.), 0., rgba(INK, 65))
     }
-    let icons = [
-        (FOLDER, Some((AppId::Files, "Show Files"))),
+    let files = (FOLDER, Some((AppId::Files, "Show Files")));
+    let calendar = (CAL, Some((AppId::Calendar, "Show Calendar")));
+    let study = [
+        files,
         (
             "M22 12A10 10 0 1 0 2 12A10 10 0 1 0 22 12M2 12H22M12 2Q3 12 12 22Q21 12 12 2",
             None,
         ),
         ("M4 3H20V16L15 21H4ZM15 21V16H20M8 8H16M8 12H12", None),
-        (CAL, Some((AppId::Calendar, "Show Calendar"))),
+        calendar,
         ("M4 5L11 12L4 19M13 19H21", None),
     ];
-    for (i, (path, app)) in icons.into_iter().enumerate() {
-        let px = ask.x1 + (end - ask.x1) * (i + 1) as f64 / 6.;
+    let count = running.map_or(study.len(), <[AppId]>::len);
+    for i in 0..count {
+        let (path, app) = match running {
+            Some(apps) => match apps[i] {
+                AppId::Files => files,
+                AppId::Calendar => calendar,
+            },
+            None => study[i],
+        };
+        let px = ask.x1 + (end - ask.x1) * (i + 1) as f64 / (count + 1) as f64;
         u.c.icon(
             path,
             Point::new(px, y),
@@ -176,8 +187,8 @@ fn dock(
             rgb(INK),
         );
         let Some((id, label)) = app else { continue };
-        if switching {
-            let size = if small { 24. } else { 44. };
+        if running.is_some() {
+            let size = if small { 40. } else { 58. };
             u.button(rect(px - size / 2., r.y0, size, r.height()), label, id);
         }
         if id == current {

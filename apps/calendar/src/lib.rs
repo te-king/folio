@@ -4,10 +4,10 @@ mod sheet;
 mod view;
 use anyhow::Result;
 use folio_components::{
-    HitMap, InputScope, Launch, Preset, Route,
+    AppId, Client, HitMap, InputScope, Launch, Preset, Route,
     agent::{Assistant, Reply},
     chrome::ClientArea,
-    preview::{self, AppId, Client},
+    draw_window,
 };
 use folio_ui::{App, Canvas, Command, Edit, Input, Key, NamedKey, TextEditor};
 use jiff::ZonedDateTime;
@@ -445,7 +445,7 @@ impl App for CalendarApp {
         }
     }
     fn draw(&mut self, canvas: &mut Canvas, w: f64, h: f64) {
-        preview::draw_window(self, canvas, w, h, folio_ui::Decorations::Client)
+        draw_window(self, canvas, w, h, folio_ui::Decorations::Client)
     }
 }
 

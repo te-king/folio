@@ -1,5 +1,5 @@
 #!/bin/sh
-# Call from the workspace root after a release build of both apps.
+# Call from the workspace root after a release build of the workspace.
 set -eu
 # Multiple software rasterizer workers can vary edge coverage by a few
 # pixels. Use a single Mesa worker for byte comparisons unless overridden.
@@ -43,6 +43,10 @@ check_forms() {
 }
 bin=target/release/folio-calendar
 calendar calendar
+calendar calendar-window --window
+calendar calendar-system --window --system-decorations
+distinct calendar calendar-window
+distinct calendar-window calendar-system
 calendar focus --focus
 calendar compact --focus --compact
 # A preset may be dropped, re-applied and edited by file patches.
@@ -65,6 +69,8 @@ echo "Calendar restored the base render exactly."
 
 bin=target/release/folio-files
 render files
+render files-window --window
+distinct files files-window
 render files-images --images
 render files-refine --form
 render files-refine-narrow --form --size 390x844
@@ -84,3 +90,12 @@ distinct files files-list
 distinct files files-quick
 distinct files-disk files-empty
 echo "Files restored the base render exactly."
+
+bin=target/release/folio-preview
+render desktop
+render desktop-files --active files
+render desktop-narrow --size 390x844
+render desktop-files-narrow --active files --size 390x844
+distinct desktop desktop-files
+distinct desktop-narrow desktop-files-narrow
+echo "The shared dock renders both focus states at both widths."

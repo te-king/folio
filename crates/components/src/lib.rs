@@ -7,7 +7,9 @@ pub use folio_runtime::{
 pub use interface::Interface;
 pub mod agent;
 pub mod chrome;
+mod client;
 mod launch;
+pub use client::{AppId, Client, draw_window};
 pub mod preview;
 pub use launch::{Launch, Preset, parse_size};
 mod forms;

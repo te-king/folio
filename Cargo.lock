@@ -1097,6 +1097,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "folio-preview"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "clap",
+ "folio-calendar",
+ "folio-components",
+ "folio-files",
+ "folio-ui",
+]
+
+[[package]]
 name = "folio-runtime"
 version = "0.1.0"
 dependencies = [

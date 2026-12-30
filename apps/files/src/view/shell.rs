@@ -166,7 +166,7 @@ pub(super) fn sidebar(u: &mut Ui, frame: &Frame, d: &Browser, places: &[Place], 
         u.c.fill(b, 9., rgba(WHITE, 44))
     }
     if frame.compact {
-        u.icon("Ask Folio", b, SPARK, 19., WHITE, Action::Ask)
+        u.icon("Ask Folio about files", b, SPARK, 19., WHITE, Action::Ask)
     } else {
         u.c.icon(SPARK, Point::new(b.x0 + 20., b.center().y), 19., rgb(WHITE));
         u.text(
@@ -176,6 +176,6 @@ pub(super) fn sidebar(u: &mut Ui, frame: &Frame, d: &Browser, places: &[Place], 
             false,
             WHITE,
         );
-        u.button(b, "Ask Folio", Action::Ask)
+        u.button(b, "Ask Folio about files", Action::Ask)
     }
 }

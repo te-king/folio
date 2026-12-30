@@ -54,6 +54,22 @@ pub enum Command<M> {
     Task(Box<dyn FnOnce() -> M + Send>),
 }
 impl<M> Command<M> {
+    /// Tag a task result with the client that requested it. The active
+    /// client may have changed by the time the event loop delivers it.
+    pub fn map<N>(self, tag: impl FnOnce(M) -> N + Send + 'static) -> Command<N>
+    where
+        M: 'static,
+    {
+        match self {
+            Self::Ignore => Command::Ignore,
+            Self::Redraw => Command::Redraw,
+            Self::Minimize => Command::Minimize,
+            Self::Maximize => Command::Maximize,
+            Self::Close => Command::Close,
+            Self::Drag => Command::Drag,
+            Self::Task(work) => Command::Task(Box::new(move || tag(work()))),
+        }
+    }
     pub fn requests_redraw(&self) -> bool {
         matches!(self, Self::Redraw | Self::Task(_))
     }

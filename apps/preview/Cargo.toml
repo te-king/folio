@@ -1,0 +1,14 @@
+[package]
+name = "folio-preview"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+folio-ui.workspace = true
+folio-components.workspace = true
+folio-calendar = { path = "../calendar" }
+folio-files = { path = "../files" }

@@ -60,6 +60,9 @@ impl<A> HitMap<A> {
     pub(crate) fn item(&self, action: &A) -> Option<ItemId> {
         (self.item)(action)
     }
+    pub fn is_empty(&self) -> bool {
+        self.hits.is_empty()
+    }
     pub fn clear(&mut self) {
         self.hits.clear();
         self.nodes.clear();
@@ -83,6 +86,22 @@ impl<A> HitMap<A> {
 }
 
 impl<A: Copy> HitMap<A> {
+    /// Resolve a host control without handing focus or text input to it.
+    pub fn activation(&self, event: &Input) -> Option<A> {
+        match event {
+            Input::Click(p) | Input::Touch(p) => self
+                .iter()
+                .rev()
+                .find(|(r, _)| r.contains(*p))
+                .map(|(_, action)| *action),
+            Input::Access(request) if request.action == Action::Click => self
+                .nodes
+                .get(&request.target_node)
+                .map(|&slot| self.hits[slot].1),
+            _ => None,
+        }
+    }
+
     pub fn route<S: Schema>(
         &self,
         ui: &mut Interface<S>,
@@ -91,23 +110,17 @@ impl<A: Copy> HitMap<A> {
     ) -> Route<A, S::Intent> {
         use InputScope::*;
         let modal = matches!(scope, Modal(_));
+        if let Some(action) = self.activation(&event) {
+            return Route::Action(action);
+        }
         match event {
-            Input::Click(p) | Input::Touch(p) => {
-                match self.iter().rev().find(|(r, _)| r.contains(p)) {
-                    Some((_, action)) => Route::Action(*action),
-                    None if self.hits.is_empty() => Route::Ignore,
-                    None => {
-                        ui.forms.blur();
-                        Route::Redraw
-                    }
-                }
+            Input::Click(_) | Input::Touch(_) if self.hits.is_empty() => Route::Ignore,
+            Input::Click(_) | Input::Touch(_) => {
+                ui.forms.blur();
+                Route::Redraw
             }
             Input::Access(request) => {
-                if request.action == Action::Click
-                    && let Some(&slot) = self.nodes.get(&request.target_node)
-                {
-                    Route::Action(self.hits[slot].1)
-                } else if !modal && let Some(target) = ui.form_target(request.target_node) {
+                if !modal && let Some(target) = ui.form_target(request.target_node) {
                     Route::Form(ui.form_access(target, &request))
                 } else if let Some(edit) = scope.editor().and_then(|e| e.access_edit(&request)) {
                     Route::NativeEdit(edit)

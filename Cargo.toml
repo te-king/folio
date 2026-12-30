@@ -4,6 +4,7 @@ members = [
     "crates/fis", "crates/runtime", "crates/ui", "crates/components",
     "apps/calendar", "apps/calendar/profile",
     "apps/files", "apps/files/profile",
+    "apps/preview",
 ]
 
 [workspace.package]

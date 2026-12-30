@@ -1,5 +1,5 @@
 //! Shared desktop launch options and FIS transport for native apps.
-use crate::preview::{Client, draw_preview, draw_window};
+use crate::{Client, draw_window, preview::draw_preview};
 use anyhow::{Context, Result};
 use clap::{Arg, ArgAction, ArgMatches, Args, Command, FromArgMatches, Parser};
 use folio_ui::{App, Canvas, Command as Response, Decorations, Input};

@@ -162,6 +162,15 @@ impl Canvas {
             self.ime = (visible.area() > 0.).then_some((visible, caret.intersect(visible)));
         }
     }
+    /// Render background content into this scene while keeping its controls,
+    /// native node IDs and input method separate from the active surface.
+    pub fn decorative(&mut self, draw: impl FnOnce(&mut Canvas)) {
+        let access = std::mem::take(&mut self.access);
+        let ime = self.ime.take();
+        draw(self);
+        self.access = access;
+        self.ime = ime;
+    }
     pub fn begin_frame(&mut self) {
         self.access.previous = std::mem::take(&mut self.access.current);
         self.clear_access();

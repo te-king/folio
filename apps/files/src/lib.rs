@@ -7,11 +7,11 @@ mod view;
 
 use anyhow::Result;
 use folio_components::{
-    HitMap, InputScope, Launch, Preset, Route,
+    AppId, Client, HitMap, InputScope, Launch, Preset, Route,
     agent::{Assistant, Reply},
     chrome::ClientArea,
     chrome::WindowAction,
-    preview::{self, AppId, Client},
+    draw_window,
 };
 use folio_ui::{App, Canvas, Command, Edit, Input, Key, NamedKey, Rect, TextEditor};
 use model::{Browser, EntryId, Location, Travel};
@@ -520,7 +520,7 @@ impl App for Files {
         self.previews.start(self.data.source.clone(), redraw)
     }
     fn draw(&mut self, c: &mut Canvas, w: f64, h: f64) {
-        preview::draw_window(self, c, w, h, folio_ui::Decorations::Client)
+        draw_window(self, c, w, h, folio_ui::Decorations::Client)
     }
     fn input(&mut self, event: Input) -> Command<Message> {
         let patch = matches!(event, Input::Patch(_)) && matches!(self.overlay, Overlay::None);
