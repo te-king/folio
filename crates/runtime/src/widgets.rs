@@ -102,20 +102,20 @@ pub enum Type<'a> {
 #[derive(Default)]
 pub struct Fields<'a>(BTreeMap<&'a str, &'a Field>);
 impl Fields<'_> {
-    pub fn check(&self, required: &[(&str, Type)], optional: &[(&str, Type)]) -> Result<()> {
-        for (name, _) in required {
+    pub(crate) fn check(&self, signature: &[crate::FieldSpec]) -> Result<()> {
+        for spec in signature.iter().filter(|s| !s.optional) {
+            let name = spec.name;
             ensure!(
                 self.0.contains_key(name),
-                SchemaError::MissingField((*name).into())
+                SchemaError::MissingField(name.into())
             )
         }
         for (&name, field) in &self.0 {
-            let &(_, ty) = required
+            let spec = signature
                 .iter()
-                .chain(optional)
-                .find(|(k, _)| *k == name)
+                .find(|s| s.name == name)
                 .ok_or_else(|| SchemaError::UnexpectedField(name.into()))?;
-            match (field, ty) {
+            match (field, spec.kind) {
                 (Field::Input { .. }, Type::Text) | (Field::Toggle(_), Type::Toggle) => {}
                 (Field::Choice(options), Type::Choice(allowed))
                     if options.iter().all(|k| allowed.contains(&k.as_str())) => {}
@@ -151,7 +151,7 @@ fn gap(n: &Node) -> Result<u32> {
 }
 fn feed<S: Schema>(s: &str) -> Result<S::Feed> {
     if s == "items" {
-        Ok(S::ITEMS)
+        Ok(S::CAPABILITIES.items)
     } else {
         S::feed(s)
     }
@@ -198,6 +198,8 @@ impl<F: Copy, I: Copy> Panel<F, I> {
     pub fn control(&self, id: &str) -> Option<usize> {
         self.controls.iter().position(|c| c.key.id == id)
     }
+}
+impl<F: Copy + 'static, I: Copy + 'static> Panel<F, I> {
     pub(crate) fn compile<S: Schema<Feed = F, Intent = I>>(tree: &Tree, p: &Node) -> Result<Self>
     where
         F: Eq,
@@ -228,6 +230,13 @@ impl<F: Copy, I: Copy> Panel<F, I> {
         );
         let mut nodes = vec![];
         for n in tree.children(&parent.id) {
+            ensure!(
+                S::CAPABILITIES.components.contains(&n.kind.as_str()),
+                SchemaError::Unsupported {
+                    node: n.id.clone(),
+                    kind: n.kind.clone()
+                }
+            );
             let leaf = || {
                 ensure!(
                     tree.children(&n.id).next().is_none(),
@@ -289,7 +298,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                     self.forms.push(Form {
                         key: Identity::from(n),
                         name: name(n, "submit")?.to_owned(),
-                        submit: S::intent(name(n, "submit")?, Some(&fields))?,
+                        submit: S::CAPABILITIES.intent(name(n, "submit")?, Some(&fields))?,
                     });
                     Widget::Group {
                         row: false,
@@ -346,7 +355,7 @@ impl<F: Copy, I: Copy> Panel<F, I> {
                                 "submit" if form.is_some() => Action::Submit,
                                 "reset" if form.is_some() => Action::Reset,
                                 "submit" | "reset" => bail!("form action outside form"),
-                                a => Action::Invoke(S::intent(a, None)?),
+                                a => Action::Invoke(S::CAPABILITIES.intent(a, None)?),
                             };
                             Kind::Button {
                                 action,

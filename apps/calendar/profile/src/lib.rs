@@ -1,7 +1,7 @@
 //! Calendar registers its own actions, bindings and primary content.
 use anyhow::{Result, bail, ensure};
 use folio_fis::Node;
-use folio_runtime::{Fields, Type};
+use folio_runtime::{ActionSpec, Capabilities, FeedSpec, FieldSpec, PANEL_COMPONENTS, Type};
 use folio_runtime::{Schema, expect_binding, names, properties};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,33 +60,84 @@ pub struct Grid {
 impl Schema for CalendarSchema {
     type Tool = Tool;
     type Intent = Intent;
-    fn intent(name: &str, fields: Option<&Fields>) -> Result<Intent> {
-        Ok(match (name, fields) {
-            ("clearFilter", None) => Intent::Clear,
-            ("today", None) => Intent::Today,
-            ("filter", Some(form)) => {
-                form.check(&[("query", Type::Text)], &[])?;
-                Intent::Filter
-            }
-            ("draft", Some(form)) => {
-                form.check(
-                    &[("title", Type::Text)],
-                    &[
-                        ("group", Type::Choice(&["work", "personal", "studio"])),
-                        ("long", Type::Toggle),
-                    ],
-                )?;
-                Intent::Draft
-            }
-
-            _ => bail!("unsupported action or form binding: {name}"),
-        })
-    }
     type Feed = Feed;
     type Sidebar = Vec<View>;
     type Body = Grid;
     const CHROME_LAYERS: &'static [&'static str] = &["compact", "focus", "plan", "agenda"];
-    const ITEMS: Feed = Feed::Events;
+    const CAPABILITIES: &'static Capabilities<Feed, Intent> = &Capabilities {
+        app: "Calendar",
+        restrictions: "No event details, saving or modifying events. Drafts require review.",
+        components: PANEL_COMPONENTS,
+        items: Feed::Events,
+        feeds: &[
+            FeedSpec {
+                name: "gaps",
+                label: "Free two-hour blocks",
+                feed: Feed::Gaps,
+                highlight: true,
+            },
+            FeedSpec {
+                name: "visibleEvents",
+                label: "Scheduled events",
+                feed: Feed::Events,
+                highlight: false,
+            },
+        ],
+        actions: &[
+            ActionSpec {
+                name: "clearFilter",
+                label: "Clear filter",
+                intent: Intent::Clear,
+                fields: None,
+            },
+            ActionSpec {
+                name: "today",
+                label: "Go to today",
+                intent: Intent::Today,
+                fields: None,
+            },
+            ActionSpec {
+                name: "filter",
+                label: "Search",
+                intent: Intent::Filter,
+                fields: Some(&[FieldSpec {
+                    name: "query",
+                    label: "Query",
+                    kind: Type::Text,
+                    optional: false,
+                    require_value: false,
+                }]),
+            },
+            ActionSpec {
+                name: "draft",
+                label: "Review",
+                intent: Intent::Draft,
+                fields: Some(&[
+                    FieldSpec {
+                        name: "title",
+                        label: "Event title",
+                        kind: Type::Text,
+                        optional: false,
+                        require_value: true,
+                    },
+                    FieldSpec {
+                        name: "group",
+                        label: "Calendar",
+                        kind: Type::Choice(&["work", "personal", "studio"]),
+                        optional: true,
+                        require_value: false,
+                    },
+                    FieldSpec {
+                        name: "long",
+                        label: "Two hours",
+                        kind: Type::Toggle,
+                        optional: true,
+                        require_value: false,
+                    },
+                ]),
+            },
+        ],
+    };
     const NAVIGATION: &'static str = "date";
     const CONTENT: &'static str = "calendar";
     fn tool(name: &str) -> Result<Tool> {
@@ -119,16 +170,9 @@ impl Schema for CalendarSchema {
         expect_binding(grid, "view", "view")?;
         let highlight = grid.props.contains_key("highlight");
         if highlight {
-            expect_binding(grid, "highlight", "gaps")?;
+            Self::CAPABILITIES.highlight(folio_runtime::binding(grid, "highlight")?)?;
         }
         Ok(Grid { highlight })
-    }
-    fn feed(name: &str) -> Result<Feed> {
-        match name {
-            "gaps" => Ok(Feed::Gaps),
-            "visibleEvents" => Ok(Feed::Events),
-            _ => bail!("unsupported feed {name}"),
-        }
     }
 }
 
@@ -189,6 +233,29 @@ mod tests {
             .next
             .layout;
         assert_eq!(layout.panel.unwrap().forms[0].submit, Intent::Draft);
+        Ok(())
+    }
+
+    #[test]
+    fn catalog_checks_the_same_bindings_as_the_builtin_layers() -> Result<()> {
+        let base = Runtime::<CalendarSchema>::new(BASE)?;
+        let caps = CalendarSchema::CAPABILITIES;
+        assert_eq!(caps.binding("visibleEvents")?.feed, caps.items);
+        for source in [FOCUS, AGENDA, FORM] {
+            base.with_patches(&[source])?;
+        }
+        for bad in [
+            FORM.replace(
+                "options: [work, personal, studio]",
+                "options: [work, unknown]",
+            ),
+            FORM.replace("name: title;", "name: other;"),
+            FORM.replace("submit: draft;", "submit: clearFilter;"),
+            FORM.replace("name: group;", "name: title;"),
+            FOCUS.replace("highlight: $gaps", "highlight: $visibleEvents"),
+        ] {
+            assert!(base.with_patches(&[&bad]).is_err(), "{bad}");
+        }
         Ok(())
     }
 

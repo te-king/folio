@@ -1,5 +1,5 @@
 //! Desktop collection profile for applications with a primary view and optional panel.
-use crate::{Fields, Panel};
+use crate::{Capabilities, HIGHLIGHT_TARGET, MAX_LABEL, PANEL_PARENT, Panel};
 use anyhow::{Context, Result, bail, ensure};
 use folio_fis::{Node, Tree, Value};
 
@@ -43,21 +43,21 @@ impl SchemaError {
 /// Each app specifies its own vocabulary and allowed actions.
 pub trait Schema: Sized {
     type Tool;
-    type Intent: Copy + Eq;
-    fn intent(name: &str, form: Option<&Fields>) -> Result<Self::Intent>;
+    type Intent: Copy + Eq + 'static;
+    const CAPABILITIES: &'static Capabilities<Self::Feed, Self::Intent>;
     type Sidebar;
     type Body;
-    type Feed: Copy + Eq;
+    type Feed: Copy + Eq + 'static;
     /// Presence of these layers also changes host controls outside the sheet.
     const CHROME_LAYERS: &'static [&'static str] = &[];
-    /// A desktop collection exposes its current visible items as $items.
-    const ITEMS: Self::Feed;
     const NAVIGATION: &'static str;
     const CONTENT: &'static str;
     fn tool(name: &str) -> Result<Self::Tool>;
     fn sidebar(node: &Node) -> Result<Self::Sidebar>;
     fn body(node: &Node) -> Result<Self::Body>;
-    fn feed(name: &str) -> Result<Self::Feed>;
+    fn feed(name: &str) -> Result<Self::Feed> {
+        Ok(Self::CAPABILITIES.binding(name)?.feed)
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -135,8 +135,8 @@ pub(crate) fn label(n: &Node, k: &str) -> Result<String> {
         bail!(SchemaError::invalid(n, k, "text"))
     };
     ensure!(
-        !s.trim().is_empty() && s.chars().count() <= 48,
-        SchemaError::invalid(n, k, "1 to 48 characters")
+        !s.trim().is_empty() && s.chars().count() <= MAX_LABEL,
+        SchemaError::invalid(n, k, format!("1 to {MAX_LABEL} characters"))
     );
     Ok(s.clone())
 }
@@ -182,7 +182,7 @@ pub(crate) fn compile<S: Schema>(tree: &Tree) -> Result<Layout<S>> {
     let nav = single(window, "sidebar")?;
     children(nav, &[])?;
     let row = single(window, "row")?;
-    ensure!(row.id == "workspace", "expected row#workspace");
+    ensure!(row.id == PANEL_PARENT, "expected row#workspace");
     properties(row, &["surface"], &[])?;
     ensure!(
         row.props["surface"] == Value::Name("paper".into()),
@@ -190,7 +190,7 @@ pub(crate) fn compile<S: Schema>(tree: &Tree) -> Result<Layout<S>> {
     );
     children(row, &[S::CONTENT, "panel"])?;
     let body = single(row, S::CONTENT)?;
-    ensure!(body.id == "grid", "expected {}#grid", S::CONTENT);
+    ensure!(body.id == HIGHLIGHT_TARGET, "expected {}#grid", S::CONTENT);
     children(body, &[])?;
     let mut panel = None;
     for p in tree.children(&row.id).filter(|n| n.kind == "panel") {

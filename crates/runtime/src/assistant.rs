@@ -1,6 +1,9 @@
 //! The model can describe a single panel. Only a host can publish a
 //! validated proposal, start a new task or authorize discarding local work.
-use crate::{Layout, Runtime, Schema, Transition, schema, widgets::*};
+use crate::{
+    HIGHLIGHT_TARGET, Layout, PANEL_COMPONENTS, PANEL_ID, PANEL_PARENT, Runtime, Schema,
+    Transition, schema, widgets::*,
+};
 use anyhow::{Result, bail, ensure};
 use folio_fis::{Patch, Rule, parse};
 use std::collections::BTreeSet;
@@ -20,13 +23,15 @@ pub fn validate_scope(source: &str) -> Result<Patch> {
             for op in ops {
                 match op {
                     Rule::Set(id, props)
-                        if id == "grid" && props.len() == 1 && props.contains_key("highlight") => {}
+                        if id == HIGHLIGHT_TARGET
+                            && props.len() == 1
+                            && props.contains_key("highlight") => {}
                     Rule::Create {
                         kind,
                         id,
                         parent: Some(p),
                         ..
-                    } if kind == "panel" && p == "workspace" && id == "info" => {
+                    } if kind == "panel" && p == PANEL_PARENT && id == PANEL_ID => {
                         ensure!(subtree.insert(id), "duplicate panel");
                     }
                     Rule::Create {
@@ -34,21 +39,7 @@ pub fn validate_scope(source: &str) -> Result<Patch> {
                         id,
                         parent: Some(p),
                         ..
-                    } if subtree.contains(p)
-                        && matches!(
-                            kind.as_str(),
-                            "row"
-                                | "column"
-                                | "form"
-                                | "input"
-                                | "toggle"
-                                | "choice"
-                                | "text"
-                                | "metric"
-                                | "list"
-                                | "button"
-                        ) =>
-                    {
+                    } if subtree.contains(p) && PANEL_COMPONENTS.contains(&kind.as_str()) => {
                         ensure!(subtree.insert(id), "duplicate panel child");
                     }
                     _ => bail!("Model output outside the panel scope"),

@@ -1,7 +1,7 @@
 //! Only these display bindings are available to a Files layer.
 use anyhow::{Result, bail};
 use folio_fis::Node;
-use folio_runtime::{Fields, Type};
+use folio_runtime::{ActionSpec, Capabilities, FeedSpec, FieldSpec, PANEL_COMPONENTS, Type};
 use folio_runtime::{Schema, binding, expect_binding, names, properties};
 
 pub const FORM: &str = include_str!("../../fis/refine.fis");
@@ -64,28 +64,83 @@ pub struct FilesSchema;
 impl Schema for FilesSchema {
     type Tool = Tool;
     type Intent = Intent;
-    fn intent(name: &str, fields: Option<&Fields>) -> Result<Intent> {
-        Ok(match (name, fields) {
-            ("clearFilter", None) => Intent::Clear,
-
-            ("grid", None) => Intent::View(View::Grid),
-            ("list", None) => Intent::View(View::List),
-            ("filter", Some(form)) => {
-                form.check(
-                    &[("query", Type::Text)],
-                    &[("view", Type::Choice(&["grid", "list"]))],
-                )?;
-                Intent::Filter
-            }
-
-            _ => bail!("unsupported action or form binding: {name}"),
-        })
-    }
     type Sidebar = Vec<Place>;
     type Body = Option<Feed>;
     type Feed = Feed;
     const CHROME_LAYERS: &'static [&'static str] = &["compact", "images", "refine", "largest"];
-    const ITEMS: Feed = Feed::Entries;
+    const CAPABILITIES: &'static Capabilities<Feed, Intent> = &Capabilities {
+        app: "Files",
+        restrictions: "Current filtered folder only. No file contents, names, navigation or file operations.",
+        components: PANEL_COMPONENTS,
+        items: Feed::Entries,
+        feeds: &[
+            FeedSpec {
+                name: "images",
+                label: "Images (JPEG or PNG)",
+                feed: Feed::Images,
+                highlight: true,
+            },
+            FeedSpec {
+                name: "folders",
+                label: "Subfolders",
+                feed: Feed::Folders,
+                highlight: true,
+            },
+            FeedSpec {
+                name: "entries",
+                label: "All visible items",
+                feed: Feed::Entries,
+                highlight: false,
+            },
+            FeedSpec {
+                name: "largest",
+                label: "Largest files by size",
+                feed: Feed::Largest,
+                highlight: false,
+            },
+        ],
+        actions: &[
+            ActionSpec {
+                name: "clearFilter",
+                label: "Clear filter",
+                intent: Intent::Clear,
+                fields: None,
+            },
+            ActionSpec {
+                name: "grid",
+                label: "Grid view",
+                intent: Intent::View(View::Grid),
+                fields: None,
+            },
+            ActionSpec {
+                name: "list",
+                label: "List view",
+                intent: Intent::View(View::List),
+                fields: None,
+            },
+            ActionSpec {
+                name: "filter",
+                label: "Search",
+                intent: Intent::Filter,
+                fields: Some(&[
+                    FieldSpec {
+                        name: "query",
+                        label: "Query",
+                        kind: Type::Text,
+                        optional: false,
+                        require_value: false,
+                    },
+                    FieldSpec {
+                        name: "view",
+                        label: "Display as",
+                        kind: Type::Choice(&["grid", "list"]),
+                        optional: true,
+                        require_value: false,
+                    },
+                ]),
+            },
+        ],
+    };
     const NAVIGATION: &'static str = "path";
     const CONTENT: &'static str = "collection";
     fn tool(name: &str) -> Result<Tool> {
@@ -118,19 +173,9 @@ impl Schema for FilesSchema {
         if !n.props.contains_key("highlight") {
             return Ok(None);
         }
-        match Self::feed(binding(n, "highlight")?)? {
-            f @ (Feed::Images | Feed::Folders) => Ok(Some(f)),
-            _ => bail!("only images or folders can be highlighted"),
-        }
-    }
-    fn feed(name: &str) -> Result<Feed> {
-        Ok(match name {
-            "images" => Feed::Images,
-            "entries" => Feed::Entries,
-            "folders" => Feed::Folders,
-            "largest" => Feed::Largest,
-            _ => bail!("unknown Files feed {name}"),
-        })
+        Ok(Some(
+            Self::CAPABILITIES.highlight(binding(n, "highlight")?)?,
+        ))
     }
 }
 
@@ -139,6 +184,26 @@ mod tests {
     use super::*;
     use folio_runtime::{Runtime, assistant::Change};
     const SEARCH: &str = include_str!("../../../../examples/assistant-search.fis");
+
+    #[test]
+    fn catalog_checks_the_same_bindings_as_the_builtin_layers() -> Result<()> {
+        let base = Runtime::<FilesSchema>::new(BASE)?;
+        let caps = FilesSchema::CAPABILITIES;
+        assert_eq!(caps.binding("entries")?.feed, caps.items);
+        for source in [IMAGES, LARGEST, FORM] {
+            base.with_patches(&[source])?;
+        }
+        for bad in [
+            FORM.replace("options: [grid, list]", "options: [grid, unknown]"),
+            FORM.replace("name: query;", "name: other;"),
+            FORM.replace("submit: filter;", "submit: clearFilter;"),
+            FORM.replace("name: view;", "name: query;"),
+            IMAGES.replace("highlight: $images", "highlight: $entries"),
+        ] {
+            assert!(base.with_patches(&[&bad]).is_err(), "{bad}");
+        }
+        Ok(())
+    }
 
     #[test]
     fn desktop_profile_requires_its_extension_targets() -> Result<()> {

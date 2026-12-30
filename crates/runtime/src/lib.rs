@@ -1,6 +1,8 @@
 //! Headless validation and immutable snapshots of a host-defined FIS profile.
 //! A host publishes a candidate only after its own policies have passed.
 pub mod assistant;
+mod capabilities;
+pub use capabilities::*;
 mod schema;
 pub use schema::*;
 pub mod widgets;
