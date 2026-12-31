@@ -57,7 +57,7 @@ fn assert_guest_render(c: &Client, pixels: Vec<u8>, width: u32, height: u32) {
 
 #[test]
 #[ignore = "requires GTK3 and PyGObject"]
-fn interaction_manual_refresh_protects_drafts_on_desktop_and_phone() -> Result<()> {
+fn interaction_panel_changes_protect_drafts_on_desktop_and_phone() -> Result<()> {
     let mut c = inspect_client("examples/print-studio", &[], "app")?;
     let owner = App::Guest(FIRST);
     let surface = c.dom.get_element_by_id("wayland-0-0").unwrap();
@@ -73,7 +73,7 @@ fn interaction_manual_refresh_protects_drafts_on_desktop_and_phone() -> Result<(
     let draft = proposed(&c);
     c.click(".ask");
     c.click(".modal [data-action=inspect]");
-    assert!(matches!(c.state.dialog, Some(Dialog::InspectReview(_))));
+    assert!(matches!(c.state.dialog, Some(Dialog::PanelReview(_))));
     let modal = c.dom.query_selector(".modal").unwrap().unwrap();
     let text = c.dom.get_node(modal).unwrap().text_content();
     assert!(text.contains("copies, duplex, sections"), "{text}");
@@ -86,7 +86,7 @@ fn interaction_manual_refresh_protects_drafts_on_desktop_and_phone() -> Result<(
         c.resize_desktop();
         let pixels = render(&mut c.dom, width, height);
         let impact = c.rect(".draft-impact");
-        for action in ["cancel", "confirm-inspect"] {
+        for action in ["cancel", "confirm-panel"] {
             let button = c.rect(&format!(".replace-actions [data-action={action}]"));
             assert!(button.width > 0. && button.x >= 0. && button.x + button.width <= width as f64);
             assert!(
@@ -102,6 +102,21 @@ fn interaction_manual_refresh_protects_drafts_on_desktop_and_phone() -> Result<(
     c.enter();
     assert!(c.state.dialog.is_none());
     assert_eq!(proposed(&c), draft);
+
+    c.click("[data-action=dismiss]");
+    c.enter();
+    assert!(c.state.dialog.is_none());
+    assert_eq!(proposed(&c), draft);
+
+    c.click(".ask");
+    c.click(".modal [data-action=print-estimate]");
+    let modal = c.dom.query_selector(".modal").unwrap().unwrap();
+    let text = c.dom.get_node(modal).unwrap().text_content();
+    assert!(text.contains("give up access") && text.contains("copies, duplex, sections"));
+    assert!(!text.contains("13") && !text.contains("pages"));
+    c.click(".modal [data-action=confirm-panel]");
+    assert!(c.state.binding(owner).is_none());
+    assert_eq!(c.state.layer(owner).unwrap().values.get("copies"), Some(4));
     assert_eq!(c.dom.get_element_by_id("wayland-0-0"), Some(surface));
     Ok(())
 }
@@ -125,8 +140,8 @@ fn exercise(program: &str, plugin: &str, key: &str, initial: i64) -> Result<()> 
     assert!(c.state.command(owner, "confirm-change", "").is_err());
     // A new read must still observe the original app state.
     c.click("[data-action=inspect]");
-    assert!(matches!(c.state.dialog, Some(Dialog::InspectReview(_))));
-    c.click("[data-action=confirm-inspect]");
+    assert!(matches!(c.state.dialog, Some(Dialog::PanelReview(_))));
+    c.click("[data-action=confirm-panel]");
     wait_for_provider(&mut c);
     assert_eq!(value(&c), initial);
     c.click(&format!("[data-action='increase:{key}']"));
@@ -387,7 +402,7 @@ fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
     }
     c.click("[data-action=cancel]");
     c.click("[data-action=inspect]");
-    c.click("[data-action=confirm-inspect]");
+    c.click("[data-action=confirm-panel]");
     wait_for_provider(&mut c);
     assert!(
         c.state.binding(app).unwrap().snapshot.collections[1]

@@ -3,8 +3,7 @@
 use super::*;
 use folio_html::{Block, Values};
 
-/// Both model edits and fresh inspections can replace a panel. Pin the
-/// review to its owner and the host request that granted the controls.
+/// Pin any review to its owner and the host request that granted the controls.
 #[derive(Clone, Copy)]
 pub(super) struct ReviewTarget {
     pub(super) owner: App,
@@ -37,6 +36,38 @@ pub struct Replacement {
     numbers: Values,
 }
 
+/// Host commands only need consent for a loss. A model suggestion always
+/// gets the full layout review, even when it preserves every edit.
+pub enum PanelChange {
+    Inspect(DraftChanges),
+    Dismiss(DraftChanges),
+    Preset(Replacement),
+}
+
+impl PanelChange {
+    pub fn drafts(&self) -> &DraftChanges {
+        match self {
+            Self::Inspect(drafts) | Self::Dismiss(drafts) => drafts,
+            Self::Preset(change) => &change.drafts,
+        }
+    }
+}
+
+pub struct PanelReview {
+    target: ReviewTarget,
+    pub change: PanelChange,
+}
+
+impl PanelReview {
+    pub(super) fn needs_provider(&self) -> bool {
+        self.target.inspection.is_some() || matches!(self.change, PanelChange::Inspect(_))
+    }
+
+    pub fn releases_access(&self) -> bool {
+        self.target.inspection.is_some() && !matches!(self.change, PanelChange::Inspect(_))
+    }
+}
+
 #[derive(Default)]
 pub struct DraftChanges {
     pub kept: Vec<String>,
@@ -48,11 +79,14 @@ pub struct DraftChanges {
 
 impl DraftChanges {
     pub fn is_empty(&self) -> bool {
-        self.kept.is_empty()
-            && self.discarded.is_empty()
-            && self.reset.is_empty()
-            && !self.clears_exclusions
-            && !self.clears_undo
+        self.kept.is_empty() && !self.has_loss()
+    }
+
+    fn has_loss(&self) -> bool {
+        !self.discarded.is_empty()
+            || !self.reset.is_empty()
+            || self.clears_exclusions
+            || self.clears_undo
     }
 
     fn record(&mut self, key: &str, keep: bool) {
@@ -111,46 +145,109 @@ impl Replacement {
         self.panel.as_ref().is_some_and(Panel::uses_grants)
     }
 
-    /// Only pass a previous layer from the same window and authority.
-    pub(super) fn new(source: String, panel: Option<Panel>, previous: Option<&Layer>) -> Self {
-        let next = panel.as_ref();
-        let numbers = next
-            .map(|p| Values::new(p, previous.map(|old| &old.values)))
-            .unwrap_or_default();
-        let drafts = previous
-            .map(|old| old.draft_changes(next.map(|panel| (panel, &numbers))))
-            .unwrap_or_default();
+    pub(super) fn from_inspection(inspection: folio_html::Inspection) -> Self {
         Self {
-            source,
-            panel,
-            drafts,
-            numbers,
+            source: inspection.source,
+            numbers: Values::new(&inspection.panel, None),
+            panel: Some(inspection.panel),
+            drafts: DraftChanges::default(),
         }
     }
 }
 
 impl Desktop {
-    pub(super) fn plan_edit(&self, app: App, source: String, panel: Option<Panel>) -> Replacement {
-        let old = self.layer(app);
-        let mut change = Replacement::new(source, panel, old);
-        // Excluded photos are specific to one listing. Navigation may
-        // already have retired those IDs before the suggestion arrived.
-        if let Some((layer, browser)) = old.zip(self.browsers.get(&app)) {
-            change.drafts.clears_exclusions = layer
+    pub(super) fn draft_changes(
+        &self,
+        app: App,
+        destination: Option<(&Panel, &Values)>,
+    ) -> DraftChanges {
+        let Some(old) = self.layer(app) else {
+            return DraftChanges::default();
+        };
+        let mut drafts = old.draft_changes(destination);
+        // Exclusions belong to one listing. Navigation may already have
+        // retired some or all of the IDs.
+        if let Some(browser) = self.browsers.get(&app) {
+            drafts.clears_exclusions = old
                 .excluded
                 .iter()
                 .any(|&id| browser.files.entry(id).is_some());
         }
-        change
+        drafts
+    }
+
+    /// Always account for the installed layer, even when none of its
+    /// values may cross into the destination.
+    fn plan_replacement(
+        &self,
+        app: App,
+        source: String,
+        panel: Option<Panel>,
+        migration: Option<&Layer>,
+    ) -> Replacement {
+        let numbers = panel
+            .as_ref()
+            .map(|p| Values::new(p, migration.map(|old| &old.values)))
+            .unwrap_or_default();
+        let destination = migration.and(panel.as_ref()).map(|p| (p, &numbers));
+        let drafts = self.draft_changes(app, destination);
+        Replacement {
+            source,
+            panel,
+            numbers,
+            drafts,
+        }
+    }
+
+    pub(super) fn plan_edit(&self, app: App, source: String, panel: Option<Panel>) -> Replacement {
+        self.plan_replacement(app, source, panel, self.layer(app))
     }
 
     pub fn install(&mut self, app: App, source: String) -> Result<()> {
         self.ensure_instance(app)?;
-        let panel = folio_html::parse(app.capabilities(), &source)?;
-        // Local presets cannot inherit private app values by matching names.
-        let previous = self.layer(app).filter(|layer| layer.binding.is_none());
-        let change = Replacement::new(source, panel, previous);
-        self.publish(app, change, None);
+        let Some(panel) = folio_html::parse(app.capabilities(), &source)? else {
+            return self.dismiss(app);
+        };
+        // A local preset cannot read a private value through a matching key.
+        let migration = self.layer(app).filter(|old| old.binding.is_none());
+        let change = self.plan_replacement(app, source, Some(panel), migration);
+        self.request_panel_change(app, PanelChange::Preset(change))
+    }
+
+    pub(super) fn dismiss(&mut self, app: App) -> Result<()> {
+        let drafts = self.draft_changes(app, None);
+        self.request_panel_change(app, PanelChange::Dismiss(drafts))
+    }
+
+    pub(super) fn request_panel_change(&mut self, app: App, change: PanelChange) -> Result<()> {
+        if !change.drafts().has_loss() {
+            return self.apply_panel_change(app, change);
+        }
+        let target = ReviewTarget::capture(self, app)?;
+        // A preset supersedes a running Ask turn even while consent is pending.
+        self.cancel_generation();
+        self.context = app;
+        self.dialog = Some(Dialog::PanelReview(PanelReview { target, change }));
+        Ok(())
+    }
+
+    pub(super) fn confirm_panel(&mut self, app: App) -> Result<()> {
+        let Some(Dialog::PanelReview(review)) = self.dialog.take() else {
+            bail!("Review the panel change first")
+        };
+        review.target.check(self, app)?;
+        self.apply_panel_change(app, review.change)
+    }
+
+    fn apply_panel_change(&mut self, app: App, change: PanelChange) -> Result<()> {
+        match change {
+            PanelChange::Inspect(_) => self.send_inspection(app)?,
+            PanelChange::Dismiss(_) => {
+                self.discard(app);
+                self.cancel();
+            }
+            PanelChange::Preset(change) => self.publish(app, change, None),
+        }
         Ok(())
     }
 

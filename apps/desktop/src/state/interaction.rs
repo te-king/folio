@@ -100,11 +100,6 @@ pub enum Job {
     Prepare(Change),
     Apply(Change),
 }
-pub struct InspectionReview {
-    target: ReviewTarget,
-    pub drafts: DraftChanges,
-}
-
 pub struct Proposal {
     pub revision: String,
     pub token: String,
@@ -167,34 +162,18 @@ impl Desktop {
 
     // Even a read can revoke a provider watch. Decide what needs review
     // before changing the dialog or sending anything to the provider.
-    fn inspection_review(&self, app: App) -> Result<Option<InspectionReview>> {
-        let target = ReviewTarget::capture(self, app)?;
-        let Some(layer) = self.layer(app) else {
-            return Ok(None);
-        };
-        let drafts = layer.draft_changes(None);
-        Ok((!drafts.is_empty()).then_some(InspectionReview { target, drafts }))
+    fn inspection_change(&mut self, app: App) -> Result<PanelChange> {
+        self.idle_plugin(app)?;
+        self.current_inspection(app)?;
+        Ok(PanelChange::Inspect(self.draft_changes(app, None)))
     }
 
     pub fn inspect(&mut self, app: App) -> Result<()> {
-        if let Some(review) = self.inspection_review(app)? {
-            self.idle_plugin(app)?;
-            self.context = app;
-            self.dialog = Some(Dialog::InspectReview(review));
-            return Ok(());
-        }
-        self.send_inspection(app)
+        let change = self.inspection_change(app)?;
+        self.request_panel_change(app, change)
     }
 
-    pub(super) fn confirm_inspection(&mut self, app: App) -> Result<()> {
-        let Some(Dialog::InspectReview(review)) = self.dialog.take() else {
-            bail!("Review the panel replacement first")
-        };
-        review.target.check(self, app)?;
-        self.send_inspection(app)
-    }
-
-    fn send_inspection(&mut self, app: App) -> Result<()> {
+    pub(super) fn send_inspection(&mut self, app: App) -> Result<()> {
         let pid = self
             .plugins
             .get(&app)
@@ -334,7 +313,7 @@ impl Desktop {
     /// Snapshot exports have no asynchronous shell poll loop.
     pub fn inspect_for_export(&mut self, app: App) -> Result<()> {
         ensure!(
-            self.inspection_review(app)?.is_none(),
+            self.inspection_change(app)?.drafts().is_empty(),
             "Replacing this panel requires interactive review"
         );
         self.send_inspection(app)?;

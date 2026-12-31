@@ -230,6 +230,8 @@ To inspect the model's starting view offline, run `cargo run --locked -p folio-e
 
 Folio checks the inspected window and snapshot before generation, when the reply arrives and when you choose **Apply**. A live change retires pending suggestions and reviews for that window. A delayed reply cannot dismiss or replace a newer panel. Once a refresh finishes, ask again to use the latest selection. If the target changed, the connection failed or the app returned a replacement snapshot that Folio could not verify, the old controls disappear. Inspect the app again after checking its state. Reopen the app first if the plugin disconnected.
 
-For example, a Print Studio edit may keep the reviewed Copies draft while rearranging controls. Choosing the local **Print estimate** preset starts with its own default of four copies. The preset has no access to Print Studio.
+In Print Studio, change **Copies** and choose **Ask Folio → Print estimate**. The review lists `copies` as a discarded edit and explains that the preset will give up access to the inspected controls. **Keep panel** preserves the draft and subscription. **Replace panel** opens the local calculator with its own default of four copies. It sends no settings to Print Studio.
+
+The panel’s close button and Escape in a focused popup check for the same losses. Escape again cancels the review. Closing a clean panel is immediate. A selection change invalidates an open review, even if its notification is still queued. Closing the source window or losing the provider still withdraws its controls immediately.
 
 Cancelling Ask, choosing a preset, closing the target or losing the current inspection retires the request. Folio drops queued work and closes the active connection to Ollama. You can ask again immediately. A reply already in the desktop queue must still match the request and inspection before review. The local server may continue computing after the connection closes.

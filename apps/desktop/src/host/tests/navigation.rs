@@ -694,6 +694,14 @@ fn embedded_popup_uses_blitz_then_returns_keyboard_to_the_same_guest() -> Result
     assert_eq!((before.width, before.height), (after.width, after.height));
     c.click("[data-action='increase:price']");
     assert_eq!(c.state.layer(owner).unwrap().values.get("price"), Some(60));
+    c.key_event(Code::Escape, Modifiers::empty(), true);
+    assert!(matches!(
+        c.state.dialog,
+        Some(crate::state::Dialog::PanelReview(_))
+    ));
+    c.key_event(Code::Escape, Modifiers::empty(), true);
+    assert!(c.state.dialog.is_none() && c.state.popup(owner));
+    assert_eq!(c.state.layer(owner).unwrap().values.get("price"), Some(60));
     c.key_event(Code::Tab, Modifiers::empty(), true);
     assert!(c.within(c.dom.get_focussed_node_id().unwrap(), "panel-guest-0-0"));
     c.click("#wayland-0-0");
@@ -728,6 +736,8 @@ fn standalone_calculator_has_no_implicit_provider_or_parent() -> Result<()> {
             .is_err()
     );
     c.click("[data-action=dismiss]");
+    assert_eq!(c.state.windows.shown(), [Content::Tool(App::Local)]);
+    c.click("[data-action=confirm-panel]");
     assert!(c.state.windows.shown().is_empty());
     c.click("[data-action='show:calendar']");
     assert_eq!(c.state.windows.shown(), [Content::Builtin(App::Calendar)]);

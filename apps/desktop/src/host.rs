@@ -352,6 +352,21 @@ impl Client {
             .is_some_and(|(id, press, kind)| self.client_drag(id, press, kind));
         rebuild || repaint || drag
     }
+    fn finish_command(&mut self, result: Result<LayoutEffect>) {
+        match result {
+            Err(e) => self.state.error = Some(e.to_string()),
+            Ok(LayoutEffect::Unchanged) => {}
+            Ok(LayoutEffect::Commit) => self.commit_layout(),
+            Ok(LayoutEffect::Reset) => {
+                if let Some(layout) = &mut self.layout {
+                    layout.reset();
+                }
+                self.commit_layout();
+            }
+        }
+        self.update();
+    }
+
     fn commit_layout(&mut self) {
         // A guest may open or close during a drag. Defer that commit until
         // release or cancellation, when the tentative geometry is gone.
@@ -419,8 +434,8 @@ impl Document for Client {
             && k.key == Key::Named(NamedKey::Escape)
             && let Some(app) = self.focused_popup()
         {
-            let _ = self.state.panel_command(app, "dismiss", "");
-            self.update();
+            let result = self.state.panel_command(app, "dismiss", "");
+            self.finish_command(result);
             return;
         }
         match &event.data {
@@ -522,18 +537,7 @@ impl Document for Client {
             } else {
                 self.state.command(owner, &cmd, &value)
             };
-            match result {
-                Err(e) => self.state.error = Some(e.to_string()),
-                Ok(LayoutEffect::Unchanged) => {}
-                Ok(LayoutEffect::Commit) => self.commit_layout(),
-                Ok(LayoutEffect::Reset) => {
-                    if let Some(layout) = &mut self.layout {
-                        layout.reset();
-                    }
-                    self.commit_layout();
-                }
-            }
-            self.update();
+            self.finish_command(result);
         }
     }
     fn poll(&mut self, cx: Option<Context<'_>>) -> bool {

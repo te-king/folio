@@ -117,6 +117,15 @@ fn assistant_panel_edits_leave_app_and_unchanged_form_mounted() {
     assert_eq!(c.node("#files-query"), field);
     assert_eq!(c.selected(field), Some("n"));
     c.click(".panel [data-action=dismiss]");
+    assert_eq!(c.node("#files-query"), field);
+    c.click(".replace-actions [data-action=cancel]");
+    assert_eq!(c.node("#files-query"), field);
+    assert_eq!(
+        c.state.layer(App::Files).unwrap().draft.as_deref(),
+        Some("Fern")
+    );
+    c.click(".panel [data-action=dismiss]");
+    c.click("[data-action=confirm-panel]");
     assert_eq!(c.node(".browser"), browser);
     assert!(c.dom.get_element_by_id("files-query").is_none());
 }
@@ -355,6 +364,33 @@ fn real_root_can_review_but_cannot_apply_names() -> Result<()> {
     assert!(d.command(App::Files, "apply-names", "").is_err());
     assert_eq!(std::fs::read(&file)?, b"no writes");
     assert_eq!(std::fs::read_dir(temp.path())?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn preset_review_keeps_the_editor_and_only_lists_field_keys() -> Result<()> {
+    for (width, height) in [(390, 844), (1280, 800)] {
+        let mut c = client(Mode::Files, width, height);
+        c.state.install(App::Files, crate::state::SEARCH.into())?;
+        c.update();
+        c.dom.resolve_at_time_origin();
+        c.click("#files-query");
+        c.send(UiEventData::Paste("Portland".into()));
+        let field = c.node("#files-query");
+        c.click(".ask");
+        c.click(".modal [data-action=largest]");
+        let text = c.dom.get_node(c.node(".modal")).unwrap().text_content();
+        assert!(text.contains("query") && !text.contains("Portland"));
+        let pixels = render(&mut c.dom, width, height);
+        let mut fresh = parse(&view::page(&c.state), width, height);
+        assert!(pixels == render(&mut fresh, width, height));
+        c.click(".modal [data-action=cancel]");
+        assert_eq!(c.node("#files-query"), field);
+        assert_eq!(
+            c.state.layer(App::Files).unwrap().draft.as_deref(),
+            Some("Portland")
+        );
+    }
     Ok(())
 }
 

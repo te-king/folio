@@ -1,7 +1,10 @@
 mod interaction;
 mod preview;
 use super::*;
-use crate::state::interaction::{ChangeMode, RefreshNotice};
+use crate::state::{
+    PanelChange,
+    interaction::{ChangeMode, RefreshNotice},
+};
 use folio_files::storage::Kind;
 use folio_html::{Block, Feed};
 use std::sync::Arc;
@@ -401,7 +404,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
             div.heading{
                 strong{
                     @match dialog{
-                        Dialog::InspectReview(_)=>{"Replace this panel?"}
+                        Dialog::PanelReview(review)=>{(if matches!(review.change, PanelChange::Dismiss(_)){"Close this panel?"}else{"Replace this panel?"})}
                         Dialog::Waiting(..)=>{"App controls"}
                         Dialog::Proposal(p)=>{(match p.change.mode{ChangeMode::Undo=>"Review undo",ChangeMode::Action(_)=>"Review action",ChangeMode::Edit=>"Review changes"})}
                         Dialog::Property{label,..}=>{(label)}
@@ -420,12 +423,21 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                 }
             }
             @match dialog{
-                Dialog::InspectReview(review)=>{
-                    p{"Folio will read the app’s current controls and replace this panel. This won’t change the app."}
-                    div.scroll-region{(preview::drafts(&review.drafts))}
+                Dialog::PanelReview(review)=>{
+                    @match &review.change {
+                        PanelChange::Inspect(_)=>p{"Folio will read the app’s current controls and replace this panel. This won’t change the app."}
+                        PanelChange::Dismiss(_)=>p{"Closing the panel will discard the changes below."}
+                        PanelChange::Preset(change)=>@if let Some(panel)=&change.panel {
+                            p{"Switch to " strong{(panel.title)} "?"}
+                        }
+                    }
+                    @if review.releases_access() {
+                        small{"Folio will give up access to the inspected controls. No changes will be sent to the app."}
+                    }
+                    div.scroll-region{(preview::drafts(review.change.drafts()))}
                     div.actions.replace-actions{
                         button data-action="cancel"{"Keep panel"}
-                        button.danger data-action="confirm-inspect"{"Replace panel"}
+                        button.danger data-action="confirm-panel"{(if matches!(review.change, PanelChange::Dismiss(_)){"Close panel"}else{"Replace panel"})}
                     }
                 }
                 Dialog::Waiting(_,job)=>p{(match job{

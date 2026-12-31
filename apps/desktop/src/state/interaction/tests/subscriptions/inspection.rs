@@ -15,16 +15,16 @@ fn both_manual_routes_review_before_sending_and_cancel_keeps_edits() -> Result<(
             d.panel_command(owner, "inspect", "")?;
         }
         assert!(d.plugins[&owner].busy.is_none());
-        let Some(Dialog::InspectReview(review)) = &d.dialog else {
+        let Some(Dialog::PanelReview(review)) = &d.dialog else {
             bail!("Missing inspection review")
         };
-        assert_eq!(review.drafts.discarded, ["a1"]);
-        assert!(!review.drafts.clears_undo);
+        assert_eq!(review.change.drafts().discarded, ["a1"]);
+        assert!(!review.change.drafts().clears_undo);
         d.command(owner, "cancel", "")?;
         assert!(d.dialog.is_none());
         assert_eq!(d.current_inspection(owner)?, original);
         assert_eq!(d.layer(owner).unwrap().values.get("a1"), Some(11));
-        assert!(d.command(owner, "confirm-inspect", "").is_err());
+        assert!(d.command(owner, "confirm-panel", "").is_err());
     }
     // The old subscription still works after both cancellations.
     notify(&mut d, &socket, "first")?;
@@ -39,24 +39,28 @@ fn approval_sends_only_one_inspection_for_its_owner() -> Result<()> {
     let other = App::Guest(WindowId::first(1));
     d.panel_command(owner, "detach", "")?;
     d.panel_command(owner, "increase:a1", "")?;
-    d.panel_command(owner, "inspect", "")?;
-    d.command(other, "confirm-inspect", "")?;
+    d.windows.activate(owner.owner());
+    d.command(owner, "ask", "")?;
+    d.command(owner, "inspect", "")?;
+    d.command(other, "confirm-panel", "")?;
     for action in ["inspect", "confirm-change", "accept", "increase:a1"] {
         d.command(owner, action, "")?;
     }
     assert!(d.plugins[&owner].busy.is_none());
     assert_eq!(d.layer(owner).unwrap().values.get("a1"), Some(11));
 
-    d.command(owner, "confirm-inspect", "")?;
+    d.command(owner, "confirm-panel", "")?;
     assert!(matches!(d.dialog, Some(Dialog::Waiting(_, Job::Inspect))));
-    d.command(owner, "confirm-inspect", "")?;
+    d.command(owner, "confirm-panel", "")?;
+    assert_eq!(d.windows.active(), Some(owner.owner()));
     let request = exchange(&mut d, &socket, live("second", 18)?)?;
+    assert_eq!(d.windows.active(), Some(Content::Tool(owner)));
     assert!(matches!(request, Request::Inspect { pid: 11 }));
     let layer = d.layer(owner).unwrap();
     assert_eq!(layer.presentation, Presentation::Window);
     assert_eq!(layer.values.get("a1"), Some(18));
     assert!(d.binding(owner).unwrap().notice.is_none());
-    assert!(d.command(owner, "confirm-inspect", "").is_err());
+    assert!(d.command(owner, "confirm-panel", "").is_err());
     assert!(d.plugins[&owner].busy.is_none());
 
     // No second prompt for a reverted edit.
@@ -76,13 +80,13 @@ fn invalidation_blocks_approval_even_before_the_desktop_polls() -> Result<()> {
         d.panel_command(owner, "inspect", "")?;
         let msg = queued_change(&d, &socket, "first")?;
         if queued {
-            assert!(d.command(owner, "confirm-inspect", "").is_err());
+            assert!(d.command(owner, "confirm-panel", "").is_err());
             assert!(d.dialog.is_none() && d.plugins[&owner].busy.is_none());
             assert!(d.panel_command(owner, "inspect", "").is_err());
         }
         d.receive(msg)?;
         assert!(d.dialog.is_none());
-        assert!(d.command(owner, "confirm-inspect", "").is_err());
+        assert!(d.command(owner, "confirm-panel", "").is_err());
         let request = exchange(&mut d, &socket, live("second", 16)?)?;
         assert!(matches!(request, Request::Refresh { revision } if revision == "first"));
         assert_eq!(
@@ -107,11 +111,11 @@ fn disconnect_retires_the_review_and_preserves_a_local_calculator() -> Result<()
         }
         d.command(owner, "ask", "")?;
         d.command(owner, "inspect", "")?;
-        assert!(matches!(d.dialog, Some(Dialog::InspectReview(_))));
+        assert!(matches!(d.dialog, Some(Dialog::PanelReview(_))));
         drop(socket);
         assert!(next(&mut d).is_err());
         assert!(d.dialog.is_none() && !d.plugins.contains_key(&owner));
-        assert!(d.command(owner, "confirm-inspect", "").is_err());
+        assert!(d.command(owner, "confirm-panel", "").is_err());
         if bound {
             assert!(d.layer(owner).is_none());
         } else {
@@ -143,16 +147,18 @@ fn undo_is_reviewed_only_when_the_replacement_releases_the_grant() -> Result<()>
         assert_eq!(review.replacement.drafts.clears_undo, loses_undo);
         d.command(owner, if loses_undo { "cancel" } else { "accept" }, "")?;
     }
+    for action in ["dismiss", "inspect"] {
+        d.panel_command(owner, action, "")?;
+        let Some(Dialog::PanelReview(review)) = &d.dialog else {
+            bail!("Missing panel review")
+        };
+        assert!(review.change.drafts().clears_undo && review.change.drafts().discarded.is_empty());
+        assert!(crate::view::page(&d).contains("Lose the option to undo"));
+        d.command(owner, "cancel", "")?;
+        assert!(d.binding(owner).unwrap().undo.is_some());
+    }
     d.panel_command(owner, "inspect", "")?;
-    let Some(Dialog::InspectReview(review)) = &d.dialog else {
-        bail!("Missing inspection review")
-    };
-    assert!(review.drafts.clears_undo && review.drafts.discarded.is_empty());
-    assert!(crate::view::page(&d).contains("Lose the option to undo"));
-    d.command(owner, "cancel", "")?;
-    assert!(d.binding(owner).unwrap().undo.is_some());
-    d.panel_command(owner, "inspect", "")?;
-    d.command(owner, "confirm-inspect", "")?;
+    d.command(owner, "confirm-panel", "")?;
     exchange(&mut d, &socket, reversible("third", 11)?)?;
     assert!(d.binding(owner).unwrap().undo.is_none());
     assert!(d.panel_command(owner, "restore-change", "").is_err());

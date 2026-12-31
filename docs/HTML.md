@@ -21,7 +21,7 @@ For a follow-up such as “Keep the highlights and hide the list”, return the 
 </aside>
 ```
 
-Return `<aside hidden></aside>` to dismiss the panel or `REFUSE` for an unsupported request. A refusal has no effect. A proposed replacement or dismissal needs confirmation. The local built-in examples and `--panel` are applied directly.
+Return `<aside hidden></aside>` to dismiss the panel or `REFUSE` for an unsupported request. A refusal has no effect. Model proposals always need confirmation. A startup `--panel` opens directly. Switching built-in presets or closing a panel asks for confirmation when it would discard edits, reset a value, clear photo exclusions or remove app undo.
 
 ## Review a suggestion
 

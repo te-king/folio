@@ -8,7 +8,7 @@ use folio_wayland::WindowId as Guest;
 #[derive(Debug)]
 pub enum Action {
     Inspect,
-    ConfirmInspect,
+    ConfirmPanel,
     Preview(ChangeMode),
     EditProperty(String, interaction::Edit),
     OpenProperty(String),
@@ -102,7 +102,7 @@ impl Action {
             ["close"] => Close,
             ["ask"] => Ask,
             ["inspect"] if matches!(app, App::Guest(_)) => Inspect,
-            ["confirm-inspect"] if matches!(app, App::Guest(_)) => ConfirmInspect,
+            ["confirm-panel"] => ConfirmPanel,
             ["preview-change"] => Preview(ChangeMode::Edit),
             ["restore-change"] => Preview(ChangeMode::Undo),
             ["invoke", name] => Preview(ChangeMode::Action((*name).into())),
@@ -204,7 +204,7 @@ impl Dialog {
                 Self::Property { .. } => matches!(command, SaveProperty),
                 Self::Search => matches!(command, Filter),
                 Self::Ask => matches!(command, Generate | Preset(_) | Inspect),
-                Self::InspectReview(_) => matches!(command, ConfirmInspect),
+                Self::PanelReview(_) => matches!(command, ConfirmPanel),
                 Self::Waiting(..) => false,
                 Self::Proposal(_) => matches!(command, Confirm),
                 Self::Draft(..) => matches!(command, Calendar(CalendarAction::Save)),

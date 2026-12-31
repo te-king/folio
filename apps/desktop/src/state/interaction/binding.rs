@@ -242,7 +242,7 @@ impl Desktop {
     }
     pub(super) fn show_binding(&mut self, app: App, binding: Binding) -> Result<()> {
         let inspection = folio_html::Inspection::new(&binding.snapshot)?;
-        let change = Replacement::new(inspection.source, Some(inspection.panel), None);
+        let change = Replacement::from_inspection(inspection);
         self.publish(app, change, Some(binding));
         self.context = app;
         self.windows.activate(self.panel_target(app));

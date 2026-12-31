@@ -130,6 +130,57 @@ fn invalidation_before_or_after_prepare_never_leaves_a_usable_review() -> Result
 }
 
 #[test]
+fn a_selection_change_retires_panel_consent_even_before_the_next_frame() -> Result<()> {
+    for dismiss in [true, false] {
+        for confirm_early in [true, false] {
+            let (mut d, owner, socket) = inspected()?;
+            d.panel_command(owner, "increase:a1", "")?;
+            if dismiss {
+                d.panel_command(owner, "dismiss", "")?;
+            } else {
+                d.command(owner, "ask", "")?;
+                d.command(owner, "print-estimate", "")?;
+            }
+            assert!(matches!(d.dialog, Some(Dialog::PanelReview(_))));
+            let notice = queued_change(&d, &socket, "first")?;
+            if confirm_early {
+                assert!(d.command(owner, "confirm-panel", "").is_err());
+            }
+            d.receive(notice)?;
+            assert!(d.dialog.is_none());
+            assert!(d.command(owner, "confirm-panel", "").is_err());
+            let request = exchange(&mut d, &socket, live("second", 20)?)?;
+            assert!(matches!(request, Request::Refresh { .. }));
+            assert!(d.binding(owner).is_some());
+            assert_eq!(d.layer(owner).unwrap().values.get("a1"), Some(20));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn disconnect_retires_only_panel_reviews_that_depend_on_the_provider() -> Result<()> {
+    let (mut d, owner, socket) = inspected()?;
+    d.panel_command(owner, "increase:a1", "")?;
+    d.panel_command(owner, "dismiss", "")?;
+    assert!(matches!(d.dialog, Some(Dialog::PanelReview(_))));
+    drop(socket);
+    assert!(next(&mut d).is_err());
+    assert!(d.dialog.is_none() && d.layer(owner).is_none());
+
+    let (mut d, owner, socket) = setup()?;
+    d.install(owner, PRINT.into())?;
+    d.panel_command(owner, "increase:copies", "")?;
+    d.panel_command(owner, "dismiss", "")?;
+    drop(socket);
+    next(&mut d)?;
+    assert!(matches!(d.dialog, Some(Dialog::PanelReview(_))));
+    d.command(owner, "confirm-panel", "")?;
+    assert!(d.layer(owner).is_none());
+    Ok(())
+}
+
+#[test]
 fn dismissal_never_rearms_a_notice_or_resurrects_a_panel() -> Result<()> {
     for refreshing in [false, true] {
         let (mut d, owner, socket) = inspected()?;
@@ -329,8 +380,28 @@ fn local_preset_cannot_inherit_a_private_value_by_name() -> Result<()> {
     exchange(&mut d, &socket, Reply::Snapshot(snapshot))?;
     d.panel_command(owner, "increase:copies", "")?;
     assert_eq!(d.layer(owner).unwrap().values.get("copies"), Some(28));
+    d.panel_command(owner, "detach", "")?;
+    d.windows.activate(owner.owner());
+    d.command(owner, "ask", "")?;
+    let turn = d.begin_generation("Simplify the panel")?;
+    d.command(owner, "print-estimate", "")?;
+    assert!(!d.generating());
+    turn.complete(Ok(COMPACT.into()));
+    assert!(!d.poll());
+    let Some(Dialog::PanelReview(review)) = &d.dialog else {
+        bail!("Missing preset review")
+    };
+    assert!(review.releases_access());
+    assert_eq!(review.change.drafts().discarded, ["copies"]);
+    assert!(review.change.drafts().kept.is_empty());
+    d.command(owner, "cancel", "")?;
+    assert_eq!(d.windows.active(), Some(owner.owner()));
+    assert!(d.current_inspection(owner)?.is_some());
+    assert_eq!(d.layer(owner).unwrap().values.get("copies"), Some(28));
     d.command(owner, "ask", "")?;
     d.command(owner, "print-estimate", "")?;
+    d.command(owner, "confirm-panel", "")?;
+    assert_eq!(d.windows.active(), Some(Content::Tool(owner)));
     assert!(d.binding(owner).is_none());
     assert_eq!(d.layer(owner).unwrap().values.get("copies"), Some(4));
     notify(&mut d, &socket, "first")?;

@@ -17,10 +17,8 @@ impl Desktop {
             self.plugins.remove(&app);
             let applying = self.context == app
                 && matches!(self.dialog, Some(Dialog::Waiting(_, Job::Apply(_))));
-            let waiting = matches!(
-                self.dialog,
-                Some(Dialog::Waiting(..) | Dialog::InspectReview(_))
-            );
+            let waiting = matches!(self.dialog, Some(Dialog::Waiting(..)))
+                || matches!(&self.dialog, Some(Dialog::PanelReview(review)) if review.needs_provider());
             let bound = self.binding(app).is_some();
             if bound {
                 self.discard(app);
@@ -53,7 +51,7 @@ impl Desktop {
                     || matches!(
                         self.dialog,
                         Some(
-                            Dialog::InspectReview(_)
+                            Dialog::PanelReview(_)
                                 | Dialog::Proposal(_)
                                 | Dialog::Property { .. }
                                 | Dialog::Review(..)

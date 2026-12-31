@@ -42,7 +42,7 @@ pub const LARGEST: &str = include_str!("../../../examples/largest.html");
 pub const SEARCH: &str = include_str!("../../../examples/search.html");
 
 mod replacement;
-pub use replacement::DraftChanges;
+pub use replacement::{DraftChanges, PanelChange};
 use replacement::{Replacement, ReviewTarget};
 
 pub struct Layer {
@@ -83,7 +83,7 @@ pub enum Dialog {
         value: String,
         max_length: usize,
     },
-    InspectReview(interaction::InspectionReview),
+    PanelReview(replacement::PanelReview),
     Waiting(u64, Job),
     Proposal(Proposal),
     Closed,
@@ -349,7 +349,6 @@ impl Desktop {
         let target = app.owner();
         match action {
             A::Inspect => self.inspect(app)?,
-            A::ConfirmInspect => self.confirm_inspection(app)?,
             A::Preview(mode) => self.prepare_change(app, mode)?,
             A::EditProperty(name, edit) => self.edit_property(app, &name, edit)?,
             A::OpenProperty(name) => self.open_property(app, name)?,
@@ -454,7 +453,7 @@ impl Desktop {
                 let for_panel = from_panel
                     || matches!(
                         action,
-                        A::Preset(_) | A::Accept | A::ApplyNames | A::UndoNames
+                        A::Preset(_) | A::ConfirmPanel | A::Accept | A::ApplyNames | A::UndoNames
                     );
                 match action {
                     A::Activate => {}
@@ -500,10 +499,8 @@ impl Desktop {
                     }
                     A::Accept => self.accept_model(app)?,
                     A::Preset(src) => self.install(app, src.into())?,
-                    A::Dismiss => {
-                        self.discard(app);
-                        self.cancel();
-                    }
+                    A::Dismiss => self.dismiss(app)?,
+                    A::ConfirmPanel => self.confirm_panel(app)?,
                     A::Search => self.dialog = Some(Dialog::Search),
                     A::Filter | A::Clear => {
                         let q = if matches!(action, A::Clear) {
@@ -542,6 +539,14 @@ impl Desktop {
                     _ => unreachable!("shell actions handled above"),
                 }
                 self.context = app;
+                // Keep the current window in front while consent or a read is pending.
+                // Only an applied change should raise a detached tool.
+                if matches!(
+                    self.dialog,
+                    Some(Dialog::PanelReview(_) | Dialog::Waiting(..))
+                ) {
+                    return Ok(LayoutEffect::Unchanged);
+                }
                 if app == App::Local && self.layer(app).is_none() {
                     return Ok(LayoutEffect::Commit);
                 }
@@ -638,6 +643,64 @@ mod tests {
         assert_eq!(d.layer(App::Files).unwrap().source, IMAGES);
     }
     #[test]
+    fn dismissing_a_draft_requires_consent_but_reverting_it_does_not() -> Result<()> {
+        let mut d = demo();
+        let app = App::Files;
+        d.install(app, SEARCH.into())?;
+        d.edit(app, "Private draft".into());
+        d.panel_command(app, "dismiss", "")?;
+        d.command(App::Calendar, "confirm-panel", "")?;
+        let Some(Dialog::PanelReview(review)) = &d.dialog else {
+            bail!("Only the owner can confirm dismissal")
+        };
+        assert_eq!(review.change.drafts().discarded, ["query"]);
+        d.command(app, "cancel", "")?;
+        assert!(d.command(app, "confirm-panel", "").is_err());
+        assert_eq!(
+            d.layer(app).unwrap().draft.as_deref(),
+            Some("Private draft")
+        );
+        d.edit(app, String::new());
+        d.panel_command(app, "dismiss", "")?;
+        assert!(d.dialog.is_none() && d.layer(app).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn preset_review_uses_the_actual_migrated_numbers() -> Result<()> {
+        let mut d = demo();
+        let app = App::Local;
+        d.install(app, TICKETS.into())?;
+        d.panel_command(app, "increase:price", "")?;
+        d.command(app, "tickets", "")?;
+        assert!(d.dialog.is_none());
+        assert_eq!(d.layer(app).unwrap().values.get("price"), Some(60));
+        d.panel_command(app, "increase:guests", "")?;
+        d.command(app, "ask", "")?;
+        d.command(app, "print-estimate", "")?;
+        assert_eq!(d.layer(app).unwrap().source, TICKETS);
+        let Some(Dialog::PanelReview(review)) = &d.dialog else {
+            bail!("Missing preset review")
+        };
+        assert_eq!(review.change.drafts().kept, ["price"]);
+        assert_eq!(review.change.drafts().discarded, ["guests"]);
+        d.command(app, "confirm-panel", "")?;
+        assert_eq!(d.layer(app).unwrap().source, PRINT);
+        assert_eq!(d.layer(app).unwrap().values.get("price"), Some(60));
+        assert_eq!(d.layer(app).unwrap().values.get("guests"), None);
+        // 59 is off the ticket price step. The preview must explain the reset.
+        d.panel_command(app, "decrease:price", "")?;
+        d.command(app, "tickets", "")?;
+        let Some(Dialog::PanelReview(review)) = &d.dialog else {
+            bail!("Missing reset review")
+        };
+        assert_eq!(review.change.drafts().reset, ["price"]);
+        d.command(app, "confirm-panel", "")?;
+        assert_eq!(d.layer(app).unwrap().values.get("price"), Some(55));
+        Ok(())
+    }
+
+    #[test]
     fn draft_review_uses_the_applied_number_rules_and_is_cancelable() -> Result<()> {
         let mut d = demo();
         let app = App::Calendar;
@@ -685,6 +748,13 @@ mod tests {
             &format!("toggle-name:{}:{}", id.snapshot, id.index),
             "",
         )?;
+        d.command(app, "rename", "")?;
+        let Some(Dialog::PanelReview(review)) = &d.dialog else {
+            bail!("Exclusions alone need review")
+        };
+        assert!(review.change.drafts().clears_exclusions);
+        d.command(app, "cancel", "")?;
+        assert_eq!(d.layer(app).unwrap().excluded, [id]);
         d.edit(app, "Personal".into());
         d.command(app, "ask", "")?;
         d.begin_generation("Edit the labels")?
