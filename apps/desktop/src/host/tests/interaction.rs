@@ -33,8 +33,7 @@ fn inspect_client(program: &str, args: &[&str], plugin: &str) -> Result<Client> 
     c.update();
     let mut command = vec![root.join(program).into_os_string()];
     command.extend(args.iter().map(std::ffi::OsString::from));
-    c.embed(&[&command])?;
-    c.session.as_ref().unwrap().snapshot()?;
+    c.embed_ready(&[&command])?;
     c.read_guest();
     c.dom.resolve_at_time_origin();
     let owner = App::Guest(FIRST);
@@ -327,8 +326,7 @@ fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
     c.state.registrations = Registrations::parse(vec!["1=app".into()], None, 1)?;
     c.update();
     let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/print-studio");
-    c.embed(&[&[program.into()]])?;
-    c.session.as_ref().unwrap().snapshot()?;
+    c.embed_ready(&[&[program.into()]])?;
     c.read_guest();
     c.dom.resolve_at_time_origin();
     let app = App::Guest(FIRST);

@@ -5,6 +5,7 @@ mod navigation;
 mod switcher;
 pub use geometry::{Area, Drag, HANDLES, Minimum, Placement, Rect, Snap, Target};
 pub use gesture::Gesture;
+pub use navigation::Navigation;
 pub use switcher::Switcher;
 
 /// Unique for the life of a workspace, including across close and reopen.
@@ -64,7 +65,7 @@ pub struct Workspace {
     // Stable tile order, independent of the current page and compact presentation.
     tiles: Vec<WindowId>,
     active: Option<WindowId>,
-    modal_parents: std::collections::BTreeMap<WindowId, WindowId>,
+    navigation: std::collections::BTreeMap<WindowId, Navigation>,
 }
 
 impl Workspace {
@@ -78,7 +79,7 @@ impl Workspace {
             stack: vec![],
             tiles: vec![],
             active: None,
-            modal_parents: Default::default(),
+            navigation: Default::default(),
         }
     }
 
@@ -126,7 +127,9 @@ impl Workspace {
         } else if switching {
             Keyboard::Switcher
         } else {
-            self.active.map_or(Keyboard::Desktop, Keyboard::Window)
+            self.active
+                .filter(|&id| !self.waiting(id))
+                .map_or(Keyboard::Desktop, Keyboard::Window)
         }
     }
 
@@ -187,19 +190,27 @@ impl Workspace {
         self.recent().find(|id| self.tiles.contains(id))
     }
 
-    fn fallback(&mut self) {
-        if let Some(id) = self.front_visible() {
+    /// Prefer a window that can take input. If all remaining tiles are
+    /// waiting, keep one presented so it can finish configuring.
+    pub fn fallback(&mut self) -> bool {
+        let previous = self.active;
+        let next = self
+            .recent()
+            .find(|&id| !self.waiting(id) && !self.minimized(id))
+            .or_else(|| self.front_visible());
+        if let Some(id) = next {
             self.navigate(id);
         } else {
             self.active = None;
         }
+        self.active != previous
     }
 
     pub fn close(&mut self, id: WindowId) {
         self.hide(id);
         self.stack.retain(|w| w.id != id);
-        self.modal_parents
-            .retain(|&child, parent| child != id && *parent != id);
+        self.navigation
+            .retain(|&child, rule| child != id && *rule != Navigation::Modal(id));
     }
 
     pub fn minimized(&self, id: WindowId) -> bool {

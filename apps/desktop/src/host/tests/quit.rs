@@ -351,8 +351,7 @@ Gtk.main()"#;
         false,
     )?);
     c.update();
-    c.embed(argv)?;
-    c.session.as_ref().unwrap().snapshot()?;
+    c.embed_ready(argv)?;
     let other = WindowId {
         client: 0,
         number: 1,
@@ -417,8 +416,7 @@ fn interaction_quit_stops_on_refusal_and_only_retries_with_fresh_consent() -> Re
     let clients: &[&[OsString]] = &[&editor, &editor];
     let launches = || crate::windows::Launches::new(clients, &["one".into(), "two".into()]);
     c.layout = Some(LayoutSession::open(path.clone(), launches()?, true, false)?);
-    c.embed(clients)?;
-    c.session.as_ref().unwrap().snapshot()?;
+    c.embed_ready(clients)?;
     c.commit_layout();
     for (id, key) in [(FIRST, a), (second, b)] {
         c.layout.as_ref().unwrap().flush()?;

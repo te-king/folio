@@ -362,8 +362,7 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
     let mut c = client(Mode::Calendar, W, H);
     c.state.windows.launch(["Terminal".into()], true);
     c.update();
-    c.embed(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
-    c.session.as_ref().unwrap().snapshot()?;
+    c.embed_ready(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
     let surface = c.dom.get_element_by_id("wayland-0-0").unwrap();
     c.state.calendar.navigate(1);
     c.update();
@@ -484,11 +483,10 @@ fn embedded_windows_transfer_focus_and_dismiss_popup() -> Result<()> {
         .launch(["Weston Image".into(), "Weston Terminal".into()], false);
     c.update();
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../files/assets/Hills.jpg");
-    c.embed(&[
+    c.embed_ready(&[
         &["weston-image".into(), path.into_os_string()],
         &["weston-terminal".into(), "--shell=/bin/cat".into()],
     ])?;
-    c.session.as_ref().unwrap().snapshot()?;
     c.dom.resolve_at_time_origin();
     c.drag("#window-native-1-0 h1", -245., 36.);
     assert_eq!(c.window_at(690., 315.), Some("window-native-1-0"));
@@ -643,8 +641,7 @@ fn weston_title_bar_transfers_the_pointer_grab() -> Result<()> {
     let mut c = client(Mode::Calendar, 1400, 840);
     c.state.windows.launch(["Terminal".into()], false);
     c.update();
-    c.embed(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
-    c.session.as_ref().unwrap().snapshot()?;
+    c.embed_ready(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
     c.dom.resolve_at_time_origin();
     // Weston compares the first click time with zero for double-click detection.
     std::thread::sleep(Duration::from_millis(550));

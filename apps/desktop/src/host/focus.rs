@@ -33,11 +33,21 @@ impl Client {
         {
             return Keyboard::Window(key);
         }
-        self.state.windows.shell.keyboard(
+        let shell = &self.state.windows.shell;
+        let target = shell.keyboard(
             self.focused,
             self.state.dialog.is_some(),
             self.switcher.is_some(),
-        )
+        );
+        // A local popup can take input even while its owner has no
+        // buffer. Higher-priority dialogs and the switcher still win.
+        if target == Keyboard::Desktop
+            && let Some(key) = shell.active()
+            && self.focused_popup().is_some()
+        {
+            return Keyboard::Window(key);
+        }
+        target
     }
 
     pub(super) fn focused_popup(&self) -> Option<crate::App> {

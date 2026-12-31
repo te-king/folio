@@ -3,12 +3,23 @@
 use crate::{WindowId, Workspace};
 use std::collections::BTreeMap;
 
+/// Temporary navigation constraints for live windows. Ordinary windows
+/// need no entry. Waiting windows retain their layout and launchers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Navigation {
+    Waiting,
+    Modal(WindowId),
+}
+
 impl Workspace {
-    /// Replace the mapped (modal child, parent) links. Changes alone
-    /// never activate a window. Minimized children stay dormant until
-    /// restored, including when another prompt is nested below them.
-    pub fn set_modal_parents(&mut self, links: impl IntoIterator<Item = (WindowId, WindowId)>) {
-        self.modal_parents = links.into_iter().collect();
+    /// Replace the current constraints without changing focus. The host
+    /// resolves any explicit handoff before asking for a fallback.
+    pub fn set_navigation(&mut self, rules: impl IntoIterator<Item = (WindowId, Navigation)>) {
+        self.navigation = rules.into_iter().collect();
+    }
+
+    pub(super) fn waiting(&self, id: WindowId) -> bool {
+        self.navigation.get(&id) == Some(&Navigation::Waiting)
     }
 
     /// Follow the same route as the switcher, preserving the layout.
@@ -34,9 +45,9 @@ impl Workspace {
             best: Option<(usize, WindowId)>,
         }
         let mut branches = BTreeMap::<WindowId, Branch>::new();
-        if !self.modal_parents.is_empty() {
+        if !self.navigation.is_empty() {
             for &child in &self.tiles {
-                if let Some(&parent) = self.modal_parents.get(&child) {
+                if let Some(&Navigation::Modal(parent)) = self.navigation.get(&child) {
                     branches.entry(child).or_default().parent = Some(parent);
                     branches.entry(parent).or_default().remaining += 1;
                 }

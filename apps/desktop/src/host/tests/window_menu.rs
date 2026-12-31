@@ -195,8 +195,7 @@ fn embedded_phone_menu_releases_and_restores_the_seat_and_requests_native_close(
     let mut c = client(Mode::Calendar, 390, 844);
     c.state.windows.launch(["Terminal".into()], true);
     c.update();
-    c.embed(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
-    c.session.as_ref().unwrap().snapshot()?;
+    c.embed_ready(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
     c.dom.resolve_at_time_origin();
     assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
     c.tap("[data-action=windows]");

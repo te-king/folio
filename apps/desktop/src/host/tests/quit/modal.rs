@@ -27,7 +27,7 @@ const TOOL: WindowId = WindowId {
     number: 3,
 };
 
-fn open_save_prompt(c: &mut Client) -> Result<()> {
+fn start_editor(c: &mut Client, test: &str) -> Result<()> {
     c.state.windows.launch(["Editor".into()], true);
     c.update();
     c.embed(&[&[
@@ -35,9 +35,19 @@ fn open_save_prompt(c: &mut Client) -> Result<()> {
         format!("{CHILD}=1").into(),
         std::env::current_exe()?.into_os_string(),
         "--ignored".into(),
-        "embedded_modal_prompt_precedes_newer_tool_until_hint_is_cleared".into(),
+        test.into(),
     ]])?;
-    c.session.as_ref().unwrap().snapshot()?;
+    assert_eq!(c.session.as_ref().unwrap().focused, None);
+    Ok(())
+}
+
+fn open_save_prompt(c: &mut Client) -> Result<()> {
+    start_editor(
+        c,
+        "embedded_modal_prompt_precedes_newer_tool_until_hint_is_cleared",
+    )?;
+    wait_until(c, |c| c.session.as_ref().unwrap().mapped(FIRST));
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
     c.request_quit();
     c.dom.resolve_at_time_origin();
     c.tap("[data-action=confirm-quit]");
@@ -53,7 +63,7 @@ fn open_save_prompt(c: &mut Client) -> Result<()> {
 #[ignore = "requires a private Wayland display"]
 fn embedded_modal_prompt_precedes_newer_tool_until_hint_is_cleared() -> Result<()> {
     if std::env::var_os(CHILD).is_some() {
-        return run_editor();
+        return run_editor(Scenario::Save);
     }
     let mut c = client(Mode::Files, 390, 844);
     let closes = track(&mut c);
@@ -219,7 +229,94 @@ struct Editor {
     pressed: Option<wl_surface::WlSurface>,
 }
 
-fn run_editor() -> Result<()> {
+#[test]
+#[ignore = "requires a private Wayland display"]
+fn embedded_fallback_skips_unpainted_and_unmapped_documents() -> Result<()> {
+    if std::env::var_os(CHILD).is_some() {
+        return run_editor(Scenario::Remap);
+    }
+    let mut c = client(Mode::Files, 1440, 900);
+    start_editor(
+        &mut c,
+        "embedded_fallback_skips_unpainted_and_unmapped_documents",
+    )?;
+    let other = WindowId {
+        client: 0,
+        number: 1,
+    };
+    let show = "[data-action='guest-show:0-1']";
+    let files = "[data-action='show:files']";
+    wait_until(&mut c, |c| {
+        c.session.as_ref().unwrap().mapped(FIRST) && c.state.windows.names.contains_key(&other)
+    });
+    c.dom.resolve_at_time_origin();
+    let key = c.state.windows.lookup(Content::Native(other)).unwrap();
+    c.click(show);
+    c.click(files);
+    c.click("#window-files [data-action=minimize]");
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    assert!(!c.state.windows.shell.minimized(key));
+
+    // The client commits its second document only after receiving Enter
+    // on the first. A second Enter unmaps it without destroying its role.
+    c.enter();
+    wait_until(&mut c, |c| c.session.as_ref().unwrap().mapped(other));
+    assert_eq!(
+        c.session.as_ref().unwrap().focused,
+        Some(FIRST),
+        "a dismissed waiting window stole focus on its first frame"
+    );
+    c.dom.resolve_at_time_origin();
+    c.click(show);
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(other));
+    c.enter();
+    wait_until(&mut c, |c| !c.session.as_ref().unwrap().mapped(other));
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    assert_eq!(c.state.windows.lookup(Content::Native(other)), Some(key));
+    assert!(!c.state.windows.shell.minimized(key));
+
+    // An explicit selection can wait for the app, but cannot send it
+    // keys. Leaving it before the remap must cancel any claim on focus.
+    c.dom.resolve_at_time_origin();
+    c.click(show);
+    assert_eq!(c.state.windows.guest(), Some(other));
+    assert_eq!(c.session.as_ref().unwrap().focused, None);
+    assert_eq!(c.keyboard(), folio_shell::Keyboard::Desktop);
+    c.key_event(Code::Tab, Modifiers::empty(), true);
+    assert!(c.within(c.dom.get_focussed_node_id().unwrap(), "dock"));
+    c.click(files);
+    c.click("#window-files [data-action=close]");
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    c.enter();
+    wait_until(&mut c, |c| c.session.as_ref().unwrap().mapped(other));
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    assert_eq!(c.state.windows.lookup(Content::Native(other)), Some(key));
+    c.enter();
+    wait_until(&mut c, |c| c.state.windows.names.is_empty());
+    assert!(c.state.error.is_none(), "{:?}", c.state.error);
+    Ok(())
+}
+
+impl Editor {
+    fn enter(
+        &mut self,
+        queue: &mut wayland_client::EventQueue<Self>,
+        target: &wl_surface::WlSurface,
+    ) -> Result<()> {
+        while self.pressed.is_none() {
+            queue.blocking_dispatch(self)?;
+        }
+        assert_eq!(self.pressed.take().as_ref(), Some(target));
+        Ok(())
+    }
+}
+
+enum Scenario {
+    Save,
+    Remap,
+}
+
+fn run_editor(scenario: Scenario) -> Result<()> {
     let connection = Connection::connect_to_env()?;
     let (globals, mut queue) = registry_queue_init::<Editor>(&connection)?;
     let qh = &queue.handle();
@@ -242,6 +339,19 @@ fn run_editor() -> Result<()> {
     let editor_surface = compositor.create_surface(qh, ());
     let (_, document) = role(&editor_surface);
     editor_surface.commit();
+    if let Scenario::Remap = scenario {
+        let other = compositor.create_surface(qh, ());
+        let _role = role(&other);
+        editor.enter(&mut queue, &editor_surface)?;
+        other.commit();
+        editor.enter(&mut queue, &other)?;
+        other.attach(None, 0, 0);
+        other.commit();
+        editor.enter(&mut queue, &editor_surface)?;
+        editor.mapped.retain(|surface| surface != &other);
+        other.commit();
+        return editor.enter(&mut queue, &editor_surface);
+    }
     while !editor.close {
         queue.blocking_dispatch(&mut editor)?;
     }
@@ -262,13 +372,7 @@ fn run_editor() -> Result<()> {
     let (_, palette) = role(&tool);
     palette.set_parent(Some(&document));
     tool.commit();
-    let mut enter = |target| -> Result<()> {
-        while editor.pressed.is_none() {
-            queue.blocking_dispatch(&mut editor)?;
-        }
-        assert_eq!(editor.pressed.take().as_ref(), Some(target));
-        Ok(())
-    };
+    let mut enter = |target| editor.enter(&mut queue, target);
     enter(&save)?;
     let root = dialogs.get_xdg_dialog(&document, qh, ());
     root.set_modal();

@@ -81,12 +81,11 @@ fn interaction_native_close_can_be_declined_and_retried() -> Result<()> {
     let id = c.state.windows.lookup(owner.owner()).unwrap();
     c.state.install(owner, crate::state::PRINT.into())?;
     c.update();
-    c.embed(&[&[
+    c.embed_ready(&[&[
         "/usr/bin/python3".into(),
         "-c".into(),
         DECLINING_EDITOR.into(),
     ]])?;
-    c.session.as_ref().unwrap().snapshot()?;
     c.dom.resolve_at_time_origin();
     c.click("[data-action='increase:copies']");
     c.click("[data-action='guest-close:0-0']");
@@ -121,8 +120,7 @@ Gtk.main()"#
     let mut c = client(Mode::Files, width, height);
     c.state.windows.launch(["Editor".into()], include_files);
     c.update();
-    c.embed(&[&["/usr/bin/python3".into(), "-c".into(), script.into()]])?;
-    c.session.as_ref().unwrap().snapshot()?;
+    c.embed_ready(&[&["/usr/bin/python3".into(), "-c".into(), script.into()]])?;
     Ok(c)
 }
 

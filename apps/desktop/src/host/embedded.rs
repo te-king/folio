@@ -7,7 +7,7 @@ use blitz_traits::events::{BlitzPointerEvent, MouseEventButton, PointerCoords, U
 use folio_wayland::{Compositor, Frame, Input, Launch, PressId, Size, WindowId};
 use kurbo::{Affine, Rect, RoundedRect};
 use peniko::{Blob, Fill, ImageAlphaType, ImageBrush, ImageData, ImageFormat};
-use std::{cell::RefCell, collections::BTreeMap, ffi::OsString, rc::Rc, time::Duration};
+use std::{cell::RefCell, collections::BTreeMap, ffi::OsString, rc::Rc};
 use winit::platform::scancode::PhysicalKeyExtScancode;
 
 fn element(id: WindowId) -> String {
@@ -201,16 +201,6 @@ impl Session {
             dom.mutate()
                 .set_custom_widget(node, Box::new(Surface(self.slots[&id].clone())));
         }
-    }
-    pub fn snapshot(&self) -> Result<()> {
-        let start = std::time::Instant::now();
-        for &id in self.slots.keys() {
-            let frame = self
-                .display
-                .wait_for_frame(id, Duration::from_secs(8).saturating_sub(start.elapsed()))?;
-            self.present(id, Some(frame));
-        }
-        Ok(())
     }
     #[cfg(test)]
     pub fn dimensions(&self, id: WindowId) -> Option<Size> {

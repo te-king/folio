@@ -96,9 +96,9 @@ pub fn snapshot(
     } else {
         let mut client = Client::new(state, w, h);
         client.layout = layout;
-        client.embed(argv)?;
-        client.session.as_ref().unwrap().snapshot()?;
-        if let Some(app) = client.state.registrations.inspect.take() {
+        let inspect = client.state.registrations.inspect.take();
+        client.embed_ready(argv)?;
+        if let Some(app) = inspect {
             client.state.inspect_for_export(app)?;
             client.update();
         }
@@ -259,20 +259,51 @@ impl Client {
         let session = Session::start(&mut self.dom, argv, channels.guests, move || wake.wake())?;
         self.state
             .connect_plugins(&session.display, channels.host)?;
+        self.state.windows.sync_navigation(|id| session.mapped(id));
         self.session = Some(session);
         self.apply_keyboard(false);
         Ok(())
     }
+    // Snapshot exports and tests wait for the reserved windows only.
+    // Install their buffers through the same path as live updates.
+    fn embed_ready(&mut self, argv: &[&[OsString]]) -> Result<()> {
+        use std::time::{Duration, Instant};
+        self.embed(argv)?;
+        let session = self.session.as_ref().unwrap();
+        let mut updates = folio_wayland::Changes::default();
+        let start = Instant::now();
+        for index in 0..argv.len() {
+            let id = WindowId::first(index);
+            let frame = session
+                .display
+                .wait_for_frame(id, Duration::from_secs(8).saturating_sub(start.elapsed()))?;
+            updates.windows.insert(id, Update::Present(Some(frame)));
+        }
+        self.apply_guest_updates(updates);
+        Ok(())
+    }
+
     fn read_guest(&mut self) -> bool {
-        let Some(session) = &mut self.session else {
+        let Some(session) = &self.session else {
             return false;
         };
-        let updates = session.display.take();
+        self.apply_guest_updates(session.display.take())
+    }
+
+    fn apply_guest_updates(&mut self, updates: folio_wayland::Changes) -> bool {
         if updates.is_empty() {
             return false;
         }
+        // A local popup owns its own keyboard input. Its backing client
+        // cannot take the editor away by mapping or unmapping a surface.
+        let foreground = self
+            .state
+            .windows
+            .guest()
+            .filter(|_| self.state.dialog.is_none() && self.focused_popup().is_none());
+        let session = self.session.as_mut().unwrap();
         let repaint = !updates.windows.is_empty();
-        let mut rebuild = false;
+        let mut rebuild = !updates.exits.is_empty();
         let mut focus = FocusBatch {
             parents: updates.parents,
             modal: updates.modal,
@@ -280,13 +311,6 @@ impl Client {
             ..Default::default()
         };
         let mut closed = Vec::new();
-        let mut focus_changed =
-            !focus.parents.is_empty() || !focus.modal.is_empty() || !focus.minimized.is_empty();
-        let foreground = self
-            .state
-            .windows
-            .guest()
-            .filter(|_| self.state.dialog.is_none());
         for (id, update) in updates.windows {
             match update {
                 Update::Present(frame) => {
@@ -310,9 +334,10 @@ impl Client {
                     }
                     let mapped = frame.is_some();
                     if session.present(id, frame) {
-                        focus_changed = true;
                         if mapped {
                             focus.first_frames.insert(id);
+                        } else {
+                            focus.unmapped.insert(id);
                         }
                     }
                     if mapped
@@ -338,6 +363,9 @@ impl Client {
                 }
             }
         }
+        let focus_changed = rebuild || !focus.is_empty();
+        let keyboard_changed = foreground
+            .is_some_and(|id| focus.first_frames.contains(&id) || focus.unmapped.contains(&id));
         if focus_changed {
             let owner = foreground.filter(|id| {
                 self.state.dialog.is_none() && !updates.exits.contains_key(&id.client)
@@ -365,7 +393,6 @@ impl Client {
             if let Err(reason) = result {
                 self.state.error = Some(reason);
             }
-            rebuild = true;
         }
         if rebuild {
             self.layout_deferred = true;
@@ -384,9 +411,9 @@ impl Client {
                 self.finish_command(result);
             }
         }
-        // A hint alone need not rebuild the desktop. It can still
-        // invalidate a tentative choice and return input to its owner.
-        if !refresh && focus_changed && self.check_switcher() {
+        // An active surface can lose or regain input without changing
+        // the layout. A hint alone can invalidate a tentative choice.
+        if !refresh && focus_changed && (self.check_switcher() || keyboard_changed) {
             self.apply_keyboard(false);
             refresh = true;
         }
@@ -447,7 +474,7 @@ impl Client {
         let editor = self.remember_editor();
         self.focus.prune(&self.state.windows);
         if self.state.dialog.is_none()
-            && let Some(content) = self.state.windows.active()
+            && let Some(content) = self.state.windows.commit_selection()
         {
             self.state.context = content.app();
         }
