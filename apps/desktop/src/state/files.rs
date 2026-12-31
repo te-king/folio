@@ -226,15 +226,15 @@ mod tests {
         )?;
         let stale = desktop.rx.recv_timeout(std::time::Duration::from_secs(5))?;
         std::fs::write(root.path().join("new.txt"), "new")?;
-        desktop.command(App::Files, "close", "")?;
-        desktop.command(App::Calendar, "show:files", "")?;
+        desktop.command(App::FILES, "close", "")?;
+        desktop.command(App::CALENDAR, "show:files", "")?;
         desktop.receive(stale)?;
-        assert!(desktop.browser(App::Files).reads.busy());
-        assert!(!desktop.browser(App::Files).files.loaded());
+        assert!(desktop.browser(App::FILES).reads.busy());
+        assert!(!desktop.browser(App::FILES).files.loaded());
         let fresh = desktop.rx.recv_timeout(std::time::Duration::from_secs(5))?;
         desktop.receive(fresh)?;
         assert_eq!(
-            desktop.browser(App::Files).files.entries()[0].name,
+            desktop.browser(App::FILES).files.entries()[0].name,
             "new.txt"
         );
         Ok(())

@@ -50,7 +50,7 @@ impl WindowBindings {
         };
         ws.register(Builtin(app));
         if mode == Mode::Both {
-            ws.register(Builtin(App::Files));
+            ws.register(Builtin(App::FILES));
         }
         ws
     }
@@ -144,7 +144,7 @@ impl WindowBindings {
 
     /// An explicit launch request overrides an earlier close in the profile.
     pub fn request_builtins(&mut self, mode: Mode) {
-        for (app, single) in [(App::Calendar, Mode::Calendar), (App::Files, Mode::Files)] {
+        for (app, single) in [(App::CALENDAR, Mode::Calendar), (App::FILES, Mode::Files)] {
             if mode == Mode::Both || mode == single {
                 self.register(Builtin(app));
             }
@@ -168,7 +168,7 @@ impl WindowBindings {
 
     pub fn close(&mut self, window: Content) {
         if let Builtin(app) = window
-            && !matches!(app, App::FilesWindow(_))
+            && app.extra_slot().is_none()
             && !self.closed_builtins.contains(&app)
         {
             self.closed_builtins.push(app);
@@ -199,20 +199,20 @@ mod tests {
     use super::*;
     #[test]
     fn independently_minimize_zoom_close_and_restore() {
-        let mut w = WindowBindings::new(Mode::Calendar, App::Calendar);
+        let mut w = WindowBindings::new(Mode::Calendar, App::CALENDAR);
         w.launch(["Terminal".into(), "Terminal".into()], true);
         let (a, b) = (Surface::first(0), Surface::first(1));
-        assert_eq!(w.shown(), [Builtin(App::Calendar), Native(a), Native(b)]);
+        assert_eq!(w.shown(), [Builtin(App::CALENDAR), Native(a), Native(b)]);
         w.toggle_zoom(Native(a));
         assert_eq!(w.shown(), [Native(a)]);
         w.toggle_zoom(Native(a));
         assert_eq!(w.shown().len(), 3);
         w.hide(Native(a));
         assert_eq!(w.guest(), Some(b));
-        w.closed(b, App::Calendar);
-        assert_eq!(w.active(), Some(Builtin(App::Calendar)));
-        w.tile(App::Calendar);
-        assert_eq!(w.shown(), [Builtin(App::Calendar), Native(a)]);
+        w.closed(b, App::CALENDAR);
+        assert_eq!(w.active(), Some(Builtin(App::CALENDAR)));
+        w.tile(App::CALENDAR);
+        assert_eq!(w.shown(), [Builtin(App::CALENDAR), Native(a)]);
         assert_eq!(w.id("1-0"), None);
     }
 }

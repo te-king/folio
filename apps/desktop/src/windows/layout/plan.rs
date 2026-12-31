@@ -21,8 +21,8 @@ impl Plan {
     pub fn restore(&mut self, ws: &mut WindowBindings, launches: &Launches) {
         for key in &self.previous.closed {
             match key {
-                Key::Calendar => ws.close(Content::Builtin(crate::App::Calendar)),
-                Key::Files => ws.close(Content::Builtin(crate::App::Files)),
+                Key::Calendar => ws.close(Content::Builtin(crate::App::CALENDAR)),
+                Key::Files => ws.close(Content::Builtin(crate::App::FILES)),
                 Key::FilesWindow(_) | Key::Native { .. } => unreachable!("validated built-in key"),
             }
         }
@@ -41,10 +41,10 @@ impl Plan {
         if matches || ws.recent().next().is_none() {
             for entry in entries {
                 if let Key::FilesWindow(n) = entry.window {
-                    ws.register(Content::Builtin(crate::App::FilesWindow(n)));
+                    ws.register(Content::Builtin(crate::App::files(n)));
                 }
             }
-            for app in [crate::App::Calendar, crate::App::Files] {
+            for app in [crate::App::CALENDAR, crate::App::FILES] {
                 let builtin = Content::Builtin(app);
                 if launches
                     .key(builtin)
