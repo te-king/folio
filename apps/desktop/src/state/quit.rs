@@ -62,13 +62,15 @@ impl QuitReview {
             });
         let first = guests.next()?;
         let mut next = first;
-        let mut deepest = 0;
+        // Only reviewed windows may participate. Preserve review order
+        // when two siblings have the same priority.
+        let mut highest = Default::default();
         for candidate in guests {
-            if let Some(depth) = windows.native.depth(first.1, candidate.1)
-                && depth > deepest
+            if let Some(priority) = windows.native.priority(first.1, candidate.1)
+                && priority > highest
             {
                 next = candidate;
-                deepest = depth;
+                highest = priority;
             }
         }
         Some(next)

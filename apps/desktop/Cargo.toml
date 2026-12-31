@@ -36,3 +36,7 @@ peniko = "0.6"
 futures-util = "0.3"
 keyboard-types = "0.8"
 folio-wayland = { path = "../../crates/wayland" }
+
+[dev-dependencies]
+wayland-client = "0.31.15"
+wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }

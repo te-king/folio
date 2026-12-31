@@ -20,8 +20,18 @@ impl Arrival {
     }
 }
 
+// Compare branches by the number of explicitly modal links first. A
+// nested prompt inherits the priority of each dialog it blocks. Depth
+// still orders a branch from child to parent and breaks non-modal ties.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct DialogPriority {
+    modal_links: usize,
+    depth: usize,
+}
+
 #[derive(Default)]
 pub struct NativeFocus {
+    modal: BTreeSet<Surface>,
     parents: BTreeMap<Surface, Surface>,
     // An xdg-toplevel may announce its parent after creation but before
     // attaching a buffer. A restored window already has a placement.
@@ -38,6 +48,7 @@ impl NativeFocus {
     }
 
     pub(super) fn closed(&mut self, id: Surface) {
+        self.modal.remove(&id);
         self.parents.remove(&id);
         self.parents.retain(|_, parent| *parent != id);
         self.awaiting_map.remove(&id);
@@ -91,32 +102,38 @@ impl NativeFocus {
         None
     }
 
-    // Return the top of the path (stopping at the requested owner) and
-    // distance. Bound the walk even if the client provides a cycle.
-    fn path(&self, owner: Surface, mut id: Surface) -> Option<(Surface, usize)> {
+    // Stop at the requested owner or the root. Bound the walk even if
+    // a client supplies a cycle. An unparented modal hint has no effect.
+    fn path(&self, owner: Surface, mut id: Surface) -> Option<(Surface, DialogPriority)> {
         if owner.client != id.client {
             return None;
         }
-        for depth in 0..=self.parents.len() {
+        let mut priority = DialogPriority::default();
+        for _ in 0..=self.parents.len() {
             if id == owner {
-                return Some((owner, depth));
+                return Some((owner, priority));
             }
             let Some(parent) = self.parents.get(&id) else {
-                return Some((id, depth));
+                return Some((id, priority));
             };
+            priority.modal_links += usize::from(self.modal.contains(&id));
+            priority.depth += 1;
             id = *parent;
         }
         None
     }
 
-    /// A reviewed dialog may block its parent. Close it first, retaining
-    /// review order for independent documents.
-    pub fn depth(&self, owner: Surface, id: Surface) -> Option<usize> {
-        let (root, depth) = self.path(owner, id)?;
-        (root == owner).then_some(depth)
+    pub fn priority(&self, owner: Surface, id: Surface) -> Option<DialogPriority> {
+        let (root, priority) = self.path(owner, id)?;
+        (root == owner).then_some(priority)
     }
 
-    // Prefer the deepest explicit descendant. Only ordinary arrivals
+    #[cfg(test)]
+    pub fn depth(&self, owner: Surface, id: Surface) -> Option<usize> {
+        self.priority(owner, id).map(|priority| priority.depth)
+    }
+
+    // Prefer an explicit descendant. Only ordinary arrivals
     // and quit prompts can use a newly arrived root as a fallback.
     fn select(
         &self,
@@ -127,8 +144,8 @@ impl NativeFocus {
         candidates
             .filter(|&id| id != owner)
             .filter_map(|id| {
-                let (root, depth) = self.path(owner, id)?;
-                (root == owner || fallback(id, root)).then_some((root == owner, depth, id))
+                let (root, priority) = self.path(owner, id)?;
+                (root == owner || fallback(id, root)).then_some((root == owner, priority, id))
             })
             .max()
             .map(|(_, _, id)| id)
@@ -174,6 +191,14 @@ impl WindowBindings {
         if self.names.contains_key(&child) {
             self.native
                 .reparent(child, parent.filter(|id| self.names.contains_key(id)));
+        }
+    }
+
+    pub fn set_modal(&mut self, id: Surface, modal: bool) {
+        if modal && self.names.contains_key(&id) {
+            self.native.modal.insert(id);
+        } else {
+            self.native.modal.remove(&id);
         }
     }
 
@@ -243,6 +268,7 @@ mod tests {
         focus.reparent(child, Some(owner));
         assert_eq!(focus.preferred(owner, &candidates, |_| true), Some(child));
         focus.reparent(child, None);
+        focus.modal.insert(child);
         assert_eq!(focus.preferred(owner, &candidates, |_| true), Some(peer));
         assert_eq!(focus.preferred(owner, &candidates, |id| id == other), None);
     }
@@ -364,6 +390,57 @@ mod tests {
         client: 0,
         number: 4,
     };
+
+    #[test]
+    fn a_parented_modal_branch_beats_deeper_tools_only_during_automatic_selection() {
+        let mut windows = dialogs();
+        windows.activate(Content::Native(EDITOR));
+        windows.open(REPLACE, "Tools".into(), false);
+        windows.open(OTHER, "Palette".into(), false);
+        windows.set_parent(REPLACE, Some(EDITOR));
+        windows.set_parent(OTHER, Some(REPLACE));
+        windows.set_modal(SAVE, true);
+        let frames = BTreeSet::from([SAVE, REPLACE, OTHER]);
+        for &id in &frames {
+            windows.native.arriving(id, EDITOR);
+        }
+        assert!(windows.resolve_native_focus(Some(EDITOR), BTreeMap::new(), frames, |_| true));
+        assert_eq!(windows.guest(), Some(SAVE));
+
+        // The folder chooser inherits Save's priority. A hint by itself
+        // cannot activate a different branch or bypass an eligibility check.
+        let all = [SAVE, FOLDER, REPLACE, OTHER].into();
+        assert_eq!(
+            windows.native.preferred(EDITOR, &all, |_| true),
+            Some(FOLDER)
+        );
+        assert_eq!(
+            windows.native.preferred(EDITOR, &all, |id| id != FOLDER),
+            Some(SAVE)
+        );
+        windows.set_modal(OTHER, true);
+        assert!(!windows.resolve_native_focus(
+            Some(SAVE),
+            BTreeMap::new(),
+            BTreeSet::new(),
+            |_| true
+        ));
+        assert_eq!(windows.guest(), Some(SAVE));
+        windows.set_modal(OTHER, false);
+        windows.set_parent(SAVE, None);
+        assert_eq!(
+            windows.native.preferred(EDITOR, &all, |_| true),
+            Some(OTHER)
+        );
+        windows.set_parent(SAVE, Some(EDITOR));
+        assert_eq!(
+            windows.native.preferred(EDITOR, &all, |_| true),
+            Some(FOLDER)
+        );
+        windows.closed(SAVE, App::Files);
+        windows.set_modal(SAVE, true);
+        assert!(windows.native.modal.is_empty());
+    }
 
     fn with_pending_dialog() -> WindowBindings {
         let mut windows = dialogs();

@@ -120,6 +120,9 @@ pub struct Changes {
     /// The last xdg-toplevel parent change per child. A frame can neither
     /// erase a parent change nor be required for one.
     pub parents: BTreeMap<WindowId, ParentChange>,
+    /// Latest xdg-dialog hint. It can change independently of both
+    /// parentage and buffers. False also covers dialog object destruction.
+    pub modal: BTreeMap<WindowId, bool>,
     pub minimized: BTreeSet<WindowId>,
     pub drag: Option<(WindowId, PressId, WindowDrag)>,
     pub exits: BTreeMap<usize, Result<(), String>>,
@@ -128,6 +131,7 @@ impl Changes {
     pub fn is_empty(&self) -> bool {
         self.windows.is_empty()
             && self.parents.is_empty()
+            && self.modal.is_empty()
             && self.exits.is_empty()
             && self.minimized.is_empty()
             && self.drag.is_none()
@@ -152,6 +156,7 @@ impl Mailbox {
             } else {
                 current.windows.extend(batch.windows);
                 current.parents.extend(batch.parents);
+                current.modal.extend(batch.modal);
                 current.minimized.extend(batch.minimized);
                 current.exits.extend(batch.exits);
                 current.drag = batch.drag.or(current.drag);
@@ -385,7 +390,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
-    fn parent_changes_coalesce_independently_of_buffers() {
+    fn parent_and_modal_changes_coalesce_independently_of_each_other_and_buffers() {
         let mailbox = Mailbox {
             latest: Mutex::default(),
             ready: Condvar::new(),
@@ -402,6 +407,13 @@ mod tests {
                 ..Changes::default()
             })
         };
+        let hint = |modal| {
+            mailbox.publish(Changes {
+                modal: BTreeMap::from([(child, modal)]),
+                ..Changes::default()
+            })
+        };
+        hint(true);
         reparent(ParentChange::Set(Some(owner)));
         mailbox.publish(Changes {
             windows: BTreeMap::from([(child, Update::Present(None))]),
@@ -411,7 +423,9 @@ mod tests {
             mailbox.latest.lock().unwrap().parents[&child],
             ParentChange::Set(Some(owner))
         );
+        assert!(mailbox.latest.lock().unwrap().modal[&child]);
         reparent(ParentChange::Set(None));
+        hint(false);
         assert_eq!(
             mailbox.latest.lock().unwrap().parents[&child],
             ParentChange::Set(None)
@@ -423,6 +437,7 @@ mod tests {
         });
         let batch = mailbox.latest.lock().unwrap();
         assert_eq!(batch.parents[&child], ParentChange::Unmapped(owner));
+        assert!(!batch.modal[&child]);
         assert!(matches!(batch.windows[&child], Update::Closed));
     }
 

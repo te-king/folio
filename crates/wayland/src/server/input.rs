@@ -93,7 +93,7 @@ impl Server {
             && pointer.has_grab(serial)
             && self.seat.owns(&seat)
             && self.buttons == [0x110]
-            && let Some(id) = self.owner(top.wl_surface())
+            && let Some(id) = self.toplevel_id(&top)
             && self.focused == Some(id)
             && self.hovering == Some(id)
             && let Some(surface) = pointer.current_focus()

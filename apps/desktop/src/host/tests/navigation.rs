@@ -20,6 +20,7 @@ impl Client {
             Code::PageUp => Key::Named(NamedKey::PageUp),
             Code::PageDown => Key::Named(NamedKey::PageDown),
             Code::Tab => Key::Named(NamedKey::Tab),
+            Code::Enter => Key::Named(NamedKey::Enter),
             Code::Escape => Key::Named(NamedKey::Escape),
             Code::Backquote => Key::Character("`".into()),
             _ => unreachable!(),

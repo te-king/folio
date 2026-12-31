@@ -1,3 +1,5 @@
+mod modal;
+
 use super::*;
 use crate::state::{Dialog, Presentation, SEARCH, TICKETS};
 use anyhow::bail;
@@ -482,6 +484,29 @@ fn quit_reviews_each_document_and_closes_its_existing_dialogs_first() -> Result<
 }
 
 #[test]
+fn quit_prioritizes_reviewed_modal_dialogs_and_preserves_plain_sibling_order() -> Result<()> {
+    let mut c = client(Mode::Files, 1280, 800);
+    let d = &mut c.state;
+    d.windows.launch(["Editor".into()], true);
+    let window = |number| WindowId { client: 0, number };
+    let (tools, palette, save) = (window(1), window(2), window(3));
+    for id in [tools, palette, save] {
+        d.guest_opened(id, "Dialog".into());
+        d.windows.set_parent(id, Some(FIRST));
+    }
+    d.request_quit()?;
+    d.windows.set_modal(save, true);
+    let mut effect = d.command(d.context, "confirm-quit", "")?;
+    for expected in [save, tools, palette, FIRST] {
+        assert!(matches!(effect, CommandEffect::CloseGuest(id) if id == expected));
+        d.guest_exited(expected);
+        effect = d.after_guest_updates(|_| true)?;
+    }
+    assert!(matches!(effect, CommandEffect::Quit));
+    Ok(())
+}
+
+#[test]
 fn quit_follows_nested_prompts_and_stops_before_another_documents_new_dialog() -> Result<()> {
     let mut c = client(Mode::Files, 1280, 800);
     let d = &mut c.state;
@@ -498,6 +523,8 @@ fn quit_follows_nested_prompts_and_stops_before_another_documents_new_dialog() -
         d.guest_opened(id, "Tools".into());
         d.windows.set_parent(id, Some(parent));
     }
+    // Another document's modal prompt has no claim on the reviewed owner.
+    d.windows.set_modal(extra, true);
     // Announcing a toplevel does not make it ready for keyboard input.
     for (mapped, expected) in [
         (vec![FIRST, extra], FIRST),

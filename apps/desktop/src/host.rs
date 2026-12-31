@@ -275,7 +275,7 @@ impl Client {
         let mut rebuild = false;
         let mut first_frames = std::collections::BTreeSet::new();
         let mut closed = Vec::new();
-        let mut focus_changed = !updates.parents.is_empty();
+        let mut focus_changed = !updates.parents.is_empty() || !updates.modal.is_empty();
         let foreground = self
             .state
             .windows
@@ -337,6 +337,9 @@ impl Client {
             rebuild = true;
         }
         if focus_changed {
+            for (id, modal) in updates.modal {
+                self.state.windows.set_modal(id, modal);
+            }
             let owner = foreground.filter(|id| {
                 self.state.dialog.is_none() && !updates.exits.contains_key(&id.client)
             });
@@ -371,10 +374,19 @@ impl Client {
         if rebuild {
             self.layout_deferred = true;
         }
-        let refresh = rebuild || (focus_changed && self.state.closing_clients());
-        if refresh {
+        let mut refresh = rebuild;
+        if rebuild || (focus_changed && self.state.closing_clients()) {
+            let previous = self.state.quit_window();
             let result = self.state.after_guest_updates(|id| session.mapped(id));
-            self.finish_command(result);
+            // Link and hint changes can reorder the candidates without
+            // changing the displayed prompt. A map or unmap still needs
+            // keyboard synchronization even when the target stays put.
+            refresh |= repaint
+                || !matches!(result, Ok(CommandEffect::Unchanged))
+                || previous != self.state.quit_window();
+            if refresh {
+                self.finish_command(result);
+            }
         }
         let drag = updates
             .drag

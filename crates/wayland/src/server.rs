@@ -1,3 +1,4 @@
+mod dialog;
 mod input;
 use super::{
     Changes, Input, Mailbox, ManagedProcess, ParentChange, PressId, Request, Size, Update,
@@ -53,6 +54,7 @@ use smithay::{
             PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler,
             XdgShellState, XdgToplevelSurfaceData,
             decoration::{XdgDecorationHandler, XdgDecorationState},
+            dialog::XdgDialogState,
         },
         shm::{ShmHandler, ShmState},
     },
@@ -170,6 +172,7 @@ pub(super) fn run(
     seat.add_keyboard(Default::default(), 400, 30)
         .context("Initializing XKB keyboard")?;
     let _decorations = XdgDecorationState::new::<Server>(&dh);
+    let _dialogs = XdgDialogState::new::<Server>(&dh);
     let _outputs = OutputManagerState::new_with_xdg_output::<Server>(&dh);
     let output = Output::new(
         "Folio-1".into(),
@@ -357,6 +360,9 @@ impl Server {
             self.windows.retain(|id, _| id.client != index);
             self.pending.exits.insert(index, result);
         }
+        self.release_missing_focus();
+    }
+    fn release_missing_focus(&mut self) {
         if self
             .focused
             .is_some_and(|id| !self.windows.contains_key(&id))
@@ -376,6 +382,14 @@ impl Server {
             .find(|(_, w)| w.owns(surface))
             .map(|(&id, _)| id)
     }
+    // A dialog can outlive its role. Smithay compares ToplevelSurface
+    // handles by wl_surface, which a client can reuse for a new role.
+    fn toplevel_id(&self, top: &ToplevelSurface) -> Option<WindowId> {
+        self.windows.iter().find_map(|(&id, window)| {
+            (window.top.as_ref()?.xdg_toplevel() == top.xdg_toplevel()).then_some(id)
+        })
+    }
+
     fn mapped_parent(&self, id: WindowId, surface: &WlSurface) -> Option<WindowId> {
         self.windows.iter().find_map(|(&key, window)| {
             (key.client == id.client
@@ -495,6 +509,7 @@ impl XdgDecorationHandler for Server {
         }
     }
 }
+
 impl XdgShellHandler for Server {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.shell
@@ -524,7 +539,7 @@ impl XdgShellHandler for Server {
         }
     }
     fn parent_changed(&mut self, top: ToplevelSurface) {
-        let Some(id) = self.owner(top.wl_surface()) else {
+        let Some(id) = self.toplevel_id(&top) else {
             return;
         };
         let parent = top.parent().and_then(|surface| {
@@ -537,15 +552,13 @@ impl XdgShellHandler for Server {
         self.pending.parents.insert(id, ParentChange::Set(parent));
     }
     fn toplevel_destroyed(&mut self, top: ToplevelSurface) {
-        if let Some(id) = self.owner(top.wl_surface()) {
-            if self.focused == Some(id) {
-                self.focus(None);
-            }
-            if self.hovering == Some(id) {
-                self.leave();
-            }
+        if let Some(id) = self.toplevel_id(&top) {
             self.unmap_toplevel(id);
-            self.windows.remove(&id);
+            // Remove the role before clearing seat focus. Deactivating a
+            // dead role would send a configure its client cannot acknowledge.
+            let mut window = self.windows.remove(&id).unwrap();
+            window.popups.dismiss(&mut window.tree);
+            self.release_missing_focus();
             self.pending.windows.insert(id, Update::Closed);
         }
     }
@@ -574,7 +587,7 @@ impl XdgShellHandler for Server {
         self.window_drag(top, seat, serial, kind);
     }
     fn minimize_request(&mut self, top: ToplevelSurface) {
-        if let Some(id) = self.owner(top.wl_surface()) {
+        if let Some(id) = self.toplevel_id(&top) {
             self.pending.minimized.insert(id);
         }
     }

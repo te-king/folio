@@ -64,6 +64,8 @@ cargo test --locked -p folio-desktop --lib embedded_ -- --ignored
 
 These exercise multiple independent programs, two windows from one process, animated SHM buffers, image subsurfaces, Ctrl+wheel zoom, menu grabs and keyboard focus transfers. The desktop tests type through Blitz into a terminal running `/bin/cat` and inspect actual Vello pixels after window switches, resizing, overlap and popup creation.
 
+The `embedded_modal_prompt` test runs a small Rust Wayland client over the private application socket. It reuses a surface, changes xdg-dialog hints without repainting, checks keyboard delivery and returns focus to the document when the prompts close. Run it alone with `cargo test --locked -p folio-desktop --lib embedded_modal_prompt -- --ignored`. It needs no toolkit support for xdg-dialog.
+
 With Weston 14, `cargo test --locked -p folio-wayland --test weston_menu -- --ignored` also selects **Open Terminal** in the real popup and waits for the new toplevel. Use `cargo test --locked -p folio-desktop --lib weston_title_bar -- --ignored` to check drag transfer from a client-side header. Both checks depend on that version’s decoration or menu layout.
 
 To exercise the actual Winit host close path, use a private runtime directory, GTK 3, PyGObject and a software Vulkan driver with Wayland SHM presentation. On a system with Mesa Lavapipe, select its installed ICD if necessary. This test runs Folio on a private Smithay display with Print Studio inside it. It cancels one close request and confirms the next using the keyboard.
