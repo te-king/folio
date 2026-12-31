@@ -54,7 +54,7 @@ def control(node, number):
     if (not all(states.contains(s) for s in (State.ENABLED, State.SENSITIVE,
                                              State.SHOWING, State.VISIBLE))
             or any(states.contains(s) for s in (State.READ_ONLY, State.DEFUNCT, State.STALE))
-            or not node.is_value()):
+            or node.get_value_iface() is None):
         return None
     fields = (node.get_minimum_value(), node.get_maximum_value(),
               node.get_minimum_increment(), node.get_current_value())
