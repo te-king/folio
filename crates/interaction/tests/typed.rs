@@ -1,4 +1,4 @@
-use folio_interaction::{Kind, Reply, Request, SelectionMode, Snapshot, Value, Values};
+use folio_interaction::{Edit, Kind, Reply, Request, SelectionMode, Snapshot, Value, Values};
 use serde_json::json;
 
 fn fixture() -> serde_json::Value {
@@ -21,6 +21,62 @@ fn snapshot() -> Snapshot {
 }
 fn ids(values: &[&str]) -> Value {
     Value::Selection(values.iter().map(|s| s.to_string()).collect())
+}
+
+#[test]
+fn local_edits_resolve_ids_and_clear_when_back_at_the_snapshot() {
+    let s = snapshot();
+    s.validate().unwrap();
+    for (key, edit, expected, revert) in [
+        ("duplex", Edit::Toggle, Value::Boolean(true), Edit::Toggle),
+        (
+            "paper",
+            Edit::Pick(1),
+            Value::Text("b".into()),
+            Edit::Pick(0),
+        ),
+        ("files", Edit::Pick(0), ids(&["#a", "b"]), Edit::Pick(0)),
+        (
+            "job",
+            Edit::Text("New".into()),
+            Value::Text("New".into()),
+            Edit::Text("Draft".into()),
+        ),
+    ] {
+        let draft = s.edit(key, None, edit).unwrap();
+        assert_eq!(draft.as_ref(), Some(&expected));
+        assert_eq!(s.edit(key, draft.as_ref(), revert).unwrap(), None);
+        let mut values = s.values();
+        values.insert(key.into(), expected);
+        assert!(s.prepare(&values).is_ok());
+    }
+}
+
+#[test]
+fn drafts_reject_read_only_inputs_invalid_operations_and_stale_ids() {
+    let s = snapshot();
+    for (key, edit) in [
+        ("status", Edit::Text("Ready".into())),
+        ("recent", Edit::Pick(0)),
+        ("unknown", Edit::Toggle),
+        ("preview", Edit::Toggle),
+        ("files", Edit::Toggle),
+        ("copies", Edit::Pick(0)),
+        ("paper", Edit::Text("a".into())),
+        ("paper", Edit::Pick(2)),
+        ("files", Edit::Pick(2)),
+        ("job", Edit::Text("too long".into())),
+    ] {
+        assert!(s.edit(key, None, edit).is_err(), "{key}");
+    }
+    assert!(
+        s.edit("paper", Some(&Value::Text("removed".into())), Edit::Pick(0))
+            .is_err()
+    );
+    assert!(
+        s.edit("files", Some(&ids(&["removed"])), Edit::Pick(0))
+            .is_err()
+    );
 }
 
 #[test]

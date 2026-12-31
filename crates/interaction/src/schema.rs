@@ -1,6 +1,6 @@
 //! Data a provider grants to one window. The wire format contains no HTML.
 use crate::{Request, text};
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -226,7 +226,58 @@ impl Kind {
         }
     }
 }
-impl Collection {
+/// A local edit gesture, never a provider request. Numeric drafts live in
+/// the panel expression engine and are validated again at preparation.
+#[derive(Debug)]
+pub enum Edit {
+    Toggle,
+    Pick(usize),
+    Text(String),
+}
+
+trait EditableInput {
+    fn initial(&self) -> Value;
+    fn accepts(&self, value: &Value) -> bool;
+    fn apply(&self, current: &Value, edit: Edit) -> Result<Value>;
+}
+
+impl EditableInput for Property {
+    fn initial(&self) -> Value {
+        self.kind.value()
+    }
+
+    fn accepts(&self, value: &Value) -> bool {
+        self.kind.accepts(value)
+    }
+
+    fn apply(&self, current: &Value, edit: Edit) -> Result<Value> {
+        ensure!(self.accepts(current), "Invalid property draft");
+        let next = match (&self.kind, edit, current) {
+            (Kind::Boolean { .. }, Edit::Toggle, Value::Boolean(b)) => Value::Boolean(!b),
+            (Kind::Choice { options, .. }, Edit::Pick(index), _) => {
+                Value::Text(options.get(index).context("Unknown option")?.id.clone())
+            }
+            (Kind::Text { .. }, Edit::Text(value), _) => Value::Text(value),
+            _ => bail!("Wrong property operation"),
+        };
+        ensure!(self.accepts(&next), "Invalid property value");
+        Ok(next)
+    }
+}
+
+impl EditableInput for Collection {
+    fn initial(&self) -> Value {
+        let selection = self.selection.as_ref().expect("selectable input");
+        Value::Selection(selection.selected.clone())
+    }
+
+    fn apply(&self, current: &Value, edit: Edit) -> Result<Value> {
+        let Edit::Pick(index) = edit else {
+            bail!("Choose a collection item")
+        };
+        self.pick(current, index)
+    }
+
     fn accepts(&self, value: &Value) -> bool {
         let (Some(s), Value::Selection(ids)) = (&self.selection, value) else {
             return false;
@@ -241,6 +292,8 @@ impl Collection {
                 .filter(|id| ids.contains(id))
                 .eq(ids)
     }
+}
+impl Collection {
     pub fn pick(&self, current: &Value, index: usize) -> Result<Value> {
         ensure!(self.accepts(current), "Invalid selection");
         let Value::Selection(ids) = current else {
@@ -315,40 +368,56 @@ impl Snapshot {
                 );
             }
         }
-        let values = self.values();
         for a in &self.actions {
             let mut inputs = HashSet::new();
             ensure!(
                 a.inputs
                     .iter()
-                    .all(|key| values.contains_key(key) && inputs.insert(key)),
+                    .all(|key| self.input(key).is_some() && inputs.insert(key)),
                 "Invalid action input"
             );
         }
         Ok(())
     }
-    pub fn values(&self) -> Values {
-        self.properties
+    // Only these bindings can contribute drafts, settings or action arguments.
+    fn inputs(&self) -> impl Iterator<Item = (&str, &dyn EditableInput)> {
+        let properties = self
+            .properties
             .iter()
             .filter(|p| !p.readonly)
-            .map(|p| (p.name.clone(), p.kind.value()))
-            .chain(self.collections.iter().filter_map(|c| {
-                Some((
-                    c.name.clone(),
-                    Value::Selection(c.selection.as_ref()?.selected.clone()),
-                ))
-            }))
+            .map(|p| (p.name.as_str(), p as &dyn EditableInput));
+        let selections = self
+            .collections
+            .iter()
+            .filter(|c| c.selection.is_some())
+            .map(|c| (c.name.as_str(), c as &dyn EditableInput));
+        properties.chain(selections)
+    }
+
+    fn input(&self, key: &str) -> Option<&dyn EditableInput> {
+        self.inputs()
+            .find_map(|(name, input)| (name == key).then_some(input))
+    }
+
+    pub fn values(&self) -> Values {
+        self.inputs()
+            .map(|(name, input)| (name.to_owned(), input.initial()))
             .collect()
     }
+
     fn accepts(&self, key: &str, value: &Value) -> bool {
-        self.properties
-            .iter()
-            .any(|p| !p.readonly && p.name == key && p.kind.accepts(value))
-            || self
-                .collections
-                .iter()
-                .any(|c| c.name == key && c.accepts(value))
+        self.input(key).is_some_and(|input| input.accepts(value))
     }
+
+    /// Edit a draft against an inspected, validated snapshot. Returning to
+    /// the initial value clears the draft. This does not authorize a write.
+    pub fn edit(&self, key: &str, draft: Option<&Value>, edit: Edit) -> Result<Option<Value>> {
+        let input = self.input(key).context("Unknown or read-only input")?;
+        let initial = input.initial();
+        let next = input.apply(draft.unwrap_or(&initial), edit)?;
+        Ok((next != initial).then_some(next))
+    }
+
     pub fn prepare(&self, values: &Values) -> Result<Request> {
         self.validate()?;
         let current = self.values();

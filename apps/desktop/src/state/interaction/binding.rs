@@ -141,51 +141,18 @@ impl Binding {
         Ok((Change { values, mode }, request))
     }
     fn edit(&mut self, name: &str, edit: Edit) -> Result<()> {
-        let (initial, next) =
-            if let Some(p) = self.snapshot.properties.iter().find(|p| p.name == name) {
-                ensure!(!p.readonly, "Read-only field");
-                let initial = p.kind.value();
-                let old = self.edits.get(name).unwrap_or(&initial);
-                let v = match (&p.kind, edit, old) {
-                    (Kind::Boolean { .. }, Edit::Toggle, Value::Boolean(b)) => Value::Boolean(!b),
-                    (Kind::Choice { options, .. }, Edit::Pick(index), _) => {
-                        Value::Text(options.get(index).context("Unknown option")?.id.clone())
-                    }
-                    (Kind::Text { .. }, Edit::Text(value), _) => Value::Text(value),
-                    _ => bail!("Wrong property operation"),
-                };
-                ensure!(p.kind.accepts(&v), "Invalid property value");
-                (initial, v)
-            } else {
-                let c = self
-                    .snapshot
-                    .collections
-                    .iter()
-                    .find(|c| c.name == name)
-                    .context("Unknown collection")?;
-                let Edit::Pick(index) = edit else {
-                    bail!("Choose a collection item")
-                };
-                let selection = c.selection.as_ref().context("Read-only collection")?;
-                let initial = Value::Selection(selection.selected.clone());
-                let v = c.pick(self.edits.get(name).unwrap_or(&initial), index)?;
-                (initial, v)
-            };
-        if next == initial {
-            self.edits.remove(name);
-        } else {
-            self.edits.insert(name.to_owned(), next);
+        match self.snapshot.edit(name, self.edits.get(name), edit)? {
+            Some(value) => {
+                self.edits.insert(name.to_owned(), value);
+            }
+            None => {
+                self.edits.remove(name);
+            }
         }
         Ok(())
     }
 }
 
-#[derive(Debug)]
-pub enum Edit {
-    Toggle,
-    Pick(usize),
-    Text(String),
-}
 impl Desktop {
     pub(in crate::state) fn edit_property(
         &mut self,

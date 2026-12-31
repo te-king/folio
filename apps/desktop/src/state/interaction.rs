@@ -4,7 +4,8 @@ mod binding;
 mod live;
 use super::*;
 use binding::RevisionSource;
-pub use binding::{Binding, Edit, RefreshNotice};
+pub use binding::{Binding, RefreshNotice};
+pub use folio_interaction::Edit;
 use folio_interaction::{Connection, Reply, Request, Snapshot, Values};
 use std::{
     num::NonZeroUsize,
