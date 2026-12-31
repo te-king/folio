@@ -100,7 +100,7 @@ impl Server {
             && belongs_to(surface, top.wl_surface())
         {
             self.primary = None;
-            self.mailbox.publish(|c| c.drag = Some((id, token, kind)));
+            self.pending.drag = Some((id, token, kind));
         }
     }
 

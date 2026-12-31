@@ -469,7 +469,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                 Dialog::Quit(review)=>{
                     p{
                         @if review.ends_clients() {
-                            "Quitting ends native apps without asking them to save. Save your work in each app first."
+                            "Folio will ask each window to close. You can save your work or cancel quitting. Closed windows stay closed."
                         } @else {
                             "These changes will be lost when you quit."
                         }

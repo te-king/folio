@@ -1,6 +1,6 @@
 mod input;
 use super::{
-    Input, Mailbox, ManagedProcess, PressId, Request, Size, Update, WindowDrag, shm,
+    Changes, Input, Mailbox, ManagedProcess, PressId, Request, Size, Update, WindowDrag, shm,
     tree::{Tree, belongs_to},
 };
 use super::{WindowId, popup::Popups};
@@ -146,7 +146,7 @@ struct Server {
     output: Output,
     peers: BTreeMap<usize, Peer>,
     windows: BTreeMap<WindowId, Window>,
-    mailbox: Arc<Mailbox>,
+    pending: Changes,
     start: Instant,
     focused: Option<WindowId>,
     hovering: Option<WindowId>,
@@ -231,7 +231,7 @@ pub(super) fn run(
         output,
         windows,
         peers,
-        mailbox,
+        pending: Changes::default(),
         start: Instant::now(),
         focused: None,
         hovering: None,
@@ -284,9 +284,6 @@ pub(super) fn run(
             display.flush_clients()?;
             break;
         }
-        if server.peers.values().all(|p| p.process.is_none()) {
-            return Ok(());
-        }
         server.sync_keyboard();
         let mut advanced = false;
         let now = server.time();
@@ -296,7 +293,7 @@ pub(super) fn run(
                 && let Some(top) = &w.top
             {
                 let frame = w.tree.frame(top.wl_surface(), w.popups.layers());
-                server.mailbox.update(id, Update::Present(frame));
+                server.pending.windows.insert(id, Update::Present(frame));
             }
             if due && w.visible && !w.callbacks.is_empty() {
                 for cb in w.callbacks.drain(..) {
@@ -304,6 +301,10 @@ pub(super) fn run(
                 }
                 advanced = true;
             }
+        }
+        mailbox.publish(std::mem::take(&mut server.pending));
+        if server.peers.values().all(|p| p.process.is_none()) {
+            return Ok(());
         }
         if advanced {
             frame_at = Instant::now() + Duration::from_micros(16_667);
@@ -353,7 +354,7 @@ impl Server {
             };
             peer.process = None;
             self.windows.retain(|id, _| id.client != index);
-            self.mailbox.exited(index, result);
+            self.pending.exits.insert(index, result);
         }
         if self
             .focused
@@ -460,6 +461,9 @@ impl XdgShellHandler for Server {
             .windows
             .entry(id)
             .or_insert_with(|| Window::new(peer.size));
+        // Creation precedes the first buffer, which can require another
+        // configure round trip. A frame in this dispatch replaces None.
+        self.pending.windows.insert(id, Update::Present(None));
         w.top = Some(top);
         w.configure(self.focused == Some(id));
         if w.closing {
@@ -475,7 +479,7 @@ impl XdgShellHandler for Server {
                 self.leave();
             }
             self.windows.remove(&id);
-            self.mailbox.update(id, Update::Closed);
+            self.pending.windows.insert(id, Update::Closed);
         }
     }
     fn move_request(&mut self, top: ToplevelSurface, seat: WlSeat, serial: Serial) {
@@ -504,9 +508,7 @@ impl XdgShellHandler for Server {
     }
     fn minimize_request(&mut self, top: ToplevelSurface) {
         if let Some(id) = self.owner(top.wl_surface()) {
-            self.mailbox.publish(|c| {
-                c.minimized.insert(id);
-            });
+            self.pending.minimized.insert(id);
         }
     }
     fn new_popup(&mut self, popup: PopupSurface, positioner: PositionerState) {

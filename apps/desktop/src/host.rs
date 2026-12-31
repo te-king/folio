@@ -111,7 +111,7 @@ pub fn snapshot(
             client.read_guest();
             client.dom.resolve_at_time_origin();
             let session = client.session.as_mut().unwrap();
-            let ready = session.sync_layout(&client.dom, &client.state.windows);
+            let ready = session.sync_layout(&client.dom);
             let remaining = deadline.saturating_duration_since(Instant::now());
             let wait = if ready {
                 remaining.min(Duration::from_millis(50))
@@ -274,7 +274,6 @@ impl Client {
             match update {
                 Update::Present(frame) => {
                     if !self.state.windows.names.contains_key(&id) {
-                        let Some(image) = &frame else { continue };
                         let title = self
                             .state
                             .windows
@@ -295,7 +294,7 @@ impl Client {
                         if activate && !restored {
                             self.state.windows.activate(Content::Native(id));
                         }
-                        session.add(id, image.size);
+                        session.add(id, frame.as_ref().map(|image| image.size));
                         rebuild = true;
                     }
                     if frame.is_some()
@@ -345,8 +344,9 @@ impl Client {
             rebuild = true;
         }
         if rebuild {
-            self.update();
-            self.commit_layout();
+            self.layout_deferred = true;
+            let result = self.state.after_guest_updates();
+            self.finish_command(result);
         }
         let drag = updates
             .drag
@@ -358,6 +358,9 @@ impl Client {
             Err(e) => self.state.error = Some(e.to_string()),
             Ok(CommandEffect::Unchanged) => {}
             Ok(CommandEffect::Quit) => {
+                // A process exit may follow surface destruction before
+                // Blitz handles the asynchronous host close.
+                self.layout = None;
                 self.dom.shell_provider.request_window_close();
                 return;
             }
@@ -378,16 +381,25 @@ impl Client {
     }
 
     fn commit_layout(&mut self) {
-        // A guest may open or close during a drag. Defer that commit until
-        // release or cancellation, when the tentative geometry is gone.
-        self.layout_deferred = self.grab.is_some();
-        if !self.layout_deferred
-            && let Some(session) = &mut self.layout
-        {
+        self.layout_deferred = true;
+        self.flush_layout();
+    }
+
+    // A native lifecycle change can arrive during a drag or a quit. Save
+    // the surviving windows on cancellation, never the temporary view or
+    // an increasingly empty workspace on the way out.
+    fn flush_layout(&mut self) {
+        if !self.layout_deferred || self.grab.is_some() || self.state.closing_clients() {
+            return;
+        }
+        self.layout_deferred = false;
+        if let Some(session) = &mut self.layout {
             session.commit(&self.state.windows);
         }
     }
+
     fn update(&mut self) -> bool {
+        self.flush_layout();
         self.check_switcher();
         let editor = self.remember_editor();
         self.focus.prune(&self.state.windows);
@@ -417,7 +429,7 @@ impl Document for Client {
         self.resize_desktop();
         self.dom.resolve_and_settle(now, waker);
         if let Some(session) = &mut self.session {
-            session.sync_layout(&self.dom, &self.state.windows);
+            session.sync_layout(&self.dom);
         }
     }
     fn handle_ui_event(&mut self, event: UiEvent) {
@@ -435,15 +447,22 @@ impl Document for Client {
         if self.switch_event(&event.data) || self.frame_event(&event.data) {
             return;
         }
-        if self.state.dialog.is_none()
-            && self.switcher.is_none()
-            && let KeyDown(k) = &event.data
+        if let KeyDown(k) = &event.data
             && k.key == Key::Named(NamedKey::Escape)
-            && let Some(app) = self.focused_popup()
         {
-            let result = self.state.panel_command(app, "dismiss", "");
-            self.finish_command(result);
-            return;
+            if self.state.closing_clients() {
+                let result = self.state.command(self.state.context, "cancel", "");
+                self.finish_command(result);
+                return;
+            }
+            if self.state.dialog.is_none()
+                && self.switcher.is_none()
+                && let Some(app) = self.focused_popup()
+            {
+                let result = self.state.panel_command(app, "dismiss", "");
+                self.finish_command(result);
+                return;
+            }
         }
         match &event.data {
             WindowBlur | WindowFocus => {
@@ -473,12 +492,12 @@ impl Document for Client {
             _ if keyboard => self.apply_keyboard(false),
             _ => {}
         }
-        if self.state.dialog.is_none()
+        if (self.state.dialog.is_none() || self.state.closing_clients())
             && self.focused
             && let Some(session) = &mut self.session
             && session.input(&mut self.dom, &event.data)
         {
-            if matches!(event.data, PointerDown(_)) {
+            if self.state.dialog.is_none() && matches!(event.data, PointerDown(_)) {
                 self.update();
                 self.commit_layout();
             }
@@ -509,7 +528,8 @@ impl Document for Client {
             }
             // A new toplevel may have arrived between the last frame and
             // this press. Never accept a review for a different set of clients.
-            if matches!(self.state.dialog, Some(crate::state::Dialog::Quit(_))) {
+            if matches!(&self.state.dialog, Some(crate::state::Dialog::Quit(review)) if !review.waiting())
+            {
                 self.read_guest();
                 if self.state.dialog.is_none() {
                     return;

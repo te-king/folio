@@ -185,9 +185,7 @@ impl Client {
             self.update();
             self.redraw_frames();
         }
-        if self.layout_deferred {
-            self.commit_layout();
-        }
+        self.flush_layout();
     }
 
     pub(super) fn frame_event(&mut self, event: &UiEventData) -> bool {

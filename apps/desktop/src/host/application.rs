@@ -41,7 +41,9 @@ impl ApplicationHandler for Application {
 impl Client {
     pub(super) fn request_quit(&mut self) {
         self.cancel_grab();
-        self.read_guest();
+        if !self.state.closing_clients() {
+            self.read_guest();
+        }
         let result = self.state.request_quit();
         self.finish_command(result);
     }

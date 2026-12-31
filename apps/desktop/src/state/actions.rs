@@ -217,7 +217,7 @@ impl Dialog {
         (matches!(command, Cancel) && !matches!(self, Self::Waiting(_, Job::Apply(_))))
             || match self {
                 Self::Windows(_) => matches!(command, WindowPage(_) | ChooseWindow(..) | Tile),
-                Self::Quit(_) => matches!(command, ConfirmQuit),
+                Self::Quit(review) => !review.waiting() && matches!(command, ConfirmQuit),
                 Self::Property { .. } => matches!(command, SaveProperty),
                 Self::Search => matches!(command, Filter),
                 Self::Ask => matches!(command, Generate | Preset(_) | Inspect),

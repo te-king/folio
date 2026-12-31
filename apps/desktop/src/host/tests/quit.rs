@@ -195,3 +195,228 @@ fn quit_ends_clean_workspaces_immediately_after_reverting_edits() -> Result<()> 
     assert_eq!(closes.0.load(Ordering::Relaxed), 1);
     Ok(())
 }
+
+#[test]
+fn quit_waits_for_the_whole_save_dialog_batch_and_never_closes_new_windows() -> Result<()> {
+    let mut c = client(Mode::Files, 1280, 800);
+    let d = &mut c.state;
+    let second = WindowId::first(1);
+    let prompt = WindowId {
+        client: 0,
+        number: 1,
+    };
+    d.windows.launch(["Editor".into(), "Terminal".into()], true);
+    d.request_quit()?;
+    assert!(matches!(
+        d.command(d.context, "confirm-quit", "")?,
+        CommandEffect::CloseGuest(FIRST)
+    ));
+    assert!(matches!(
+        d.command(d.context, "confirm-quit", "")?,
+        CommandEffect::Unchanged
+    ));
+    assert!(matches!(d.after_guest_updates()?, CommandEffect::Unchanged));
+    // Wayland coalesces and orders updates by window ID. The old surface
+    // may already be gone when the prompt first presents.
+    d.guest_exited(FIRST);
+    d.guest_opened(prompt, "Save".into());
+    assert!(matches!(d.after_guest_updates()?, CommandEffect::Unchanged));
+    assert_eq!(d.quit_window().unwrap().1, prompt);
+    d.guest_exited(prompt);
+    assert!(matches!(d.after_guest_updates()?, CommandEffect::CloseGuest(id) if id == second));
+    assert!(matches!(d.after_guest_updates()?, CommandEffect::Unchanged));
+    d.guest_opened(WindowId::first(2), "Other app".into());
+    assert!(d.dialog.is_none());
+    d.guest_exited(second);
+    assert!(matches!(d.after_guest_updates()?, CommandEffect::Unchanged));
+    Ok(())
+}
+
+#[test]
+fn quit_can_stop_on_a_minimized_client_without_losing_focus_or_edits() -> Result<()> {
+    let mut c = client(Mode::Files, 320, 480);
+    let closes = track(&mut c);
+    let owner = App::Guest(FIRST);
+    c.state
+        .windows
+        .launch(["Editor".into(), "Terminal".into()], true);
+    c.state.install(owner, TICKETS.into())?;
+    c.state.panel_command(owner, "increase:price", "")?;
+    c.state.windows.hide(owner.owner());
+    c.state.activate_owner(App::Files);
+    let order = c.state.windows.recent().collect::<Vec<_>>();
+    let key = c.state.windows.lookup(owner.owner()).unwrap();
+    c.update();
+    for stop in 0..3 {
+        c.request_quit();
+        c.dom.resolve_at_time_origin();
+        c.tap("[data-action=confirm-quit]");
+        assert_eq!(c.keyboard(), folio_shell::Keyboard::Window(key));
+        assert!(c.dom.get_element_by_id("wayland-0-0").is_some());
+        assert!(c.dom.get_element_by_id("wayland-1-0").is_none());
+        assert!(c.dom.query_selector(".modal").unwrap().is_none());
+        let cancel = c.rect("#dock button");
+        assert!(
+            cancel.x >= 0. && cancel.x + cancel.width <= 320. && cancel.y + cancel.height <= 480.,
+            "{cancel:?}"
+        );
+        if stop == 0 {
+            let pixels = render(&mut c.dom, 320, 480);
+            let mut fresh = parse(&view::page(&c.state), 320, 480);
+            assert!(pixels == render(&mut fresh, 320, 480));
+        }
+        match stop {
+            0 => c.tap("#dock button"),
+            1 => c.key_event(Code::Escape, Modifiers::empty(), true),
+            _ => c.request_quit(),
+        }
+        assert!(c.state.dialog.is_none());
+        assert!(c.state.windows.shell.minimized(key));
+        assert_eq!(c.state.windows.recent().collect::<Vec<_>>(), order);
+        assert_eq!(c.state.windows.active(), Some(App::Files.owner()));
+        assert!(
+            c.state
+                .layer(owner)
+                .is_some_and(|layer| layer.values.get("price") == Some(60))
+        );
+        assert_eq!(closes.0.load(Ordering::Relaxed), 0);
+    }
+    c.state.guest_exited(FIRST);
+    assert!(matches!(
+        c.state.after_guest_updates()?,
+        CommandEffect::Unchanged
+    ));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires GTK3 and PyGObject"]
+fn interaction_quit_routes_pointer_and_keyboard_to_a_native_save_prompt_before_host_exit()
+-> Result<()> {
+    let script = r#"import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gdk
+editor = Gtk.Window(title="Editor")
+editor.set_default_size(480, 300)
+prompt = Gtk.Window(title="Save", transient_for=editor, modal=True)
+prompt.set_default_size(240, 150)
+button = Gtk.Button(label="Save")
+prompt.add(button)
+def ask(window, event):
+    prompt.show_all()
+    return True
+def confirm(window, event):
+    if event.keyval == Gdk.KEY_Return and button.get_label() == "Ready":
+        prompt.destroy()
+        editor.destroy()
+    return True
+editor.connect("delete-event", ask)
+prompt.connect("key-press-event", confirm)
+button.connect("clicked", lambda button: button.set_label("Ready"))
+editor.connect("destroy", Gtk.main_quit)
+editor.show_all()
+Gtk.main()"#;
+    let mut c = client(Mode::Files, 1280, 800);
+    let closes = track(&mut c);
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("layout.json");
+    let argv: &[&[OsString]] = &[&["/usr/bin/python3".into(), "-c".into(), script.into()]];
+    c.state.windows.launch(["Editor".into()], true);
+    c.layout = Some(LayoutSession::open(
+        path.clone(),
+        crate::windows::Launches::new(argv, &[])?,
+        true,
+        false,
+    )?);
+    c.update();
+    c.embed(argv)?;
+    c.session.as_ref().unwrap().snapshot()?;
+    c.state.windows.hide(App::Guest(FIRST).owner());
+    c.update();
+    c.commit_layout();
+    c.layout.as_ref().unwrap().flush()?;
+    let before = std::fs::read(&path)?;
+    c.request_quit();
+    c.dom.resolve_at_time_origin();
+    c.tap("[data-action=confirm-quit]");
+    let prompt = WindowId {
+        client: 0,
+        number: 1,
+    };
+    wait_until(&mut c, |c| {
+        let session = c.session.as_ref().unwrap();
+        session.focused == Some(prompt) && session.dimensions(prompt).is_some()
+    });
+    assert_eq!(closes.0.load(Ordering::Relaxed), 0);
+    assert!(c.dom.get_element_by_id("wayland-0-0").is_none());
+    c.dom.resolve_at_time_origin();
+    c.click("#wayland-0-1");
+    c.enter();
+    wait_until(&mut c, |_| closes.0.load(Ordering::Relaxed) > 0);
+    assert_eq!(closes.0.load(Ordering::Relaxed), 1);
+    assert!(c.state.windows.names.is_empty());
+    assert!(c.layout.is_none());
+    assert_eq!(std::fs::read(&path)?, before);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires GTK3 and PyGObject"]
+fn interaction_quit_stops_on_refusal_and_only_retries_with_fresh_consent() -> Result<()> {
+    let mut c = client(Mode::Files, 1280, 800);
+    let closes = track(&mut c);
+    let second = WindowId::first(1);
+    c.state.windows.launch(["One".into(), "Two".into()], true);
+    let key = |id| c.state.windows.lookup(App::Guest(id).owner()).unwrap();
+    let (a, b) = (key(FIRST), key(second));
+    c.update();
+    let editor = [
+        "/usr/bin/python3".into(),
+        "-c".into(),
+        DECLINING_EDITOR.into(),
+    ];
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("layout.json");
+    let clients: &[&[OsString]] = &[&editor, &editor];
+    let launches = || crate::windows::Launches::new(clients, &["one".into(), "two".into()]);
+    c.layout = Some(LayoutSession::open(path.clone(), launches()?, true, false)?);
+    c.embed(clients)?;
+    c.session.as_ref().unwrap().snapshot()?;
+    c.commit_layout();
+    for (id, key) in [(FIRST, a), (second, b)] {
+        c.layout.as_ref().unwrap().flush()?;
+        let before = std::fs::read(&path)?;
+        c.request_quit();
+        c.dom.resolve_at_time_origin();
+        c.tap("[data-action=confirm-quit]");
+        wait_until(&mut c, |c| c.state.windows.shell.minimized(key));
+        assert_eq!(c.session.as_ref().unwrap().focused, Some(id));
+        assert_eq!(closes.0.load(Ordering::Relaxed), 0);
+        assert_eq!(c.state.windows.names.contains_key(&FIRST), id == FIRST);
+        assert!(c.state.windows.names.contains_key(&second));
+        c.layout.as_ref().unwrap().flush()?;
+        assert_eq!(std::fs::read(&path)?, before);
+        c.dom.resolve_at_time_origin();
+        c.tap("#dock button");
+        assert!(c.state.dialog.is_none());
+        c.layout.as_ref().unwrap().flush()?;
+        let mut restored = client(Mode::Files, 1280, 800);
+        restored
+            .state
+            .windows
+            .launch(["One".into(), "Two".into()], true);
+        LayoutSession::open(path.clone(), launches()?, false, false)?
+            .restore(&mut restored.state.windows, c.state.windows.shell.area());
+        assert!(restored.state.windows.shell.minimized(key));
+        if id == second {
+            assert!(!restored.state.windows.shell.minimized(a));
+        }
+    }
+    c.request_quit();
+    c.dom.resolve_at_time_origin();
+    c.tap("[data-action=confirm-quit]");
+    wait_until(&mut c, |_| closes.0.load(Ordering::Relaxed) > 0);
+    assert_eq!(closes.0.load(Ordering::Relaxed), 1);
+    assert!(c.state.windows.names.is_empty());
+    Ok(())
+}

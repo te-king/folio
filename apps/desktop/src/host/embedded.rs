@@ -81,7 +81,7 @@ impl Image {
 }
 
 struct Slot {
-    size: Size,
+    size: Option<Size>,
     visible: bool,
     image: Option<Image>,
 }
@@ -172,12 +172,12 @@ impl Session {
         };
         for (i, launch) in launches.iter().enumerate() {
             let id = WindowId::first(i);
-            session.add(id, launch.size);
+            session.add(id, Some(launch.size));
             session.bind(dom, id);
         }
         Ok(session)
     }
-    pub fn add(&mut self, id: WindowId, size: Size) {
+    pub fn add(&mut self, id: WindowId, size: Option<Size>) {
         self.slots.insert(
             id,
             Rc::new(RefCell::new(Slot {
@@ -226,11 +226,7 @@ impl Session {
     }
     /// Configure from the resolved CSS rectangle before painting. Return
     /// whether visible clients already match it (fixed-size clients may not).
-    pub fn sync_layout(
-        &mut self,
-        dom: &BaseDocument,
-        windows: &crate::windows::WindowBindings,
-    ) -> bool {
+    pub fn sync_layout(&mut self, dom: &BaseDocument) -> bool {
         let mut ready = true;
         for (&key, slot) in &self.slots {
             let bounds = dom
@@ -238,17 +234,17 @@ impl Session {
                 .and_then(|id| dom.get_client_bounding_rect(id))
                 .filter(|r| r.width > 0. && r.height > 0.);
             let mut slot = slot.borrow_mut();
-            let visible = windows
-                .lookup(crate::windows::Content::Native(key))
-                .is_some_and(|id| windows.shell.shown().contains(&id));
+            // Use the same presented surface that supplies input and size.
+            // A save prompt can temporarily replace the workspace.
+            let visible = bounds.is_some();
             if slot.visible != visible {
                 slot.visible = visible;
                 self.display.control(key).set_visible(visible);
             }
-            if visible && let Some(r) = bounds {
+            if let Some(r) = bounds {
                 let size = (r.width.round() as i32, r.height.round() as i32);
-                if size != slot.size {
-                    slot.size = size;
+                if Some(size) != slot.size {
+                    slot.size = Some(size);
                     self.display.control(key).resize(size);
                 }
                 ready &= slot.image.as_ref().is_some_and(|image| image.size == size);

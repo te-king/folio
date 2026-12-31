@@ -281,11 +281,13 @@ impl Desktop {
     }
 
     pub fn prepare_previews(&mut self) {
+        let workspace_visible = !self.closing_clients();
         let shown = self.windows.shell.shown();
         for (&app, c) in &mut self.browsers {
-            let visible = shown
-                .iter()
-                .any(|&id| self.windows.content(id) == Content::Builtin(app));
+            let visible = workspace_visible
+                && shown
+                    .iter()
+                    .any(|&id| self.windows.content(id) == Content::Builtin(app));
             c.prepare_previews(
                 visible,
                 self.dialog.as_ref().filter(|_| app == self.context),
@@ -381,7 +383,7 @@ impl Desktop {
                 return self.window_command(target, action);
             }
             A::ConfirmPanel => self.confirm_panel(app)?,
-            A::ConfirmQuit => return self.confirm_quit(),
+            A::ConfirmQuit => return self.advance_quit(),
             other => return self.dispatch_command(app, other, value, from_panel),
         };
         Ok(self.panel_effect(app, outcome))

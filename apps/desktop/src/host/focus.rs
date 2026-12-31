@@ -27,6 +27,11 @@ pub(super) fn focused_button(dom: &BaseDocument) -> Option<(NodeId, &ElementData
 
 impl Client {
     pub(super) fn keyboard(&self) -> Keyboard {
+        if self.focused
+            && let Some((key, _)) = self.state.quit_window()
+        {
+            return Keyboard::Window(key);
+        }
         self.state.windows.shell.keyboard(
             self.focused,
             self.state.dialog.is_some(),
@@ -35,6 +40,9 @@ impl Client {
     }
 
     pub(super) fn focused_popup(&self) -> Option<crate::App> {
+        if self.state.closing_clients() {
+            return None;
+        }
         let app = self.state.popup_focus?;
         (self.state.windows.active() == Some(app.owner()) && self.state.popup(app)).then_some(app)
     }

@@ -103,6 +103,9 @@ impl Desktop {
 
     pub fn guest_opened(&mut self, id: folio_wayland::WindowId, title: String) {
         self.windows.open(id, title, false);
+        if let Some(Dialog::Quit(review)) = &mut self.dialog {
+            review.opened(id);
+        }
         self.recheck_quit();
     }
 
@@ -123,6 +126,9 @@ impl Desktop {
             self.context
         };
         self.windows.closed(id, fallback);
+        if let Some(Dialog::Quit(review)) = &mut self.dialog {
+            review.exited(id);
+        }
         self.recheck_quit();
     }
 }

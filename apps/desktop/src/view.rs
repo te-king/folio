@@ -101,6 +101,34 @@ impl Scene {
 
 pub fn scene(s: &Desktop) -> Scene {
     let shell = &s.windows.shell;
+    // Keep the shell's focus history, placement and minimized state intact.
+    // Only this native surface may receive input while it negotiates close.
+    if let Some((key, id)) = s.quit_window() {
+        let title = &s.windows.names[&id];
+        let window = Window {
+            frame: Frame {
+                id: key,
+                bounds: crate::windows::Target::Maximize.preview(shell.area()),
+                z: 1,
+            },
+            title: title.clone(),
+            class: "guest active",
+            header: guest_title(title),
+            surface: Surface::Native(id),
+            panel: None,
+        };
+        let dock = html! {
+            nav.closing style=(dock_style(s)) aria-label="Quit Folio" {
+                span role="status" {"Waiting for " (title)}
+                button data-action="cancel" {"Cancel quit"}
+            }
+        };
+        return Scene {
+            layout: "expanded",
+            windows: vec![window],
+            regions: [("dock", dock), ("overlay", html! {}), ("notice", html! {})],
+        };
+    }
     let shown = shell.shown();
     let layout = match (shell.layout(), shown.len()) {
         (Layout::Floating, _) => "floating paired",
@@ -310,24 +338,35 @@ fn handles() -> Markup {
     }
 }
 
+fn guest_title(title: &str) -> Markup {
+    html! {h1{(icon(guest_icon(title))) (title)}}
+}
+
 fn guest_header(id: folio_wayland::WindowId, title: &str, expanded: bool) -> Markup {
     html! {
-        h1{(icon(guest_icon(title))) (title)}
+        (guest_title(title))
         (tool(&format!("guest-hide:{id}"),"Minimize","minimize",false))
         (tool(&format!("guest-zoom:{id}"),"Maximize or restore","maximize",expanded))
         (tool(&format!("guest-close:{id}"),"Ask application to close","close",false))
     }
 }
+fn dock_style(s: &Desktop) -> String {
+    let area = s.windows.shell.area();
+    format!(
+        "height:{}px;margin-bottom:{}px",
+        area.dock_height, area.dock_bottom
+    )
+}
+
 fn dock(s: &Desktop) -> Markup {
     let active = s.windows.active();
-    let area = s.windows.shell.area();
     let compact = s.windows.shell.layout() == Layout::Compact;
     let additional = s
         .windows
         .recent()
         .filter(|w| !matches!(w, Content::Builtin(app) if app.has_launcher()))
         .count();
-    html! {nav style=(format!("height:{}px;margin-bottom:{}px",area.dock_height,area.dock_bottom)) .multiple[additional>1].crowded[additional>2] aria-label="Dock"{
+    html! {nav style=(dock_style(s)) .multiple[additional>1].crowded[additional>2] aria-label="Dock"{
         button.ask data-action="ask" {(icons::mark()) "Ask Folio" (dark("down"))}
         i.divider{}
         @if compact {

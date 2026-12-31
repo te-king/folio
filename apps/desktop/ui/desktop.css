@@ -141,6 +141,9 @@ footer button {padding:5px 10px;font-size:20px}
   background:rgba(246,247,255,.66);border:1px solid rgba(255,255,255,.75);border-radius:32px;
   box-shadow:0 8px 18px rgba(65,53,117,.2);--hover:rgba(255,255,255,.45);
 }
+#dock nav.closing {width:420px;gap:10px}
+.closing span {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.closing button {flex-shrink:0;min-height:44px;padding:0 14px;border-radius:22px;background:rgba(255,255,255,.7);font-weight:bold}
 .ask {height:42px;font-weight:bold;padding:0 10px;gap:8px;border-radius:22px}
 folio-mark {display:block;width:26px;height:26px}
 .divider {width:1px;height:25px;background:rgba(43,43,85,.23)}

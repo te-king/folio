@@ -350,9 +350,13 @@ mod tests {
     }
 
     fn setup() -> Result<(Desktop, App, UnixStream)> {
+        setup_owner(0)
+    }
+
+    fn setup_owner(index: usize) -> Result<(Desktop, App, UnixStream)> {
         let mut d = Desktop::new(Mode::Both, "2026-05-13".parse()?, Source::Demo, None, false)?;
         d.windows.launch(["One".into(), "Two".into()], false);
-        let owner = App::Guest(WindowId::first(0));
+        let owner = App::Guest(WindowId::first(index));
         let (tx, rx) = UnixStream::pair()?;
         rx.set_read_timeout(Some(Duration::from_secs(2)))?;
         let sender = d.tx.clone();

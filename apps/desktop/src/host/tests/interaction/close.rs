@@ -75,28 +75,17 @@ fn interaction_native_close_reviews_drafts_from_frame_and_phone() -> Result<()> 
 #[test]
 #[ignore = "requires GTK3 and PyGObject"]
 fn interaction_native_close_can_be_declined_and_retried() -> Result<()> {
-    // A real client declines the first xdg_toplevel.close and minimizes
-    // instead. Its minimize request synchronizes the test with that decision.
-    let script = r#"import gi
-gi.require_version("Gtk","3.0")
-from gi.repository import Gtk
-window = Gtk.Window(title="Editor")
-window.set_default_size(480, 300)
-def decline_once(window, event):
-    window.disconnect(handler)
-    window.iconify()
-    return True
-handler = window.connect("delete-event", decline_once)
-window.connect("destroy", Gtk.main_quit)
-window.show_all()
-Gtk.main()"#;
     let mut c = client(Mode::Calendar, 1280, 800);
     let owner = App::Guest(FIRST);
     c.state.windows.launch(["Editor".into()], false);
     let id = c.state.windows.lookup(owner.owner()).unwrap();
     c.state.install(owner, crate::state::PRINT.into())?;
     c.update();
-    c.embed(&[&["/usr/bin/python3".into(), "-c".into(), script.into()]])?;
+    c.embed(&[&[
+        "/usr/bin/python3".into(),
+        "-c".into(),
+        DECLINING_EDITOR.into(),
+    ]])?;
     c.session.as_ref().unwrap().snapshot()?;
     c.dom.resolve_at_time_origin();
     c.click("[data-action='increase:copies']");

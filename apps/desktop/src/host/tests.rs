@@ -122,7 +122,7 @@ impl Client {
         self.handle_ui_event(UiEvent::untimed(data));
         self.dom.resolve_at_time_origin();
         if let Some(session) = &mut self.session {
-            session.sync_layout(&self.dom, &self.state.windows);
+            session.sync_layout(&self.dom);
         }
     }
     fn enter(&mut self) {
@@ -302,6 +302,22 @@ fn guest_survives_remount_and_stays_out_of_model_dialogs() {
         );
     }
 }
+
+// A real client declines the first xdg_toplevel.close and minimizes
+// instead. Its minimize request synchronizes the test with that decision.
+const DECLINING_EDITOR: &str = r#"import gi
+gi.require_version("Gtk","3.0")
+from gi.repository import Gtk
+window = Gtk.Window(title="Editor")
+window.set_default_size(480, 300)
+def decline_once(window, event):
+    window.disconnect(handler)
+    window.iconify()
+    return True
+handler = window.connect("delete-event", decline_once)
+window.connect("destroy", Gtk.main_quit)
+window.show_all()
+Gtk.main()"#;
 
 fn wait_until(c: &mut Client, mut predicate: impl FnMut(&mut Client) -> bool) {
     use std::time::{Duration, Instant};
