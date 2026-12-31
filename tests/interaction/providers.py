@@ -10,6 +10,44 @@ sys.path.insert(0, str(PLUGINS))
 from folio_plugin import Reading, Rejected, Session
 
 
+class Accessibility(unittest.TestCase):
+    def test_slider_uses_the_portable_value_interface(self):
+        adapter = runpy.run_path(str(PLUGINS / "folio-atspi"))
+        state = adapter["State"]
+        enabled = {state.ENABLED, state.SENSITIVE, state.SHOWING, state.VISIBLE}
+
+        class Slider:
+            # The Ubuntu 24.04 bindings lack Accessible.is_value().
+            def get_state_set(self):
+                return self
+
+            def contains(self, flag):
+                return flag in enabled
+
+            def get_value_iface(self):
+                return self
+
+            def get_name(self):
+                return "Copies"
+
+            def get_minimum_value(self):
+                return 1.0
+
+            def get_maximum_value(self):
+                return 20.0
+
+            def get_minimum_increment(self):
+                return 1.0
+
+            def get_current_value(self):
+                return 12.0
+
+        node = Slider()
+        self.assertEqual(adapter["control"](node, 1)["value"], 12)
+        node.get_value_iface = lambda: None
+        self.assertIsNone(adapter["control"](node, 1))
+
+
 class Settings:
     def __init__(self):
         self.current = 5
