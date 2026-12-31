@@ -62,13 +62,33 @@ impl WindowMenu {
 }
 
 impl Desktop {
-    fn request_window_close(&mut self, app: App) -> Result<PanelOutcome> {
+    fn request_window_close(&mut self, target: Content) -> Result<PanelOutcome> {
+        if let Content::Tool(app) = target {
+            return self.dismiss(app);
+        }
+        let app = target.app();
         let mut drafts = self.draft_changes(app, None);
         // Rename undo belongs to the browser, even after its panel is gone.
         if let Some(browser) = self.browsers.get(&app) {
             drafts.clears_undo |= browser.files.can_undo_names();
         }
         self.request_panel_change(app, PanelChange::CloseWindow(drafts))
+    }
+
+    pub(super) fn apply_window_close(&mut self, app: App) -> PanelOutcome {
+        // xdg_toplevel.close is advisory. Keep the panel, grant and placement
+        // until guest_exited observes that the surface actually went away.
+        if let App::Guest(id) = app {
+            return PanelOutcome::CloseRequested(id);
+        }
+        self.browsers.remove(&app);
+        self.discard(app);
+        self.windows.close(app.owner());
+        if self.context == app {
+            self.cancel();
+            self.context = self.windows.recent_builtin().unwrap_or(App::Calendar);
+        }
+        PanelOutcome::WindowClosed
     }
 
     pub(super) fn window_command(
@@ -97,11 +117,7 @@ impl Desktop {
             WindowAction::Minimize => self.windows.hide(target),
             WindowAction::Zoom => self.windows.toggle_zoom(target),
             WindowAction::Close => {
-                let outcome = match target {
-                    Content::Builtin(app) => self.request_window_close(app)?,
-                    Content::Tool(app) => self.dismiss(app)?,
-                    Content::Native(id) => return Ok(CommandEffect::CloseGuest(id)),
-                };
+                let outcome = self.request_window_close(target)?;
                 return Ok(self.panel_effect(target.app(), outcome));
             }
         }

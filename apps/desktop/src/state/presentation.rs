@@ -65,12 +65,12 @@ impl Desktop {
         if mode != Presentation::Window {
             self.windows.close(Content::Tool(app));
         }
-        self.popup_focus = None;
         self.activate_panel(app);
         Ok(())
     }
-    pub(super) fn activate_target(&mut self, app: App, target: Content) -> CommandEffect {
-        self.context = app;
+
+    fn activate_target(&mut self, target: Content) -> CommandEffect {
+        self.context = target.app();
         if self.windows.active() == Some(target) && !self.windows.shell.awaiting_startup_focus() {
             return CommandEffect::Unchanged;
         }
@@ -78,24 +78,19 @@ impl Desktop {
         CommandEffect::Commit
     }
 
-    pub(super) fn activate_panel(&mut self, app: App) -> CommandEffect {
+    // The owner and its popup occupy one shell window. A command chooses
+    // which one gets input, even when the active window ID stays the same.
+    pub(crate) fn activate_owner(&mut self, app: App) -> CommandEffect {
+        self.popup_focus = None;
+        self.activate_target(app.owner())
+    }
+
+    pub(crate) fn activate_panel(&mut self, app: App) -> CommandEffect {
         if app == App::Local && self.layer(app).is_none() {
             return CommandEffect::Commit;
         }
-        if self.popup(app) {
-            self.popup_focus = Some(app);
-        }
-        self.activate_target(app, self.panel_target(app))
-    }
-
-    pub(super) fn close_builtin(&mut self, app: App) {
-        self.browsers.remove(&app);
-        self.discard(app);
-        self.windows.close(app.owner());
-        if self.context == app {
-            self.cancel();
-            self.context = self.windows.recent_builtin().unwrap_or(App::Calendar);
-        }
+        self.popup_focus = self.popup(app).then_some(app);
+        self.activate_target(self.panel_target(app))
     }
 
     pub(super) fn discard(&mut self, app: App) {
@@ -232,6 +227,82 @@ mod tests {
         d.panel_command(app, "undo-names", "")?;
         d.command(app, "close", "")?;
         assert!(d.dialog.is_none() && d.windows.lookup(app.owner()).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn native_close_is_immediate_after_reverting_edits() -> Result<()> {
+        let mut d = desktop()?;
+        d.windows.launch(["Editor".into()], true);
+        let id = folio_wayland::WindowId::first(0);
+        let owner = App::Guest(id);
+        d.install(owner, PRINT.into())?;
+        d.panel_command(owner, "increase:copies", "")?;
+        d.panel_command(owner, "decrease:copies", "")?;
+        assert!(
+            matches!(d.command(owner, "guest-close:0-0", "")?, CommandEffect::CloseGuest(target) if target == id)
+        );
+        assert!(d.dialog.is_none() && d.popup(owner));
+        Ok(())
+    }
+
+    #[test]
+    fn native_close_reviews_the_owner_and_keeps_edits_until_exit() -> Result<()> {
+        let id = folio_wayland::WindowId::first(0);
+        let owner = App::Guest(id);
+        let other = App::Guest(folio_wayland::WindowId::first(1));
+        for placement in ["popup", "detach"] {
+            let mut d = desktop()?;
+            d.windows.launch(["Editor".into(), "Editor".into()], false);
+            d.install(owner, PRINT.into())?;
+            d.panel_command(owner, placement, "")?;
+            d.panel_command(owner, "increase:copies", "")?;
+            d.windows.activate(other.owner());
+            let panel = d.windows.lookup(d.panel_target(owner)).unwrap();
+            let window = d.windows.lookup(owner.owner()).unwrap();
+
+            // A request from another window (e.g. the dock) belongs to the target.
+            for confirm in [false, true, true] {
+                assert!(matches!(
+                    d.command(other, "guest-close:0-0", "")?,
+                    CommandEffect::Unchanged
+                ));
+                assert_eq!(d.context, owner);
+                assert!(matches!(
+                    d.command(other, "confirm-panel", "")?,
+                    CommandEffect::Unchanged
+                ));
+                let Some(Dialog::PanelReview(review)) = &d.dialog else {
+                    bail!("Expected close review")
+                };
+                assert_eq!(review.change.drafts().discarded, ["copies"]);
+                assert!(crate::view::page(&d).contains("Close Editor · 1?"));
+                if confirm {
+                    assert!(
+                        matches!(d.command(owner, "confirm-panel", "")?, CommandEffect::CloseGuest(target) if target == id)
+                    );
+                } else {
+                    assert!(matches!(
+                        d.command(owner, "cancel", "")?,
+                        CommandEffect::Unchanged
+                    ));
+                }
+                // The app may refuse the request, in which case a retry needs fresh consent.
+                assert!(d.dialog.is_none());
+                assert!(d.command(owner, "confirm-panel", "").is_err());
+                assert_eq!(d.windows.active(), Some(other.owner()));
+                assert_eq!(d.windows.lookup(owner.owner()), Some(window));
+                assert_eq!(d.windows.lookup(d.panel_target(owner)), Some(panel));
+                assert_eq!(d.layer(owner).unwrap().values.get("copies"), Some(5));
+            }
+            d.command(other, "guest-close:0-0", "")?;
+            d.guest_exited(id);
+            assert!(matches!(d.dialog, Some(Dialog::Closed)));
+            assert!(d.windows.get(window).is_none() && d.windows.get(panel).is_none());
+            assert!(d.layer(owner).is_none());
+            assert!(d.command(owner, "confirm-panel", "").is_err());
+            assert_eq!(d.windows.active(), Some(other.owner()));
+        }
         Ok(())
     }
 

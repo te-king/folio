@@ -64,6 +64,7 @@ pub(crate) enum PanelOutcome {
     Pending,
     Updated,
     WindowClosed,
+    CloseRequested(folio_wayland::WindowId),
 }
 
 pub struct PanelReview {
@@ -76,8 +77,15 @@ impl PanelReview {
         self.target.inspection.is_some() || matches!(self.change, PanelChange::Inspect(_))
     }
 
+    pub fn requests_native_close(&self) -> bool {
+        matches!(self.change, PanelChange::CloseWindow(_))
+            && matches!(self.target.owner, App::Guest(_))
+    }
+
     pub fn releases_access(&self) -> bool {
-        self.target.inspection.is_some() && !matches!(self.change, PanelChange::Inspect(_))
+        self.target.inspection.is_some()
+            && !matches!(self.change, PanelChange::Inspect(_))
+            && !self.requests_native_close()
     }
 }
 
@@ -262,10 +270,7 @@ impl Desktop {
                 self.send_inspection(app)?;
                 return Ok(PanelOutcome::Pending);
             }
-            PanelChange::CloseWindow(_) => {
-                self.close_builtin(app);
-                return Ok(PanelOutcome::WindowClosed);
-            }
+            PanelChange::CloseWindow(_) => return Ok(self.apply_window_close(app)),
             PanelChange::Dismiss(_) => {
                 let target = self.panel_target(app);
                 let background =

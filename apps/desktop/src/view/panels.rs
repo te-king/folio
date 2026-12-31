@@ -442,7 +442,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     @match dialog{
                         Dialog::Windows(_)=>{"Windows"}
                         Dialog::PanelReview(review)=>@match review.change {
-                            PanelChange::CloseWindow(_)=>{"Close " (builtin_label(s.context)) "?"}
+                            PanelChange::CloseWindow(_)=>{"Close " (window_label(s, s.context.owner()).0.as_ref()) "?"}
                             PanelChange::Dismiss(_)=>{"Close this panel?"}
                             _=>{"Replace this panel?"}
                         }
@@ -470,7 +470,10 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         PanelChange::Inspect(_)=>p{"Folio will read the app’s current controls and replace this panel. This won’t change the app."}
                         PanelChange::Dismiss(_)=>p{"Closing the panel will discard the changes below."}
                         PanelChange::CloseWindow(_)=>p{
-                            @if s.layer(s.context).is_some() {"This will close the window and its panel."}
+                            @if review.requests_native_close() {
+                                "If the app closes this window, Folio will discard its panel. No edits will be sent to the app."
+                            }
+                            @else if s.layer(s.context).is_some() {"This will close the window and its panel."}
                             @else {"This will close the window."}
                         }
                         PanelChange::Preset(change)=>@if let Some(panel)=&change.panel {
@@ -482,6 +485,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     }
                     div.scroll-region{(preview::drafts(review.change.drafts()))}
                     @let (keep, confirm) = match review.change {
+                        PanelChange::CloseWindow(_) if review.requests_native_close() => ("Keep window", "Ask to close"),
                         PanelChange::CloseWindow(_) => ("Keep window", "Close window"),
                         PanelChange::Dismiss(_) => ("Keep panel", "Close panel"),
                         _ => ("Keep panel", "Replace panel"),

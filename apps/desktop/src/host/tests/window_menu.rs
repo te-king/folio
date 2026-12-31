@@ -2,29 +2,6 @@ use super::*;
 use crate::state::{Dialog, Presentation, SEARCH};
 use keyboard_types::Modifiers;
 
-impl Client {
-    fn tap(&mut self, selector: &str) {
-        let r = self.rect(selector);
-        assert!(
-            r.width >= 44. && r.height >= 44.,
-            "Small target {selector} {r:?}"
-        );
-        let mut p = Self::pointer(
-            (r.x + r.width / 2.) as f32,
-            (r.y + r.height / 2.) as f32,
-            MouseEventButton::Main,
-        );
-        p.id = BlitzPointerId::finger(1);
-        p.buttons = MouseEventButtons::Primary;
-        self.send(UiEventData::PointerMove(p.clone()));
-        self.send(UiEventData::PointerDown(p.clone()));
-        p.buttons = MouseEventButtons::None;
-        self.send(UiEventData::PointerMove(p.clone()));
-        self.send(UiEventData::PointerUp(p.clone()));
-        self.send(UiEventData::PointerLeave(p));
-    }
-}
-
 #[test]
 fn phone_windows_minimize_restore_and_close() {
     for (w, h) in [(320, 480), (390, 844), (720, 800)] {
@@ -262,7 +239,7 @@ fn narrow_menu_handles_many_untrusted_titles() {
 }
 
 #[test]
-fn cancel_from_the_dock_returns_to_the_focused_popup() -> Result<()> {
+fn cancelling_a_shell_dialog_returns_to_the_focused_popup() -> Result<()> {
     let mut c = client(Mode::Files, 390, 844);
     c.state.install(App::Files, SEARCH.into())?;
     c.state.place_panel(App::Files, Presentation::Popup)?;
@@ -282,6 +259,25 @@ fn cancel_from_the_dock_returns_to_the_focused_popup() -> Result<()> {
     );
     c.tap("[data-action=windows]");
     c.tap("[data-action='window:show:0']");
+    assert_eq!(c.focused_popup(), None);
+    assert_ne!(c.dom.get_focussed_node_id(), Some(field));
+
+    c.dom
+        .set_viewport(Viewport::new(1280, 800, 1., ColorScheme::Light));
+    c.resize_desktop();
+    c.dom.resolve_at_time_origin();
+    c.click("#files-query");
+    c.click("#window-files [data-action=close]");
+    assert!(matches!(c.state.dialog, Some(Dialog::PanelReview(_))));
+    c.key_event(Code::Escape, Modifiers::empty(), true);
+    assert_eq!(c.focused_popup(), Some(App::Files));
+    assert_eq!(c.dom.get_focussed_node_id(), Some(field));
+    assert_eq!(
+        c.state.layer(App::Files).unwrap().draft.as_deref(),
+        Some("Coast")
+    );
+    // Buttons in the client extension of the title bar still belong to Files.
+    c.click("#window-files [data-action=list]");
     assert_eq!(c.focused_popup(), None);
     assert_ne!(c.dom.get_focussed_node_id(), Some(field));
     Ok(())

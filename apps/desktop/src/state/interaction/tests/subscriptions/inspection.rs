@@ -157,6 +157,22 @@ fn undo_is_reviewed_only_when_the_replacement_releases_the_grant() -> Result<()>
         d.command(owner, "cancel", "")?;
         assert!(d.binding(owner).unwrap().undo.is_some());
     }
+    // A close request could lose undo, but cannot release the grant
+    // itself. The app may stay open and accept another interaction.
+    let inspection = d.current_inspection(owner)?;
+    d.command(owner, "guest-close:0-0", "")?;
+    let Some(Dialog::PanelReview(review)) = &d.dialog else {
+        bail!("Missing native close review")
+    };
+    assert!(review.change.drafts().clears_undo && !review.releases_access());
+    assert!(matches!(
+        d.command(owner, "confirm-panel", "")?,
+        CommandEffect::CloseGuest(_)
+    ));
+    assert_eq!(d.current_inspection(owner)?, inspection);
+    assert!(d.binding(owner).unwrap().undo.is_some());
+    assert!(d.plugins[&owner].busy.is_none());
+
     d.panel_command(owner, "inspect", "")?;
     d.command(owner, "confirm-panel", "")?;
     exchange(&mut d, &socket, reversible("third", 11)?)?;

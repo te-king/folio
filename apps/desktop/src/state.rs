@@ -377,6 +377,7 @@ impl Desktop {
             PanelOutcome::Pending => CommandEffect::Unchanged,
             PanelOutcome::Updated => self.activate_panel(app),
             PanelOutcome::WindowClosed => CommandEffect::Commit,
+            PanelOutcome::CloseRequested(id) => CommandEffect::CloseGuest(id),
         }
     }
 
@@ -388,7 +389,6 @@ impl Desktop {
         from_panel: bool,
     ) -> Result<CommandEffect> {
         use Action as A;
-        let target = app.owner();
         match action {
             A::Preview(mode) => self.prepare_change(app, mode)?,
             A::EditProperty(name, edit) => self.edit_property(app, &name, edit)?,
@@ -402,7 +402,7 @@ impl Desktop {
                 layer.anchor = layer.anchor.next();
                 self.place_panel(app, Presentation::Popup)?;
             }
-            A::GuestFocus(id) => self.windows.activate(Content::Native(id)),
+            A::GuestFocus(id) => return Ok(self.activate_owner(App::Guest(id))),
             A::Cancel => {
                 // Inspection can issue a fresh revision even if the UI stops
                 // waiting. Never leave the superseded panel actionable.
@@ -426,9 +426,8 @@ impl Desktop {
                     .map(App::FilesWindow)
                     .find(|slot| self.windows.lookup(slot.owner()).is_none())
                     .context("Close a Files window first")?;
-                self.windows.activate(Content::Builtin(next));
+                self.activate_owner(next);
                 self.attach_browsers()?;
-                self.context = next;
             }
             A::Ask => {
                 self.context = app;
@@ -535,7 +534,7 @@ impl Desktop {
                 return Ok(if for_panel {
                     self.activate_panel(app)
                 } else {
-                    self.activate_target(app, target)
+                    self.activate_owner(app)
                 });
             }
         }

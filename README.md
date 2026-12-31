@@ -52,6 +52,8 @@ Use the panel heading to float it over the content, change corners, detach it in
 
 Closing a Files or Calendar window also closes its panel, even when detached. Try typing in **Quick search** without submitting, then close the Files window. Folio lists the edits you would lose. **Keep window** or Escape leaves the editor intact. **Close window** closes just that window and its panel. Closing a window with no pending losses is immediate.
 
+When you close a native app from its frame or the **Windows** menu, Folio checks for edits or undo history in its panel. **Ask to close** sends just the Wayland close request. If the app stays open, you can keep editing. If it closes, Folio removes the panel and its controls.
+
 By default, **Ask Folio** offers local calculators over a native window. Clicking the client returns keyboard control to it. These panels can calculate from entered values. They have no access to native document contents or editing commands. The print example estimates a price and never submits a print job.
 
 See the [phone layout](previews/rename-mobile.png), [standalone forecast](previews/standalone.png) and [HTML contract](docs/HTML.md).

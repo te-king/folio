@@ -1,3 +1,4 @@
+mod close;
 use super::*;
 use crate::state::{Dialog, interaction::Registrations};
 use std::time::{Duration, Instant};

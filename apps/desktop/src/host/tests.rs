@@ -31,6 +31,26 @@ impl Client {
     fn click(&mut self, selector: &str) {
         self.click_button(selector, MouseEventButton::Main)
     }
+    fn tap(&mut self, selector: &str) {
+        let r = self.rect(selector);
+        assert!(
+            r.width >= 44. && r.height >= 44.,
+            "Small target {selector} {r:?}"
+        );
+        let mut p = Self::pointer(
+            (r.x + r.width / 2.) as f32,
+            (r.y + r.height / 2.) as f32,
+            MouseEventButton::Main,
+        );
+        p.id = BlitzPointerId::finger(1);
+        p.buttons = MouseEventButtons::Primary;
+        self.send(UiEventData::PointerMove(p.clone()));
+        self.send(UiEventData::PointerDown(p.clone()));
+        p.buttons = MouseEventButtons::None;
+        self.send(UiEventData::PointerMove(p.clone()));
+        self.send(UiEventData::PointerUp(p.clone()));
+        self.send(UiEventData::PointerLeave(p));
+    }
     fn click_button(&mut self, selector: &str, button: MouseEventButton) {
         let r = self.rect(selector);
         assert!(r.width > 0. && r.height > 0., "No bounds for {selector}");

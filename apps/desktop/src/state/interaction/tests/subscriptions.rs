@@ -159,6 +159,46 @@ fn a_selection_change_retires_panel_consent_even_before_the_next_frame() -> Resu
 }
 
 #[test]
+fn native_close_consent_cannot_outlive_its_inspection() -> Result<()> {
+    for confirm_early in [false, true] {
+        let (mut d, owner, socket) = inspected()?;
+        d.panel_command(owner, "increase:a1", "")?;
+        d.command(owner, "guest-close:0-0", "")?;
+        let Some(Dialog::PanelReview(review)) = &d.dialog else {
+            bail!("Expected close review")
+        };
+        assert!(!review.releases_access());
+        let notice = queued_change(&d, &socket, "first")?;
+        if confirm_early {
+            assert!(d.command(owner, "confirm-panel", "").is_err());
+        }
+        d.receive(notice)?;
+        assert!(d.dialog.is_none());
+        assert!(d.command(owner, "confirm-panel", "").is_err());
+        let request = exchange(&mut d, &socket, live("second", 20)?)?;
+        assert!(matches!(request, Request::Refresh { .. }));
+        assert_eq!(d.layer(owner).unwrap().values.get("a1"), Some(20));
+        assert!(d.windows.lookup(owner.owner()).is_some());
+    }
+    Ok(())
+}
+
+#[test]
+fn native_close_consent_is_retired_on_disconnect() -> Result<()> {
+    let (mut d, owner, socket) = inspected()?;
+    d.panel_command(owner, "detach", "")?;
+    d.panel_command(owner, "increase:a1", "")?;
+    d.command(owner, "guest-close:0-0", "")?;
+    assert!(matches!(d.dialog, Some(Dialog::PanelReview(_))));
+    drop(socket);
+    assert!(next(&mut d).is_err());
+    assert!(d.dialog.is_none() && d.layer(owner).is_none());
+    assert!(d.command(owner, "confirm-panel", "").is_err());
+    assert!(d.windows.lookup(owner.owner()).is_some());
+    Ok(())
+}
+
+#[test]
 fn disconnect_retires_only_panel_reviews_that_depend_on_the_provider() -> Result<()> {
     let (mut d, owner, socket) = inspected()?;
     d.panel_command(owner, "increase:a1", "")?;

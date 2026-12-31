@@ -38,6 +38,36 @@ impl Client {
         let app = self.state.popup_focus?;
         (self.state.windows.active() == Some(app.owner()) && self.state.popup(app)).then_some(app)
     }
+
+    /// Content takes focus on press. The frame and dock can open a
+    /// cancellable dialog, so their commands decide focus on activation.
+    pub(super) fn focus_pressed_content(&mut self, mut node: NodeId) {
+        while let Some(current) = self.dom.get_node(node) {
+            if let Some(element) = current.element_data() {
+                match element.name.local.as_ref() {
+                    "header" => return,
+                    "aside"
+                        if let Some(app) = element
+                            .attr(blitz_dom::LocalName::from("data-app"))
+                            .and_then(crate::App::from_key)
+                            && self.state.popup(app) =>
+                    {
+                        self.state.activate_panel(app);
+                        self.apply_keyboard(false);
+                        return;
+                    }
+                    "folio-window" | "main" => {
+                        self.state.popup_focus = None;
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            let Some(parent) = current.parent else { return };
+            node = parent;
+        }
+    }
+
     pub(super) fn within(&self, node: NodeId, root: &str) -> bool {
         let Some(root) = self.dom.get_element_by_id(root) else {
             return false;

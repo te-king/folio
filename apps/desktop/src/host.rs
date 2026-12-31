@@ -456,31 +456,13 @@ impl Document for Client {
                     .as_ref()
                     .and_then(|s| s.hit(&self.dom, p.coords))
                 {
-                    self.state.popup_focus = None;
-                    self.state.windows.activate(Content::Native(id));
+                    self.state.activate_owner(App::Guest(id));
                     self.apply_keyboard(false);
                 } else if let Some(node) = self
                     .dom
                     .element_from_point(p.coords.client_x, p.coords.client_y)
-                    // Only a press in the workspace chooses between a popup
-                    // and its owner. A dock command may just open a dialog.
-                    && self.within(node, "windows")
                 {
-                    let popup = self
-                        .previous
-                        .windows
-                        .iter()
-                        .filter_map(|w| w.panel.as_ref())
-                        .find(|panel| {
-                            panel.presentation == crate::state::Presentation::Popup
-                                && self.within(node, &format!("panel-{}", panel.app.key()))
-                        })
-                        .map(|panel| panel.app);
-                    self.state.popup_focus = popup;
-                    if let Some(app) = popup {
-                        self.state.windows.activate(app.owner());
-                        self.apply_keyboard(false);
-                    }
+                    self.focus_pressed_content(node);
                 }
             }
             _ if keyboard => self.apply_keyboard(false),
