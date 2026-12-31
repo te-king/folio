@@ -100,6 +100,12 @@ impl Desktop {
             self.popup_focus = None;
         }
     }
+
+    pub fn guest_opened(&mut self, id: folio_wayland::WindowId, title: String) {
+        self.windows.open(id, title, false);
+        self.recheck_quit();
+    }
+
     pub fn guest_exited(&mut self, id: folio_wayland::WindowId) {
         let app = App::Guest(id);
         self.plugins.remove(&app);
@@ -117,6 +123,7 @@ impl Desktop {
             self.context
         };
         self.windows.closed(id, fallback);
+        self.recheck_quit();
     }
 }
 
@@ -186,6 +193,31 @@ mod tests {
     }
 
     #[test]
+    fn quit_checks_standalone_tools_and_reused_slots() -> Result<()> {
+        let mut d = desktop()?;
+        d.install(App::Local, TICKETS.into())?;
+        d.panel_command(App::Local, "increase:price", "")?;
+        let app = App::FilesWindow(2);
+        d.command(App::Files, "new-files", "")?;
+        d.install(app, SEARCH.into())?;
+        d.edit(app, "Draft".into());
+        d.request_quit()?;
+        let Some(Dialog::Quit(review)) = d.dialog.take() else {
+            bail!("Expected quit review")
+        };
+        assert_eq!(review.losses().count(), 2);
+        d.edit(app, String::new());
+        d.command(app, "close", "")?;
+        d.command(App::Files, "new-files", "")?;
+        d.install(app, SEARCH.into())?;
+        d.edit(app, "Replacement".into());
+        d.dialog = Some(Dialog::Quit(review));
+        assert!(d.command(app, "confirm-quit", "").is_err());
+        assert!(d.dialog.is_none());
+        Ok(())
+    }
+
+    #[test]
     fn window_close_cannot_follow_a_reused_slot() -> Result<()> {
         let mut d = desktop()?;
         let app = App::FilesWindow(2);
@@ -216,6 +248,16 @@ mod tests {
         d.command(app, "apply-names", "")?;
         d.panel_command(app, "dismiss", "")?;
         assert!(d.dialog.is_none() && d.layer(app).is_none());
+        d.request_quit()?;
+        let Some(Dialog::Quit(review)) = &d.dialog else {
+            bail!("Quitting loses undo even after dismissing the panel")
+        };
+        assert!(
+            review
+                .losses()
+                .any(|(owner, loss)| owner == app && loss.clears_undo)
+        );
+        d.command(app, "cancel", "")?;
         d.command(app, "close", "")?;
         let Some(Dialog::PanelReview(review)) = &d.dialog else {
             bail!("Closing the window loses undo")

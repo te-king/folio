@@ -454,6 +454,7 @@ mod tests {
         )?;
         d.command(owner, "confirm-change", "")?;
         d.command(owner, "cancel", "")?;
+        assert!(d.request_quit().is_err());
         assert!(matches!(d.dialog, Some(Dialog::Waiting(_, Job::Apply(_)))));
         let Reply::Snapshot(mut unchanged) = snapshot()? else {
             unreachable!()

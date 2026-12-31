@@ -54,6 +54,10 @@ Closing a Files or Calendar window also closes its panel, even when detached. Tr
 
 When you close a native app from its frame or the **Windows** menu, Folio checks for edits or undo history in its panel. **Ask to close** sends just the Wayland close request. If the app stays open, you can keep editing. If it closes, Folio removes the panel and its controls.
 
+Closing the outer Folio window ends the whole session. Folio lists pending panel edits and undo across all windows, including minimized ones. Calendar event changes live only in memory and appear here even after you close Calendar. **Keep working** or Escape returns to the previous window. Finish or cancel any open dialog before quitting.
+
+**Save native documents in their apps first.** Quitting Folio shuts down the nested display. A native window always triggers the quit review because the app may have unsaved work Folio cannot see. **Quit Folio** ends the session without applying drafts or asking those apps to save.
+
 By default, **Ask Folio** offers local calculators over a native window. Clicking the client returns keyboard control to it. These panels can calculate from entered values. They have no access to native document contents or editing commands. The print example estimates a price and never submits a print job.
 
 See the [phone layout](previews/rename-mobile.png), [standalone forecast](previews/standalone.png) and [HTML contract](docs/HTML.md).

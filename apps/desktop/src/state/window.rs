@@ -67,12 +67,16 @@ impl Desktop {
             return self.dismiss(app);
         }
         let app = target.app();
+        self.request_panel_change(app, PanelChange::CloseWindow(self.window_losses(app)))
+    }
+
+    pub(super) fn window_losses(&self, app: App) -> DraftChanges {
         let mut drafts = self.draft_changes(app, None);
         // Rename undo belongs to the browser, even after its panel is gone.
         if let Some(browser) = self.browsers.get(&app) {
             drafts.clears_undo |= browser.files.can_undo_names();
         }
-        self.request_panel_change(app, PanelChange::CloseWindow(drafts))
+        drafts
     }
 
     pub(super) fn apply_window_close(&mut self, app: App) -> PanelOutcome {

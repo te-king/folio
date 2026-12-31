@@ -187,6 +187,12 @@ ol {list-style:none}
 .modal .scroll-region {
   max-height:38vh;overflow:auto;overflow-wrap:anywhere
 }
+.quit-review {display:flex;flex-direction:column;max-height:94%}
+.quit-review > .heading,.quit-review > p,.quit-review > .actions {flex:none}
+.quit-review .heading button {width:44px;height:44px}
+.quit-review .scroll-region {min-height:0;max-height:none;margin-bottom:10px}
+.quit-owner {margin:4px 0 6px}
+.quit-owner small {display:block;color:var(--muted)}
 .draft-impact {font-size:14px;margin:0 0 12px}
 .draft-impact div {padding:7px 11px;border-radius:8px;margin-bottom:4px}
 .draft-impact strong {margin-right:5px}

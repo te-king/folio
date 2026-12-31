@@ -110,7 +110,7 @@ pub fn scene(s: &Desktop) -> Scene {
         _ => "paired grid",
     };
     let windows = shown.iter().map(|&key| Window::new(s, key)).collect();
-    let error = html! {@if let Some(msg)=&s.error{div.toast role="alert"{(msg) button data-action="cancel" aria-label="Dismiss"{(dark("close"))}}}};
+    let error = html! {@if let Some(msg)=&s.error{div.toast role="alert"{(msg) button data-action="dismiss-error" aria-label="Dismiss"{(dark("close"))}}}};
     Scene {
         layout,
         windows,

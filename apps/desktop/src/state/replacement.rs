@@ -4,7 +4,7 @@ use super::*;
 use folio_html::{Block, Values};
 
 /// Pin any review to its owner and the host request that granted the controls.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct ReviewTarget {
     pub(super) owner: App,
     // A Files slot may be reused. Approval belongs to the original window.
@@ -14,19 +14,24 @@ pub(super) struct ReviewTarget {
 
 impl ReviewTarget {
     pub(super) fn capture(desktop: &Desktop, owner: App) -> Result<Self> {
+        Self::at(desktop, owner, desktop.windows.lookup(owner.owner()))
+    }
+
+    pub(super) fn at(
+        desktop: &Desktop,
+        owner: App,
+        window: Option<folio_shell::WindowId>,
+    ) -> Result<Self> {
         Ok(Self {
             owner,
-            window: desktop.windows.lookup(owner.owner()),
+            window,
             inspection: desktop.current_inspection(owner)?,
         })
     }
 
     pub(super) fn check(self, desktop: &Desktop, app: App) -> Result<()> {
         ensure!(
-            self.owner == app
-                && desktop.context == app
-                && self.window == desktop.windows.lookup(app.owner())
-                && self.inspection == desktop.current_inspection(app)?,
+            self.owner == app && desktop.context == app && self == Self::capture(desktop, app)?,
             "The app changed. Try again"
         );
         Ok(())
@@ -89,7 +94,7 @@ impl PanelReview {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub struct DraftChanges {
     pub kept: Vec<String>,
     pub discarded: Vec<String>,

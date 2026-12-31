@@ -78,6 +78,15 @@ impl WindowBindings {
         }
     }
 
+    /// Stable owner order includes minimized windows. A detached tool
+    /// belongs to its app, unless it is itself a standalone window.
+    pub fn owners(&self) -> impl Iterator<Item = (WindowId, App)> + '_ {
+        self.contents.iter().filter_map(|(&id, &content)| {
+            let app = content.app();
+            (app.owner() == content).then_some((id, app))
+        })
+    }
+
     pub fn recent_builtin(&self) -> Option<App> {
         self.shell.recent().find_map(|id| self.builtin(id))
     }

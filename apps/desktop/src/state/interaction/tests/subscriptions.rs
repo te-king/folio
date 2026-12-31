@@ -184,6 +184,51 @@ fn native_close_consent_cannot_outlive_its_inspection() -> Result<()> {
 }
 
 #[test]
+fn quit_checks_background_grants_before_and_after_poll() -> Result<()> {
+    for queued in [true, false] {
+        let (mut d, owner, socket) = inspected()?;
+        let front = App::Guest(WindowId::first(1));
+        d.panel_command(owner, "increase:a1", "")?;
+        d.activate_owner(front);
+        d.request_quit()?;
+        let notice = queued_change(&d, &socket, "first")?;
+        if queued {
+            assert!(d.command(front, "confirm-quit", "").is_err());
+            assert!(d.plugins[&owner].busy.is_none());
+        }
+        d.receive(notice)?;
+        assert!(d.dialog.is_none());
+        assert!(d.command(front, "confirm-quit", "").is_err());
+        assert!(matches!(
+            exchange(&mut d, &socket, live("second", 20)?)?,
+            Request::Refresh { .. }
+        ));
+        assert_eq!(d.windows.active(), Some(front.owner()));
+        d.request_quit()?;
+        assert!(matches!(
+            d.command(front, "confirm-quit", "")?,
+            CommandEffect::Quit
+        ));
+        assert!(d.plugins[&owner].busy.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn quit_consent_expires_when_a_background_provider_disconnects() -> Result<()> {
+    let (mut d, owner, socket) = inspected()?;
+    d.activate_owner(App::Guest(WindowId::first(1)));
+    d.request_quit()?;
+    assert!(matches!(d.dialog, Some(Dialog::Quit(_))));
+    drop(socket);
+    next(&mut d)?;
+    assert!(d.dialog.is_none() && d.layer(owner).is_none());
+    assert!(d.windows.lookup(owner.owner()).is_some());
+    assert!(d.command(d.context, "confirm-quit", "").is_err());
+    Ok(())
+}
+
+#[test]
 fn native_close_consent_is_retired_on_disconnect() -> Result<()> {
     let (mut d, owner, socket) = inspected()?;
     d.panel_command(owner, "detach", "")?;

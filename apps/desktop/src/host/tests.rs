@@ -707,5 +707,6 @@ fn cascade_can_raise_and_reopen_a_fifth_independent_window() {
 
 mod interaction;
 mod navigation;
+mod quit;
 mod rendering;
 mod window_menu;

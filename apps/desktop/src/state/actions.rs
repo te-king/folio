@@ -10,6 +10,8 @@ use folio_wayland::WindowId as Guest;
 pub enum Action {
     Inspect,
     ConfirmPanel,
+    ConfirmQuit,
+    DismissError,
     Preview(ChangeMode),
     EditProperty(String, interaction::Edit),
     OpenProperty(String),
@@ -96,6 +98,8 @@ impl Action {
                 W::Show,
             ),
             ["cancel"] => Cancel,
+            ["dismiss-error"] => DismissError,
+            ["confirm-quit"] => ConfirmQuit,
             ["split"] => Tile,
             ["windows"] => Windows,
             ["window", "next"] => WindowPage(true),
@@ -205,7 +209,7 @@ impl Action {
 
 impl Dialog {
     pub(super) fn app_scoped(&self) -> bool {
-        !matches!(self, Self::Windows(_))
+        !matches!(self, Self::Windows(_) | Self::Quit(_))
     }
 
     pub fn allows(&self, command: &Action) -> bool {
@@ -213,6 +217,7 @@ impl Dialog {
         (matches!(command, Cancel) && !matches!(self, Self::Waiting(_, Job::Apply(_))))
             || match self {
                 Self::Windows(_) => matches!(command, WindowPage(_) | ChooseWindow(..) | Tile),
+                Self::Quit(_) => matches!(command, ConfirmQuit),
                 Self::Property { .. } => matches!(command, SaveProperty),
                 Self::Search => matches!(command, Filter),
                 Self::Ask => matches!(command, Generate | Preset(_) | Inspect),

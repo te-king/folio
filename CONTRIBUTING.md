@@ -66,6 +66,14 @@ These exercise multiple independent programs, two windows from one process, anim
 
 With Weston 14, `cargo test --locked -p folio-wayland --test weston_menu -- --ignored` also selects **Open Terminal** in the real popup and waits for the new toplevel. Use `cargo test --locked -p folio-desktop --lib weston_title_bar -- --ignored` to check drag transfer from a client-side header. Both checks depend on that version’s decoration or menu layout.
 
+To exercise the actual Winit host close path, use a private runtime directory, GTK 3, PyGObject and a software Vulkan driver with Wayland SHM presentation. On a system with Mesa Lavapipe, select its installed ICD if necessary. This test runs Folio on a private Smithay display with Print Studio inside it. It cancels one close request and confirms the next using the keyboard.
+
+```sh
+export XDG_RUNTIME_DIR="$(mktemp -d)"
+WGPU_BACKEND=vulkan LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- \
+    cargo test --locked -p folio-desktop --test host_quit -- --ignored
+```
+
 The loopback and desktop generation tests start temporary HTTP listeners on ephemeral ports. They need no installed model. The desktop tests hold replies open to check socket closure, plugin invalidation and retries.
 
 The render checks write to `target/render-check`. Use `FOLIO_BIN=target/release/folio` for a release binary and `FOLIO_OUT` to change the output directory. Keep previews based on demo data.

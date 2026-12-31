@@ -236,4 +236,6 @@ The panel’s close button and Escape in a focused popup check for the same loss
 
 To try closing the source window, change **Copies** in the Print Studio panel and press the window’s close button. You can also choose the window’s **×** in the compact dock’s **Windows** menu. **Keep window** or Escape returns to your draft. **Ask to close** sends a Wayland request without applying settings. If the app stays open, the edits and undo remain available while the inspection is valid. A new selection or a lost grant invalidates an outstanding close review.
 
+To try closing **Folio itself**, leave a Print Studio edit pending and minimize the app. Close the outer Folio window. The review names the affected windows and field keys without draft values. Press Escape and restore Print Studio to keep editing. A live change to a background inspection also invalidates this review. Save documents in their native apps before choosing **Quit Folio**, which ends the nested display.
+
 Cancelling Ask, choosing a preset, closing the target or losing the current inspection retires the request. Folio drops queued work and closes the active connection to Ollama. You can ask again immediately. A reply already in the desktop queue must still match the request and inspection before review. The local server may continue computing after the connection closes.

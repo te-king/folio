@@ -129,13 +129,11 @@ impl FilesController {
         }
         Ok(())
     }
-    pub(super) fn receive(&mut self, update: Update) -> Result<bool> {
-        if let Update::Disk(completion) = update {
-            let Some(data) = self.reads.complete(completion)? else {
-                return Ok(false);
-            };
-            self.apply_read(data)?;
-        }
+    pub(super) fn receive(&mut self, completion: folio_files::reads::Completion) -> Result<bool> {
+        let Some(data) = self.reads.complete(completion)? else {
+            return Ok(false);
+        };
+        self.apply_read(data)?;
         Ok(true)
     }
 

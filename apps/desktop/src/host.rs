@@ -1,4 +1,5 @@
 //! The shell and the snapshot renderer share the parser, resources and widgets.
+mod application;
 mod embedded;
 mod focus;
 mod frames;
@@ -287,7 +288,7 @@ impl Client {
                                 .windows
                                 .guest()
                                 .is_some_and(|w| w.client == id.client);
-                        self.state.windows.open(id, title, false);
+                        self.state.guest_opened(id, title);
                         let restored = self.layout.as_mut().is_some_and(|store| {
                             store.restore_arrival(&mut self.state.windows, Content::Native(id))
                         });
@@ -356,6 +357,10 @@ impl Client {
         match result {
             Err(e) => self.state.error = Some(e.to_string()),
             Ok(CommandEffect::Unchanged) => {}
+            Ok(CommandEffect::Quit) => {
+                self.dom.shell_provider.request_window_close();
+                return;
+            }
             Ok(CommandEffect::Commit) => self.commit_layout(),
             Ok(CommandEffect::CloseGuest(id)) => {
                 if let Some(session) = &self.session {
@@ -502,6 +507,14 @@ impl Document for Client {
                 }
                 return;
             }
+            // A new toplevel may have arrived between the last frame and
+            // this press. Never accept a review for a different set of clients.
+            if matches!(self.state.dialog, Some(crate::state::Dialog::Quit(_))) {
+                self.read_guest();
+                if self.state.dialog.is_none() {
+                    return;
+                }
+            }
             let owner = app.unwrap_or_else(|| {
                 if cmd == "ask"
                     && let Some(id) = self.state.windows.guest()
@@ -554,7 +567,7 @@ pub fn launch(
         VelloWindowRenderer::new(),
         attr,
     ));
-    event_loop.run_app(Box::new(shell))?;
+    event_loop.run_app(Box::new(application::Application(shell)))?;
     Ok(())
 }
 

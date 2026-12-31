@@ -91,6 +91,7 @@ pub struct Calendar {
     pub view: View,
     pub visible: [bool; 3],
     pub events: Vec<Event>,
+    initial_events: Vec<EventId>,
     pub query: String,
 }
 fn monday(d: Date) -> Date {
@@ -104,6 +105,7 @@ impl Calendar {
             view: View::Week,
             visible: [true, true, false],
             events: vec![],
+            initial_events: vec![],
             query: String::new(),
         };
         for (offset, hour, title, group) in [
@@ -121,8 +123,19 @@ impl Calendar {
                 },
             ));
         }
+        app.initial_events = app.events.iter().map(|event| event.id).collect();
         app
     }
+
+    /// Events are added and removed in memory. Removing a new event again
+    /// restores the original collection, even after navigating to another date.
+    pub fn has_event_changes(&self) -> bool {
+        self.events
+            .iter()
+            .map(|event| event.id)
+            .ne(self.initial_events.iter().copied())
+    }
+
     pub fn event(&self, id: EventId) -> Option<&Event> {
         self.events.iter().find(|e| e.id == id)
     }
@@ -229,6 +242,21 @@ impl Calendar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn session_changes_follow_event_identity() {
+        let mut c = Calendar::example("2026-05-13".parse().unwrap());
+        c.navigate(1);
+        assert!(!c.has_event_changes());
+        let event = Event::new("Walk".into(), Group::Personal, c.next_free_hour().unwrap());
+        let id = event.id;
+        c.add(event).unwrap();
+        assert!(c.has_event_changes());
+        c.remove(id);
+        assert!(!c.has_event_changes());
+        c.remove(c.events[0].id);
+        assert!(c.has_event_changes());
+    }
+
     #[test]
     fn hidden_appointments_still_block_gaps_and_bookings() {
         let mut c = Calendar::example("2026-05-13".parse().unwrap());

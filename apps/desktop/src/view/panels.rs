@@ -436,11 +436,12 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
     };
     let cal = s.context == App::Calendar;
     html! {div.scrim{
-        section.modal.window-menu[matches!(dialog,Dialog::Windows(_))] role="dialog" aria-modal="true" aria-labelledby="dialog-title"{
+        section.modal.quit-review[matches!(dialog,Dialog::Quit(_))].window-menu[matches!(dialog,Dialog::Windows(_))] role="dialog" aria-modal="true" aria-labelledby="dialog-title"{
             div.heading{
                 strong id="dialog-title"{
                     @match dialog{
                         Dialog::Windows(_)=>{"Windows"}
+                        Dialog::Quit(_)=>{"Quit Folio?"}
                         Dialog::PanelReview(review)=>@match review.change {
                             PanelChange::CloseWindow(_)=>{"Close " (window_label(s, s.context.owner()).0.as_ref()) "?"}
                             PanelChange::Dismiss(_)=>{"Close this panel?"}
@@ -465,6 +466,31 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
             }
             @match dialog{
                 Dialog::Windows(menu)=>(window_menu(s, menu)),
+                Dialog::Quit(review)=>{
+                    p{
+                        @if review.ends_clients() {
+                            "Quitting ends native apps without asking them to save. Save your work in each app first."
+                        } @else {
+                            "These changes will be lost when you quit."
+                        }
+                    }
+                    div.scroll-region.quit-losses{
+                        @if review.calendar_changes {
+                            div.draft-impact { div.loss { "Discard changes to Calendar events" } }
+                        }
+                        @for (app,drafts) in review.losses() {
+                            div.quit-owner{
+                                strong{(window_label(s,app.owner()).0.as_ref())}
+                                @if matches!(app, App::Guest(_)) { small{"Native window"} }
+                            }
+                            (preview::drafts(drafts))
+                        }
+                    }
+                    div.actions.replace-actions{
+                        button data-action="cancel"{"Keep working"}
+                        button.danger data-action="confirm-quit"{"Quit Folio"}
+                    }
+                }
                 Dialog::PanelReview(review)=>{
                     @match &review.change {
                         PanelChange::Inspect(_)=>p{"Folio will read the app’s current controls and replace this panel. This won’t change the app."}

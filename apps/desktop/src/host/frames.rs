@@ -176,7 +176,7 @@ impl Client {
         }
     }
 
-    fn cancel_grab(&mut self) {
+    pub(super) fn cancel_grab(&mut self) {
         if let Some(g) = self.grab.take()
             && g.gesture.moved()
         {

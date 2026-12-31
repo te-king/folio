@@ -63,6 +63,14 @@ Exports only read an explicitly supplied layout and have no writer. A profile is
 
 The first window for each launch is reserved before the handshake. Additional xdg-toplevels receive their own frames on first presentation. A mailbox coalesces frames per window. It preserves lifecycle changes separately from other windows' frames and uses a wakeup to schedule a repaint. The session binds a Wayland widget when its surface enters the document. Minimizing the window removes the widget and keeps its connection and latest image. Restoring it binds the new node to that same slot.
 
+### Quitting the desktop
+
+The Winit adapter in [host/application.rs](../apps/desktop/src/host/application.rs) routes a user close request to the desktop before Blitz drops the outer window. An existing editor, proposal or pending write keeps its dialog. Dismissing a notice leaves that dialog alone. A clean workspace without native windows can quit immediately.
+
+[The quit review](../apps/desktop/src/state/quit.rs) visits each owner once in stable shell ID order. This includes minimized windows and standalone tools. A detached tool counts with its owner. Individual close and quit share the calculation for panel edits, exclusions and undo. Calendar owns the comparison against its initial event IDs because events can outlive their window. All native windows count because shutting down the display ends those sessions without a save negotiation.
+
+A review holds window and inspection identities and loss summaries. Guest arrivals, exits, disk updates and plugin replies can invalidate it, including changes to background apps. Confirmation checks the full set again against the current worker observations. It emits a single host quit effect. The Blitz shell provider releases the view and ends the event loop. No app write, series of per-window closes or new layout is issued. Forced process termination bypasses the review.
+
 ### Geometry and rendering
 
 Blitz resolves CSS rectangles in logical pixels. When a visible native surface changes size, the host sends the new dimensions to its xdg-toplevel. Smithay offers server decorations through xdg-decoration and an output at scale 1. Fixed-size surfaces are centered and scaled uniformly. Hidden windows pause their frame callbacks. Visible windows share a callback cadence of up to 60 Hz.

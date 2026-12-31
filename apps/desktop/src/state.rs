@@ -3,6 +3,7 @@ use interaction::{Binding, ChangeMode, Job, Plugin, Proposal, Registrations};
 mod presentation;
 pub use presentation::{Anchor, Presentation};
 mod actions;
+mod quit;
 mod window;
 pub use window::WindowMenu;
 mod calendar;
@@ -82,6 +83,7 @@ impl Layer {
 }
 pub enum Dialog {
     Windows(WindowMenu),
+    Quit(quit::QuitReview),
     Property {
         name: String,
         label: String,
@@ -111,6 +113,7 @@ pub enum CommandEffect {
     Commit,
     Reset,
     CloseGuest(folio_wayland::WindowId),
+    Quit,
 }
 
 pub struct Desktop {
@@ -255,21 +258,26 @@ impl Desktop {
         changed
     }
     fn receive(&mut self, msg: Message) -> Result<bool> {
-        match msg {
-            Message::Plugin(app, id, result) => self.plugin_reply(app, id, result)?,
+        let result = match msg {
+            Message::Plugin(app, id, result) => self.plugin_reply(app, id, result).map(|()| true),
             Message::Files(window, update) => {
                 let Some(app) = self.windows.builtin(window) else {
                     return Ok(false);
                 };
-                return self
-                    .browsers
-                    .get_mut(&app)
-                    .context("Missing browser")?
-                    .receive(update);
+                let browser = self.browsers.get_mut(&app).context("Missing browser")?;
+                match update {
+                    files::Update::Disk(completion) => browser.receive(completion),
+                    files::Update::Thumbnail => return Ok(true),
+                }
             }
             Message::Model(id, app, result) => return self.receive_model(id, app, result),
+        };
+        // A new listing can retire exclusions. A provider can revoke
+        // controls even when its reply reports an error.
+        if !matches!(result, Ok(false)) {
+            self.recheck_quit();
         }
-        Ok(true)
+        result
     }
 
     pub fn prepare_previews(&mut self) {
@@ -315,6 +323,12 @@ impl Desktop {
         from_panel: bool,
     ) -> Result<CommandEffect> {
         use Action as A;
+        // Notices are independent of the dialog underneath. Dismissing
+        // one cannot cancel an editor, subscription or pending request.
+        if matches!(action, A::DismissError) {
+            self.error = None;
+            return Ok(CommandEffect::Unchanged);
+        }
         self.ensure_instance(app)?;
         if let Some(dialog) = &self.dialog
             && (self.context != app || !dialog.allows(&action))
@@ -367,6 +381,7 @@ impl Desktop {
                 return self.window_command(target, action);
             }
             A::ConfirmPanel => self.confirm_panel(app)?,
+            A::ConfirmQuit => return self.confirm_quit(),
             other => return self.dispatch_command(app, other, value, from_panel),
         };
         Ok(self.panel_effect(app, outcome))
