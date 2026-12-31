@@ -97,7 +97,8 @@ pub fn snapshot(
         client.layout = layout;
         client.embed(argv)?;
         client.session.as_ref().unwrap().snapshot()?;
-        if let Some(app) = client.state.registrations.inspect.take() {
+        if let Some(index) = client.state.registrations.inspect.take() {
+            let app = App::Guest(WindowId::first(index));
             client.state.inspect_for_export(app)?;
             client.update();
         }
@@ -286,7 +287,7 @@ impl Client {
                         rebuild = true;
                     }
                     if frame.is_some()
-                        && self.state.registrations.inspect == Some(App::Guest(id))
+                        && self.state.registrations.inspect.map(WindowId::first) == Some(id)
                         && self.state.dialog.is_none()
                     {
                         self.state.registrations.inspect = None;

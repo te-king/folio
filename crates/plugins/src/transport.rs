@@ -1,5 +1,5 @@
-use super::{Envelope, MAX_FRAME, Reply, Request, VERSION};
 use anyhow::{Context, Result, ensure};
+use folio_interaction::{Envelope, MAX_FRAME, Reply, Request, VERSION};
 use std::{
     io::{BufRead, BufReader, Write},
     net::Shutdown,

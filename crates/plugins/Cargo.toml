@@ -1,0 +1,10 @@
+[package]
+name = "folio-plugins"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+folio-interaction = { path = "../interaction" }
+serde_json.workspace = true

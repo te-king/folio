@@ -2,47 +2,17 @@
 //! and ordering, and the storage adapter handles versioned files.
 mod identity;
 mod plan;
-mod storage;
-mod writer;
 
-use super::{Area, Content, Placement, WindowBindings};
+use super::{Area, Content, WindowBindings};
 use crate::{App, Mode};
 use anyhow::Result;
-use identity::Key;
+use folio_layout::{Entry, Key, Layout, Snapshot, Store, Writer};
+use identity::Ambiguous;
 pub use identity::Launches;
 use plan::Plan;
-use serde::{Deserialize, Serialize};
+
 use std::path::PathBuf;
 use std::sync::Arc;
-use storage::Store;
-use writer::Writer;
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-enum Layout {
-    #[default]
-    Tiled,
-    Solo,
-    Floating,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Entry {
-    window: Key,
-    // The array follows focus order. A null tile slot means minimized.
-    slot: Option<usize>,
-    placement: Option<Placement>,
-    #[serde(default)]
-    maximized: bool,
-}
-
-#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-struct Snapshot {
-    layout: Layout,
-    windows: Vec<Entry>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    closed: Vec<Key>,
-}
 
 pub struct LayoutSession {
     launches: Launches,
@@ -52,7 +22,31 @@ pub struct LayoutSession {
 
 impl LayoutSession {
     pub fn default_path(mode: Mode, embedded: bool, include_app: bool) -> Option<PathBuf> {
-        Store::default_path(mode, embedded, include_app)
+        let state_dir = std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+                    .map(|p| p.join(".local/state"))
+            })?;
+        let profile = match (embedded, include_app, mode) {
+            (true, false, _) => "clients",
+            (_, _, Mode::Calendar) => "calendar",
+            (_, _, Mode::Files) => "files",
+            (_, _, Mode::Both) => "desktop",
+        };
+        let suffix = if embedded && include_app {
+            "-clients"
+        } else {
+            ""
+        };
+        Some(
+            state_dir
+                .join("folio")
+                .join(format!("{profile}{suffix}.json")),
+        )
     }
 
     pub fn open(path: PathBuf, launches: Launches, writable: bool, fresh: bool) -> Result<Self> {

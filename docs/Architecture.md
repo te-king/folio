@@ -114,3 +114,11 @@ Clicks over a guest reach Smithay only when Blitz hits the actual native surface
 The protocol carries typed data and constrained arithmetic. The shell renders the diff, confirmation controls and errors. Optional adapters run with the user's privileges. See [Native interaction plugins](Interactions.md) for the trust model, GTK example, Calc integration and AT-SPI limits.
 
 The interaction schema normalizes legacy integer controls into typed properties at the protocol boundary. A snapshot can also grant read-only or selectable collections and named actions. The desktop adapter maps these to `folio_html::Grant` descriptors. The parser validates references and input order before building typed blocks. The model receives names and widget kinds. The view resolves the private values and rows from the active binding. Review uses the snapshot's labels and exact arguments. A single-use action receipt carries the app's updated state. Ordinary writes additionally require matching values and stable selectable rows before undo becomes available.
+
+## Service boundaries
+
+- `folio-layout` owns the versioned file types, validation, migration, atomic storage and coalescing writer. The desktop maps live windows and launch arguments to durable keys and reconciles late arrivals.
+- `folio-interaction` defines the wire contract. `folio-plugins` manages registration, sockets, worker deadlines and sidecar processes. An optional sidecar that cannot start leaves the client available. An explicit startup inspection still reports a failure.
+- `folio-assistant` accepts a provider and a prepared request. Its single worker retains only the latest waiting request. Cancellation drops queued work and suppresses stale responses. In-flight blocking Ollama calls can run until their existing timeout. The desktop also checks the owner and request ID on delivery.
+
+Run `sh scripts/check-boundaries.sh` to verify the non-graphical dependency boundaries.

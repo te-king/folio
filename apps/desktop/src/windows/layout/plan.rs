@@ -1,6 +1,6 @@
 //! Reconcile a durable order (including missing windows) with the live shell.
 //! A record is pending only until claimed, explicitly closed or reset.
-use super::{Content, Entry, Key, Launches, Layout, Snapshot, WindowBindings};
+use super::{Ambiguous, Content, Entry, Key, Launches, Layout, Snapshot, WindowBindings};
 use folio_shell::{Saved, WindowId};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -187,7 +187,10 @@ impl Plan {
     }
 }
 
-impl Entry {
+trait Bind {
+    fn bind(&self, id: WindowId, rank: usize) -> Saved;
+}
+impl Bind for Entry {
     fn bind(&self, id: WindowId, rank: usize) -> Saved {
         Saved {
             id,

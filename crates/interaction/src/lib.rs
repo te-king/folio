@@ -1,12 +1,10 @@
 //! Version 1 interaction protocol. One private channel per launch, scoped
 //! to the first toplevel. No app-specific operations or UI markup on the wire.
 mod schema;
-mod transport;
+
 use anyhow::{Result, ensure};
 pub use schema::*;
 use serde::{Deserialize, Serialize};
-
-pub use transport::Connection;
 
 pub const VERSION: u32 = 1;
 pub const MAX_FRAME: usize = 32 * 1024;

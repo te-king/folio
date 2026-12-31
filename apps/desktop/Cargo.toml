@@ -19,13 +19,9 @@ anyrender_vello = "0.17.0"
 image = { version = "0.25.9", default-features = false, features = ["png", "jpeg"] }
 clap.workspace = true
 anyhow.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-tempfile = "3"
 jiff.workspace = true
 maud.workspace = true
 folio-html.workspace = true
-folio-ollama.workspace = true
 folio-calendar = { path = "../calendar" }
 folio-files = { path = "../files" }
 winit = "=0.31.0-beta.5"
@@ -36,3 +32,10 @@ peniko = "0.6"
 futures-util = "0.3"
 keyboard-types = "0.8"
 folio-wayland = { path = "../../crates/wayland" }
+folio-layout = { path = "../../crates/layout" }
+folio-plugins = { path = "../../crates/plugins" }
+folio-assistant = { path = "../../crates/assistant" }
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile = "3"

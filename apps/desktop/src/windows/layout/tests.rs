@@ -1,4 +1,5 @@
 use super::*;
+use folio_shell::Placement;
 use std::{ffi::OsString, fs, path::Path};
 
 fn profile(

@@ -2,32 +2,12 @@
 //! storage boundary. A command line and a document title are not identities.
 use super::{App, Content};
 use anyhow::{Result, ensure};
-use serde::{Deserialize, Serialize};
+use folio_layout::{Instance, Key};
 use std::{
     collections::{HashMap, HashSet},
     ffi::OsString,
     path::Path,
 };
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(untagged)]
-pub(super) enum Instance {
-    Slot(usize),
-    Label(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub(super) enum Key {
-    Calendar,
-    Files,
-    FilesWindow(u8),
-    Native {
-        program: String,
-        instance: Instance,
-        toplevel: u32,
-    },
-}
 
 #[derive(Default)]
 pub struct Launches(Vec<(String, Instance)>);
@@ -113,8 +93,11 @@ impl Launches {
     }
 }
 
-impl Key {
-    pub(super) fn ambiguous(&self, names: &HashSet<String>) -> bool {
+pub(super) trait Ambiguous {
+    fn ambiguous(&self, names: &HashSet<String>) -> bool;
+}
+impl Ambiguous for Key {
+    fn ambiguous(&self, names: &HashSet<String>) -> bool {
         matches!(self, Self::Native {program, instance: Instance::Slot(_),..} if names.contains(program))
     }
 }
