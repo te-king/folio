@@ -2,6 +2,8 @@
 
 Folio can ask a native application for a small set of controls over its current content. The application decides which inputs to offer, what a change means and whether it is safe to apply. Folio builds the popup, evaluates the preview locally and owns the final confirmation. The feature works offline without a model.
 
+See [Package a provider](#package-a-provider) for manifests and the Rust and Python SDKs.
+
 ## Try the same app two ways
 
 On Debian or Ubuntu, install `python3-gi gir1.2-gtk-3.0` for [Print Studio](../examples/print-studio). The accessibility adapter also needs `gir1.2-atspi-2.0 at-spi2-core` and an active accessibility bus. The Python examples use the system Python 3.10 or newer. Run these from the Linux package directory, or substitute `target/release/folio` after `cargo build --release --locked --workspace`.
@@ -162,3 +164,23 @@ A model can arrange the granted elements in a fragment like [proof.html](../exam
 With `--model` enabled, inspect Print Studio first. Ask for a panel that puts project and paper first, with the proof action after its inputs. Only keys, widget kinds, argument names, the previous panel definition and the user request go into the model prompt. Folio keeps actual values, options, row IDs, contents, provider labels, facts, review notes and tokens local. Information you put in your own prompt is part of the request.
 
 Each grant may be referenced once. Declare every required input before the corresponding action button. The host supplies the widgets, button caption and argument values. Additional attributes, literal items, button contents, hidden arguments and arbitrary commands are rejected. Calculations can reference earlier writable integer inputs. Accepting a model panel never runs an action. An omitted field loses its draft. A panel with no grant references loses the binding. Open **App controls** again to start over.
+
+## Package a provider
+
+The host accepts `N=app`, an explicit executable path, or `N=manifest:PATH`. Each option applies only to the first toplevel from that numbered launch. A manifest names one sibling executable. Folio rejects unknown fields, incompatible protocol versions, oversized files, directory components and commands resolving outside the manifest directory. There is no automatic discovery or shell evaluation. A manifest grants no extra controls. The live snapshot still determines which widgets are available.
+
+Inspect the manifest **and** the executable before opting in. Both are trusted local files. A sidecar runs with your user privileges. An optional sidecar spawn failure is reported and leaves the native app running. With an explicit startup inspection, a spawn failure is fatal. A disconnected channel is never retried automatically.
+
+From the repository root, try the [AT-SPI manifest](../plugins/atspi.json) or the read-only [Rust example](../crates/plugin-sdk/examples/threads.rs).
+
+```sh
+cargo build --locked -p folio-desktop --bin folio
+target/debug/folio --plugin 1=manifest:./plugins/atspi.json --inspect 1 --embed ./examples/print-studio
+
+cargo build --locked -p folio-plugin-sdk --example threads
+target/debug/folio --plugin 1=./target/debug/examples/threads --inspect 1 --embed ./examples/print-studio
+```
+
+The Rust helper `folio_plugin_sdk::serve` handles bounded stdin/stdout framing, request correlation and reply validation. Reserve stdout for the protocol. The provider must check target identity and implement any write authorization, review tokens and readback. The example only reads the thread count of the selected launch.
+
+Python projects can install the local module with `python3 -m pip install ./plugins` inside a virtual environment. Import `Reading`, `Rejected`, `Session` and `serve` from `folio_plugin`. The checked-in Python adapters still load it from the same directory without installation.

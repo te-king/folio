@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/renderer", "crates/ui", "crates/panels", "crates/runtime", "crates/app", "crates/assistant", "crates/plugins", "crates/layout", "apps/desktop", "apps/calendar", "apps/files", "crates/html", "crates/interaction", "crates/ollama", "crates/wayland", "crates/shell", "tools/eval"]
+members = ["crates/plugin-sdk", "crates/renderer", "crates/ui", "crates/panels", "crates/runtime", "crates/app", "crates/assistant", "crates/plugins", "crates/layout", "apps/desktop", "apps/calendar", "apps/files", "crates/html", "crates/interaction", "crates/ollama", "crates/wayland", "crates/shell", "tools/eval"]
 
 [workspace.package]
 edition = "2024"

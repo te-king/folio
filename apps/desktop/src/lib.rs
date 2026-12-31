@@ -63,7 +63,7 @@ struct Options {
     /// Stable layout label per --embed, in order. Supply all labels before the first --embed.
     #[arg(long = "client-id", value_name = "LABEL")]
     client_ids: Vec<String>,
-    /// Opt in a launch by 1-based index. Use N=app or N=./trusted-executable.
+    /// Opt in a launch by 1-based index. Use N=app, N=./trusted-executable or N=manifest:./file.json.
     #[arg(long = "plugin", value_name = "N=PROVIDER")]
     plugins: Vec<String>,
     /// Inspect the selected launch on startup and show its app controls.

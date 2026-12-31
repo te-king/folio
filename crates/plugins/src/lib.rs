@@ -1,6 +1,8 @@
 //! Explicit per-launch registration and provider process ownership.
+mod manifest;
 mod transport;
 use anyhow::{Context, Result, ensure};
+pub use manifest::Manifest;
 use std::{collections::BTreeMap, os::unix::net::UnixStream, path::PathBuf};
 pub use transport::Connection;
 pub enum Endpoint {
@@ -30,6 +32,14 @@ impl Registrations {
             );
             let endpoint = if source == "app" {
                 Endpoint::App
+            } else if let Some(file) = source.strip_prefix("manifest:") {
+                let (spec, path) = Manifest::read(std::path::Path::new(file))
+                    .with_context(|| format!("Loading plugin manifest {file}"))?;
+                eprintln!(
+                    "Launch {number} selected plugin {} (protocol {})",
+                    spec.id, spec.protocol
+                );
+                Endpoint::Sidecar(path)
             } else {
                 let path = PathBuf::from(source);
                 ensure!(
