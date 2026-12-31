@@ -109,7 +109,7 @@ fn interaction_native_close_can_be_declined_and_retried() -> Result<()> {
 fn interaction_native_dialog_tracks_its_document_and_live_parent_changes() -> Result<()> {
     let script = r#"import gi
 gi.require_version("Gtk","3.0")
-from gi.repository import Gtk
+from gi.repository import Gtk, Gdk
 def window(name, parent=None):
     w = Gtk.Window(title=name, transient_for=parent)
     w.set_default_size(360, 210)
@@ -130,8 +130,15 @@ dialog.get_child().connect("clicked", lambda button: nested.show_all())
 def change_parent(button):
     if dialog.get_visible():
         dialog.hide()
-    else:
+    elif nested.get_transient_for() != other:
         nested.set_transient_for(other)
+    else:
+        nested.destroy()
+def acknowledge(window, event):
+    if event.keyval == Gdk.KEY_Return:
+        background.destroy()
+    return True
+other.connect("key-press-event", acknowledge)
 nested.get_child().connect("clicked", change_parent)
 editor.show_all()
 other.show_all()
@@ -184,5 +191,89 @@ Gtk.main()"#;
         assert_eq!(c.session.as_ref().unwrap().focused, Some(nested));
     }
     assert_eq!(c.state.windows.native.depth(FIRST, nested), None);
+
+    // Return to the dialog via a different document. Its current parent
+    // must win over the shell's most recent window when the dialog closes.
+    for id in [FIRST, nested] {
+        c.state.activate_owner(App::Guest(id));
+        c.update();
+    }
+    c.dom.resolve_at_time_origin();
+    c.click("#wayland-0-4");
+    wait_until(&mut c, |c| !c.state.windows.names.contains_key(&nested));
+    assert_eq!(c.state.windows.guest(), Some(other));
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(other));
+    assert_eq!(c.state.context, App::Guest(other));
+    c.enter();
+    wait_until(&mut c, |c| !c.state.windows.names.contains_key(&background));
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(other));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires GTK3 and PyGObject"]
+fn interaction_native_dialog_skips_minimized_ancestors_and_respects_a_switch() -> Result<()> {
+    let script = r#"import gi
+gi.require_version("Gtk","3.0")
+from gi.repository import Gtk
+def window(title, parent=None):
+    w = Gtk.Window(title=title, transient_for=parent)
+    w.set_default_size(360, 210)
+    w.add(Gtk.Button(label=title))
+    return w
+editor = window("Editor")
+save = window("Save", editor)
+folder = window("Choose folder", save)
+editor.get_child().connect("clicked", lambda _: save.show_all())
+save.get_child().connect("clicked", lambda _: folder.show_all())
+folder.get_child().connect("clicked", lambda _: folder.destroy())
+editor.show_all()
+Gtk.main()"#;
+    let mut c = client(Mode::Files, 1280, 800);
+    c.state.windows.launch(["Editor".into()], true);
+    c.update();
+    c.embed(&[&["/usr/bin/python3".into(), "-c".into(), script.into()]])?;
+    c.session.as_ref().unwrap().snapshot()?;
+    let save = WindowId {
+        client: 0,
+        number: 1,
+    };
+    let folder = WindowId {
+        client: 0,
+        number: 2,
+    };
+    // A third tile resizes the client. Drive the same configure and
+    // buffer exchange as the live host before clicking the new centre.
+    let settle = |c: &mut Client| {
+        c.dom.resolve_at_time_origin();
+        if !c.session.as_mut().unwrap().sync_layout(&c.dom) {
+            wait_until(c, |c| c.session.as_mut().unwrap().sync_layout(&c.dom));
+        }
+    };
+    for (button, id) in [("#wayland-0-0", save), ("#wayland-0-1", folder)] {
+        settle(&mut c);
+        c.click(button);
+        wait_until(&mut c, |c| c.session.as_ref().unwrap().focused == Some(id));
+    }
+
+    c.state.windows.hide(Content::Native(save));
+    c.state.activate_owner(App::Files);
+    c.state.activate_owner(App::Guest(folder));
+    c.update();
+    settle(&mut c);
+    c.click("#wayland-0-2");
+    wait_until(&mut c, |c| !c.state.windows.names.contains_key(&folder));
+    let key = c.state.windows.lookup(Content::Native(save)).unwrap();
+    assert!(c.state.windows.shell.minimized(key));
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+
+    // The minimized intermediate dialog still belongs to the editor,
+    // but closing it in the background cannot displace Files.
+    c.state.activate_owner(App::Files);
+    c.update();
+    c.session.as_ref().unwrap().display.control(save).close();
+    wait_until(&mut c, |c| !c.state.windows.names.contains_key(&save));
+    assert_eq!(c.state.windows.active(), Some(App::Files.owner()));
+    assert!(c.session.as_ref().unwrap().focused.is_none());
     Ok(())
 }

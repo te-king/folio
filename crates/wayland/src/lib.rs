@@ -103,14 +103,23 @@ pub enum Update {
     Present(Option<Frame>),
     Closed,
 }
+
+/// Why a toplevel's parent link changed. An unmap severs a link just
+/// like explicit detachment, but also identifies the last mapped parent.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum ParentChange {
+    Set(Option<WindowId>),
+    Unmapped(WindowId),
+}
+
 /// Coalesce frames per window. A disconnect or a window disappearing cannot
 /// be lost to another surface's animation.
 #[derive(Default)]
 pub struct Changes {
     pub windows: BTreeMap<WindowId, Update>,
-    /// The last xdg-toplevel parent change per child. None detaches it.
-    /// A frame can neither erase a parent change nor be required for one.
-    pub parents: BTreeMap<WindowId, Option<WindowId>>,
+    /// The last xdg-toplevel parent change per child. A frame can neither
+    /// erase a parent change nor be required for one.
+    pub parents: BTreeMap<WindowId, ParentChange>,
     pub minimized: BTreeSet<WindowId>,
     pub drag: Option<(WindowId, PressId, WindowDrag)>,
     pub exits: BTreeMap<usize, Result<(), String>>,
@@ -393,16 +402,28 @@ mod tests {
                 ..Changes::default()
             })
         };
-        reparent(Some(owner));
+        reparent(ParentChange::Set(Some(owner)));
         mailbox.publish(Changes {
             windows: BTreeMap::from([(child, Update::Present(None))]),
             ..Changes::default()
         });
-        assert_eq!(mailbox.latest.lock().unwrap().parents[&child], Some(owner));
-        reparent(None);
+        assert_eq!(
+            mailbox.latest.lock().unwrap().parents[&child],
+            ParentChange::Set(Some(owner))
+        );
+        reparent(ParentChange::Set(None));
+        assert_eq!(
+            mailbox.latest.lock().unwrap().parents[&child],
+            ParentChange::Set(None)
+        );
+        reparent(ParentChange::Unmapped(owner));
+        mailbox.publish(Changes {
+            windows: BTreeMap::from([(child, Update::Closed)]),
+            ..Changes::default()
+        });
         let batch = mailbox.latest.lock().unwrap();
-        assert_eq!(batch.parents[&child], None);
-        assert!(batch.windows.contains_key(&child));
+        assert_eq!(batch.parents[&child], ParentChange::Unmapped(owner));
+        assert!(matches!(batch.windows[&child], Update::Closed));
     }
 
     #[test]

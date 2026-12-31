@@ -467,8 +467,8 @@ fn quit_reviews_each_document_and_closes_its_existing_dialogs_first() -> Result<
     }
     // Reparent an older dialog below a newer one. The independent
     // document keeps its own place after the entire first family.
-    d.windows
-        .update_parents([(nested, Some(dialog)), (dialog, Some(FIRST))].into());
+    d.windows.set_parent(nested, Some(dialog));
+    d.windows.set_parent(dialog, Some(FIRST));
     d.request_quit()?;
     let mut effect = d.command(d.context, "confirm-quit", "")?;
     for expected in [nested, dialog, FIRST, other] {
@@ -496,7 +496,7 @@ fn quit_follows_nested_prompts_and_stops_before_another_documents_new_dialog() -
     ));
     for (id, parent) in [(dialog, FIRST), (nested, dialog), (extra, other)] {
         d.guest_opened(id, "Tools".into());
-        d.windows.update_parents([(id, Some(parent))].into());
+        d.windows.set_parent(id, Some(parent));
     }
     // Announcing a toplevel does not make it ready for keyboard input.
     for (mapped, expected) in [
@@ -516,7 +516,7 @@ fn quit_follows_nested_prompts_and_stops_before_another_documents_new_dialog() -
         CommandEffect::Unchanged
     ));
     assert_eq!(d.quit_window().unwrap().1, dialog);
-    d.windows.update_parents([(dialog, Some(other))].into());
+    d.windows.set_parent(dialog, Some(other));
     assert!(matches!(
         d.after_guest_updates(|_| true)?,
         CommandEffect::Unchanged

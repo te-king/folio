@@ -65,9 +65,11 @@ The first window for each launch is reserved before the handshake. Smithay annou
 
 ### Native dialog ownership
 
-Smithay’s xdg-toplevel role holds the live parent. The Wayland adapter accepts only mapped parents on the same connection. When a parent unmaps or closes, its children inherit its own parent or detach. The mailbox keeps the latest parent change per child separately from buffers, including explicit detachment. A new frame cannot erase a relationship change. The host resolves the links after processing arrivals and exits for the entire batch.
+Smithay’s xdg-toplevel role holds the live parent. The Wayland adapter accepts only mapped parents on the same connection. When a parent unmaps or closes, its children inherit its own parent or detach. The mailbox keeps the latest parent change per child separately from buffers. Explicit detachment drops the link. An unmap also drops the link but reports the last mapped parent to the host, even if the client destroys the role before the host reads the batch.
 
 [Native focus](../apps/desktop/src/windows/native.rs) uses these links for normal activation and shutdown. The deepest eligible descendant of the foreground document wins, with the newest window breaking ties. An unparented arrival on the same connection is a fallback for clients that omit the relationship. A dialog belonging to another existing document cannot take focus this way. Automatic activation waits for the first buffer and checks that the original foreground window is still active. A restored or minimized arrival keeps its placement. Reparenting alone leaves ordinary keyboard focus intact.
+
+The host processes buffers and minimizations before removing shell windows. If the foreground dialog disappears, the desktop follows the final links through any other dialogs that disappeared in that batch and skips minimized or unmapped ancestors. It activates the nearest eligible parent before ordinary shell fallback. Only live links survive the batch. A switch, a Folio modal, a remapped foreground surface or a client disconnect suppresses the return. A background close leaves the current selection alone.
 
 Parent links last only for the live session. They confer no access to plugin data, actions or model context.
 

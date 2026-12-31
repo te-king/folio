@@ -1,6 +1,7 @@
 mod input;
 use super::{
-    Changes, Input, Mailbox, ManagedProcess, PressId, Request, Size, Update, WindowDrag, shm,
+    Changes, Input, Mailbox, ManagedProcess, ParentChange, PressId, Request, Size, Update,
+    WindowDrag, shm,
     tree::{Tree, belongs_to},
 };
 use super::{WindowId, popup::Popups};
@@ -402,8 +403,12 @@ impl Server {
         let top = self.windows[&id].top.as_ref().unwrap();
         let parent = if let Some(surface) = top.parent() {
             Self::set_parent(top, None);
-            self.pending.parents.insert(id, None);
-            self.mapped_parent(id, &surface).map(|key| (key, surface))
+            let parent = self.mapped_parent(id, &surface);
+            // Preserve the last link even when set_parent, buffer removal
+            // and destruction all reach the host in the same dispatch.
+            let change = parent.map_or(ParentChange::Set(None), ParentChange::Unmapped);
+            self.pending.parents.insert(id, change);
+            parent.map(|key| (key, surface))
         } else {
             None
         };
@@ -415,9 +420,10 @@ impl Server {
                 && other.parent().as_ref() == Some(top.wl_surface())
             {
                 Self::set_parent(other, parent.as_ref().map(|(_, root)| root.clone()));
-                self.pending
-                    .parents
-                    .insert(child, parent.as_ref().map(|(key, _)| *key));
+                self.pending.parents.insert(
+                    child,
+                    ParentChange::Set(parent.as_ref().map(|(key, _)| *key)),
+                );
             }
         }
     }
@@ -528,7 +534,7 @@ impl XdgShellHandler for Server {
             }
             key
         });
-        self.pending.parents.insert(id, parent);
+        self.pending.parents.insert(id, ParentChange::Set(parent));
     }
     fn toplevel_destroyed(&mut self, top: ToplevelSurface) {
         if let Some(id) = self.owner(top.wl_surface()) {

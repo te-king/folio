@@ -274,6 +274,7 @@ impl Client {
         let repaint = !updates.windows.is_empty();
         let mut rebuild = false;
         let mut arrivals = std::collections::BTreeSet::new();
+        let mut closed = Vec::new();
         let mut focus_changed = !updates.parents.is_empty();
         let foreground = self
             .state
@@ -329,7 +330,7 @@ impl Client {
                         layout.forget(Content::Native(id));
                     }
                     session.remove(id);
-                    self.state.guest_exited(id);
+                    closed.push(id);
                     rebuild = true;
                 }
             }
@@ -337,6 +338,18 @@ impl Client {
         for id in updates.minimized {
             self.state.windows.hide(Content::Native(id));
             rebuild = true;
+        }
+        if !updates.parents.is_empty() {
+            let owner = foreground.filter(|id| {
+                self.state.dialog.is_none() && !updates.exits.contains_key(&id.client)
+            });
+            rebuild |= self
+                .state
+                .windows
+                .update_parents(updates.parents, owner, |id| session.mapped(id));
+        }
+        for id in closed {
+            self.state.guest_exited(id);
         }
         for (index, result) in updates.exits {
             let ids: Vec<_> = self
@@ -356,7 +369,6 @@ impl Client {
             }
             rebuild = true;
         }
-        self.state.windows.update_parents(updates.parents);
         if self.state.dialog.is_none() && self.state.windows.activate_arrival(foreground, &arrivals)
         {
             rebuild = true;
