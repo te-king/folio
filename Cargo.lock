@@ -1154,6 +1154,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "folio-assistant"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "folio-html",
+ "folio-ollama",
+]
+
+[[package]]
 name = "folio-calendar"
 version = "0.2.0"
 dependencies = [
@@ -1175,11 +1184,13 @@ dependencies = [
  "blitz-shell",
  "blitz-traits",
  "clap",
+ "folio-assistant",
  "folio-calendar",
  "folio-files",
  "folio-html",
  "folio-interaction",
- "folio-ollama",
+ "folio-layout",
+ "folio-plugins",
  "folio-shell",
  "folio-wayland",
  "fontique",
@@ -1190,7 +1201,6 @@ dependencies = [
  "kurbo",
  "maud",
  "peniko",
- "serde",
  "serde_json",
  "tempfile",
  "winit",
@@ -1238,6 +1248,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "folio-layout"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "folio-shell",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "folio-ollama"
 version = "0.2.0"
 dependencies = [
@@ -1245,6 +1266,15 @@ dependencies = [
  "serde",
  "serde_json",
  "ureq",
+]
+
+[[package]]
+name = "folio-plugins"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "folio-interaction",
+ "serde_json",
 ]
 
 [[package]]

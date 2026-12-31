@@ -1,0 +1,12 @@
+[package]
+name = "folio-layout"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+folio-shell = { path = "../shell" }
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"

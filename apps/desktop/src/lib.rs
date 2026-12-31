@@ -18,7 +18,7 @@ pub(crate) enum App {
     Guest(folio_wayland::WindowId),
     Local,
 }
-const MAX_FILES_WINDOWS: u8 = 8;
+use folio_layout::MAX_FILES_WINDOWS;
 impl App {
     fn owner(self) -> windows::Content {
         match self {

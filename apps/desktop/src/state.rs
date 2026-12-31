@@ -119,6 +119,7 @@ pub struct Desktop {
     pub dialog: Option<Dialog>,
     pub error: Option<String>,
     pub model: Option<String>,
+    generator: folio_assistant::Service,
     pub pending: Option<(App, u64)>,
     revision: u64,
     pub wake: Arc<AtomicWaker>,
@@ -157,6 +158,7 @@ impl Desktop {
             dialog: None,
             error: None,
             model,
+            generator: folio_assistant::Service::new(folio_assistant::Ollama),
             pending: None,
             revision: 0,
             wake,
@@ -252,6 +254,7 @@ impl Desktop {
         }
     }
     fn cancel(&mut self) {
+        self.generator.cancel();
         self.pending = None;
         self.revision += 1;
         self.dialog = None;
@@ -313,22 +316,23 @@ impl Desktop {
             self.revision,
         );
         self.revision += 1;
-        self.pending = Some((app, id));
+
         let guide = match self.binding(app) {
             Some(binding) => folio_html::Instructions::for_grants(&binding.grants()),
             _ => app.capabilities().instructions(),
         };
-        std::thread::spawn(move || {
-            let result = folio_ollama::generate(
-                &model,
-                &folio_html::prompt(&prompt, current.as_deref()),
-                &guide.system,
-                guide.format.as_ref(),
-            )
-            .map(|reply| reply.response);
-            let _ = tx.send(Message::Model(id, app, result));
-            wake.wake();
-        });
+        self.generator.submit(
+            folio_assistant::Request {
+                model,
+                prompt: folio_html::prompt(&prompt, current.as_deref()),
+                guide,
+            },
+            move |result| {
+                let _ = tx.send(Message::Model(id, app, result));
+                wake.wake();
+            },
+        )?;
+        self.pending = Some((app, id));
         Ok(())
     }
 

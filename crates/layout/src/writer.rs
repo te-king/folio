@@ -13,11 +13,11 @@ use std::{
 enum Signal {
     Changed,
     Stop,
-    #[cfg(test)]
+
     Flush(SyncSender<()>),
 }
 
-pub(super) struct Writer {
+pub struct Writer {
     latest: Arc<Mutex<Option<Arc<Snapshot>>>>,
     signal: SyncSender<Signal>,
     worker: Option<JoinHandle<()>>,
@@ -43,7 +43,7 @@ impl Writer {
                     match signal {
                         Signal::Changed => {}
                         Signal::Stop => break,
-                        #[cfg(test)]
+
                         Signal::Flush(done) => {
                             let _ = done.send(());
                         }
@@ -64,7 +64,6 @@ impl Writer {
         let _ = self.signal.try_send(Signal::Changed);
     }
 
-    #[cfg(test)]
     pub fn flush(&self) -> Result<()> {
         let (tx, rx) = mpsc::sync_channel(0);
         self.signal.send(Signal::Flush(tx))?;

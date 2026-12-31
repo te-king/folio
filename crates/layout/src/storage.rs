@@ -1,5 +1,5 @@
 //! Only this adapter knows about JSON versions, paths and atomic replacement.
-use super::{Entry, Key, Layout, Mode, Snapshot};
+use super::{Entry, Key, Layout, Snapshot};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -107,40 +107,12 @@ fn decode(bytes: &[u8]) -> Result<Snapshot> {
     Ok(snapshot)
 }
 
-pub(super) struct Store {
+pub struct Store {
     path: PathBuf,
 }
 
 impl Store {
-    pub(super) fn default_path(mode: Mode, embedded: bool, include_app: bool) -> Option<PathBuf> {
-        let state_dir = std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute())
-                    .map(|p| p.join(".local/state"))
-            })?;
-        let profile = match (embedded, include_app, mode) {
-            (true, false, _) => "clients",
-            (_, _, Mode::Calendar) => "calendar",
-            (_, _, Mode::Files) => "files",
-            (_, _, Mode::Both) => "desktop",
-        };
-        let suffix = if embedded && include_app {
-            "-clients"
-        } else {
-            ""
-        };
-        Some(
-            state_dir
-                .join("folio")
-                .join(format!("{profile}{suffix}.json")),
-        )
-    }
-
-    pub(super) fn open(path: PathBuf, writable: bool) -> Result<(Snapshot, Option<Self>)> {
+    pub fn open(path: PathBuf, writable: bool) -> Result<(Snapshot, Option<Self>)> {
         let snapshot = match File::open(&path) {
             Ok(file) => {
                 let mut buf = Vec::new();
@@ -154,7 +126,7 @@ impl Store {
         Ok((snapshot, writable.then_some(Self { path })))
     }
 
-    pub(super) fn write(&self, snapshot: &Snapshot) -> Result<()> {
+    pub fn write(&self, snapshot: &Snapshot) -> Result<()> {
         self.replace(snapshot)
             .with_context(|| format!("Cannot save {}", self.path.display()))
     }

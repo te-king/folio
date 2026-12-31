@@ -1,7 +1,7 @@
 //! Desktop content bindings. Shell IDs never encode an app, DOM node or Wayland ID.
 mod layout;
 use crate::{App, Mode};
-pub use folio_shell::{Area, Drag, HANDLES, Placement, Rect, Target};
+pub use folio_shell::{Area, Drag, HANDLES, Rect, Target};
 use folio_shell::{Minimum, WindowId};
 use folio_wayland::WindowId as Surface;
 pub use layout::{Launches, LayoutSession};
