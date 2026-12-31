@@ -14,6 +14,7 @@ use folio_calendar::{Group, View};
 use folio_files::model::{Location, Place, View as FileView};
 use folio_shell::{Frame, Layout, WindowId};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
+use std::borrow::Cow;
 
 /// The live host retains this description between updates. Exports serialize
 /// exactly the same window templates, including their initial geometry.
@@ -128,10 +129,7 @@ impl Window {
         let active = shell.active() == Some(key);
         let expanded = shell.maximized(key);
         let content = s.windows.content(key);
-        let app = match content {
-            Content::Builtin(a) | Content::Tool(a) => a,
-            Content::Native(id) => App::Guest(id),
-        };
+        let app = content.app();
         let panel = s
             .layer(app)
             .filter(|_| s.panel_target(app) == content)
@@ -144,7 +142,7 @@ impl Window {
                     @if app!=App::Local{(tool("popup","Return to owner","split",false))}
                     (tool("tool-hide","Minimize","minimize",false))
                     (tool("tool-zoom","Maximize or restore","maximize",expanded))
-                    (tool("dismiss","Close panel","close",false))
+                    (tool("tool-close","Close panel","close",false))
                 };
                 Self {
                     frame,
@@ -250,8 +248,36 @@ fn builtin_title(app: App) -> &'static str {
     }
 }
 
-fn builtin_label(app: App) -> Markup {
-    html! { (builtin_title(app)) @if let App::FilesWindow(n) = app { " · " (n) } }
+fn builtin_label(app: App) -> Cow<'static, str> {
+    let title = builtin_title(app);
+    match app {
+        App::FilesWindow(n) => format!("{title} · {n}").into(),
+        _ => title.into(),
+    }
+}
+
+fn window_label(state: &Desktop, window: Content) -> (Cow<'_, str>, &'static str) {
+    match window {
+        Content::Tool(app) => (
+            state
+                .layer(app)
+                .map_or("Folio panel", |l| l.panel.title.as_str())
+                .into(),
+            "spark",
+        ),
+        Content::Builtin(app) => (builtin_label(app), name(app)),
+        Content::Native(id) => {
+            let names = &state.windows.names;
+            let title = &names[&id];
+            let glyph = guest_icon(title);
+            if names.values().filter(|t| *t == title).nth(1).is_some() {
+                let rank = names.range(..=id).filter(|(_, t)| *t == title).count();
+                (format!("{title} · {rank}").into(), glyph)
+            } else {
+                (title.as_str().into(), glyph)
+            }
+        }
+    }
 }
 
 pub fn switcher(state: &Desktop, windows: &[WindowId], selected: usize) -> String {
@@ -264,20 +290,9 @@ pub fn switcher(state: &Desktop, windows: &[WindowId], selected: usize) -> Strin
             div.chooser role="listbox" aria-label="Switch windows" {
                 div.switch-heading { "Switch windows" span{(selected+1)" / "(windows.len())} }
                 @for (i,&key) in windows.iter().enumerate().skip(start).take(5) {
-                    @let window = workspace.content(key);
-                    @let (label,glyph)=match window {
-                        Content::Tool(app)=>(state.layer(app).map_or("Folio panel",|l|l.panel.title.as_str()),"spark"),
-                        Content::Builtin(app)=>(builtin_title(app),name(app)),
-                        Content::Native(id)=>{let title=workspace.names[&id].as_str();(title,guest_icon(title))}
-                    };
+                    @let (label,glyph) = window_label(state,workspace.content(key));
                     button.choice.selected[i==selected] role="option" aria-selected=((i==selected).to_string()) data-switch=(i) {
-                        (dark(glyph)) span{
-                            @if let Content::Builtin(app)=window {(builtin_label(app))} @else {(label)}
-                            @if let Content::Native(id)=window
-                                && workspace.names.values().filter(|t|t.as_str()==label).count()>1 {
-                                " · "(workspace.names.range(..=id).filter(|(_,t)|t.as_str()==label).count())
-                            }
-                        }
+                        (dark(glyph)) span{(label.as_ref())}
                         @if workspace.shell.minimized(key){ small{"Minimized"} }
                         @if i==selected { i{} }
                     }
@@ -306,6 +321,7 @@ fn guest_header(id: folio_wayland::WindowId, title: &str, expanded: bool) -> Mar
 fn dock(s: &Desktop) -> Markup {
     let active = s.windows.active();
     let area = s.windows.shell.area();
+    let compact = s.windows.shell.layout() == Layout::Compact;
     let additional = s
         .windows
         .recent()
@@ -314,11 +330,14 @@ fn dock(s: &Desktop) -> Markup {
     html! {nav style=(format!("height:{}px;margin-bottom:{}px",area.dock_height,area.dock_bottom)) .multiple[additional>1].crowded[additional>2] aria-label="Dock"{
         button.ask data-action="ask" {(icons::mark()) "Ask Folio" (dark("down"))}
         i.divider{}
+        @if compact {
+            button.window-list data-action="windows" aria-label="Windows" aria-haspopup="dialog" title="Windows"{(dark("windows"))}
+        }
         div.tasks.with-guest[additional>0]{
             @for (cmd,label,glyph,selected) in [
-                ("show:files","Files","files",active==Some(Content::Builtin(App::Files))),
-                ("split","Tile windows","split",false),
-                ("show:calendar","Calendar","calendar",active==Some(Content::Builtin(App::Calendar)))]{
+                Some(("show:files","Files","files",active==Some(Content::Builtin(App::Files)))),
+                (!compact).then_some(("split","Tile windows","split",false)),
+                Some(("show:calendar","Calendar","calendar",active==Some(Content::Builtin(App::Calendar))))].into_iter().flatten(){
                 button.task.selected[selected] aria-label=(label) data-action=(cmd) {(dark(glyph))}
             }
             @for &app in s.browsers.keys().filter(|app|matches!(app,App::FilesWindow(_))) {

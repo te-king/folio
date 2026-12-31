@@ -3,6 +3,8 @@ use interaction::{Binding, ChangeMode, Job, Plugin, Proposal, Registrations};
 mod presentation;
 pub use presentation::{Anchor, Presentation};
 mod actions;
+mod window;
+pub use window::WindowMenu;
 mod calendar;
 mod files;
 mod generation;
@@ -79,6 +81,7 @@ impl Layer {
     }
 }
 pub enum Dialog {
+    Windows(WindowMenu),
     Property {
         name: String,
         label: String,
@@ -102,11 +105,12 @@ pub enum Message {
     Files(folio_shell::WindowId, files::Update),
     Model(u64, App, Result<String>),
 }
-/// Only committed shell decisions need a persistence check.
-pub enum LayoutEffect {
+/// Host work after dispatch. Only committed shell decisions need persistence.
+pub enum CommandEffect {
     Unchanged,
     Commit,
     Reset,
+    CloseGuest(folio_wayland::WindowId),
 }
 
 pub struct Desktop {
@@ -294,11 +298,11 @@ impl Desktop {
         );
         Ok(())
     }
-    pub fn command(&mut self, app: App, cmd: &str, value: &str) -> Result<LayoutEffect> {
+    pub fn command(&mut self, app: App, cmd: &str, value: &str) -> Result<CommandEffect> {
         let action = Action::decode(app, cmd, &self.windows)?;
         self.dispatch(app, action, value, false)
     }
-    pub fn panel_command(&mut self, app: App, cmd: &str, value: &str) -> Result<LayoutEffect> {
+    pub fn panel_command(&mut self, app: App, cmd: &str, value: &str) -> Result<CommandEffect> {
         ensure!(self.layer(app).is_some(), "The panel has closed");
         let action = Action::decode(app, cmd, &self.windows)?;
         self.dispatch(app, action, value, true)
@@ -309,13 +313,13 @@ impl Desktop {
         action: Action,
         value: &str,
         from_panel: bool,
-    ) -> Result<LayoutEffect> {
+    ) -> Result<CommandEffect> {
         use Action as A;
         self.ensure_instance(app)?;
         if let Some(dialog) = &self.dialog
             && (self.context != app || !dialog.allows(&action))
         {
-            return Ok(LayoutEffect::Unchanged);
+            return Ok(CommandEffect::Unchanged);
         }
         if matches!(
             action,
@@ -333,22 +337,47 @@ impl Desktop {
             if let Some(binding) = self.layers.get_mut(&app).and_then(|l| l.binding.as_mut()) {
                 binding.notice = None;
             }
-            return Ok(LayoutEffect::Unchanged);
+            return Ok(CommandEffect::Unchanged);
         }
         self.error = None;
         let outcome = match action {
             A::Inspect => self.inspect(app)?,
             A::Preset(src) => self.install(app, src.into())?,
             A::Dismiss => self.dismiss(app)?,
-            A::Close => self.request_window_close(app)?,
+            A::Window(target, action) => return self.window_command(target, action),
+            A::Windows => {
+                self.context = app;
+                self.windows.shell.dismiss_startup_focus();
+                self.dialog = Some(Dialog::Windows(WindowMenu::new(&self.windows)));
+                return Ok(CommandEffect::Unchanged);
+            }
+            A::WindowPage(forward) => {
+                let Some(Dialog::Windows(menu)) = &mut self.dialog else {
+                    bail!("Open Windows first");
+                };
+                menu.step(forward)?;
+                return Ok(CommandEffect::Unchanged);
+            }
+            A::ChooseWindow(action, index) => {
+                let Some(Dialog::Windows(menu)) = &self.dialog else {
+                    bail!("Open Windows first");
+                };
+                let target = menu.target(&self.windows, index)?;
+                self.dialog = None;
+                return self.window_command(target, action);
+            }
             A::ConfirmPanel => self.confirm_panel(app)?,
             other => return self.dispatch_command(app, other, value, from_panel),
         };
-        Ok(match outcome {
-            PanelOutcome::Pending => LayoutEffect::Unchanged,
+        Ok(self.panel_effect(app, outcome))
+    }
+
+    fn panel_effect(&mut self, app: App, outcome: PanelOutcome) -> CommandEffect {
+        match outcome {
+            PanelOutcome::Pending => CommandEffect::Unchanged,
             PanelOutcome::Updated => self.activate_panel(app),
-            PanelOutcome::WindowClosed => LayoutEffect::Commit,
-        })
+            PanelOutcome::WindowClosed => CommandEffect::Commit,
+        }
     }
 
     fn dispatch_command(
@@ -357,7 +386,7 @@ impl Desktop {
         action: Action,
         value: &str,
         from_panel: bool,
-    ) -> Result<LayoutEffect> {
+    ) -> Result<CommandEffect> {
         use Action as A;
         let target = app.owner();
         match action {
@@ -373,19 +402,7 @@ impl Desktop {
                 layer.anchor = layer.anchor.next();
                 self.place_panel(app, Presentation::Popup)?;
             }
-            A::ToolShow | A::ToolHide | A::ToolZoom => {
-                let tool = Content::Tool(app);
-                ensure!(self.windows.lookup(tool).is_some(), "Closed panel window");
-                match action {
-                    A::ToolShow => self.windows.show(tool),
-                    A::ToolHide => self.windows.hide(tool),
-                    _ => self.windows.toggle_zoom(tool),
-                }
-            }
-            A::GuestShow(id) => self.windows.show(Content::Native(id)),
-            A::GuestZoom(id) => self.windows.toggle_zoom(Content::Native(id)),
             A::GuestFocus(id) => self.windows.activate(Content::Native(id)),
-            A::GuestHide(id) => self.windows.hide(Content::Native(id)),
             A::Cancel => {
                 // Inspection can issue a fresh revision even if the UI stops
                 // waiting. Never leave the superseded panel actionable.
@@ -395,23 +412,15 @@ impl Desktop {
                     self.discard(app);
                 }
                 self.cancel();
-                return Ok(LayoutEffect::Unchanged);
-            }
-            A::Show(slot) => {
-                let opening = self.windows.lookup(slot.owner()).is_none();
-                self.windows.show(slot.owner());
-                if opening {
-                    self.attach_browsers()?;
-                }
-                self.context = slot;
+                return Ok(CommandEffect::Unchanged);
             }
             A::Tile => {
+                self.dialog = None;
+                self.popup_focus = None;
                 self.windows.tile(self.context);
                 self.attach_browsers()?;
-                return Ok(LayoutEffect::Reset);
+                return Ok(CommandEffect::Reset);
             }
-            A::Maximize => self.windows.toggle_zoom(target),
-            A::Minimize => self.windows.hide(target),
             A::NewFiles => {
                 let next = (2..=crate::MAX_FILES_WINDOWS)
                     .map(App::FilesWindow)
@@ -428,7 +437,7 @@ impl Desktop {
             }
             A::ToggleSource => {
                 self.toggle_review_source(app)?;
-                return Ok(LayoutEffect::Unchanged);
+                return Ok(CommandEffect::Unchanged);
             }
             A::Generate => {
                 // A delayed submit from a canceled editor must not start
@@ -438,7 +447,7 @@ impl Desktop {
                     "Open Ask Folio first"
                 );
                 self.request(value)?;
-                return Ok(LayoutEffect::Unchanged);
+                return Ok(CommandEffect::Unchanged);
             }
             action => {
                 let for_panel =
@@ -530,7 +539,7 @@ impl Desktop {
                 });
             }
         }
-        Ok(LayoutEffect::Commit)
+        Ok(CommandEffect::Commit)
     }
 }
 #[cfg(test)]

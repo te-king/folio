@@ -24,13 +24,17 @@ The HTML export contains the complete stylesheet, inline SVG and data images. Th
 
 `crates/shell` owns window lifetime, active selection, keyboard destination, stacking, visibility and frame geometry. Its only direct dependency is Serde for geometry values. The shell can run with no display, filesystem access, app model or client protocol. CI checks its dependency tree.
 
-Each shell `WindowId` is unique for the lifetime of its workspace. Closing and reopening an app creates a new ID. Desktop `WindowBindings` in `apps/desktop/src/windows.rs` maps those IDs to built-in content or Wayland surfaces and supplies each window's minimum size. The desktop currently registers one instance per built-in. Native IDs pair a launch index with a monotonically increasing toplevel number on that connection. Neither ID is a disk identity.
+Each shell `WindowId` is unique for the lifetime of its workspace. Closing and reopening an app creates a new ID. Desktop `WindowBindings` in `apps/desktop/src/windows.rs` maps those IDs to built-in content, detached panels or Wayland surfaces and supplies each window's minimum size. Calendar has one slot. Files windows have independent controllers and reusable slots. Native IDs pair a launch index with a monotonically increasing toplevel number on that connection. Neither ID is a disk identity.
 
 The trusted template creates one `<folio-surface id="wayland-0-0" tabindex="0" role="application">` per native window, with a distinct ID for each. The assistant HTML contract rejects shell elements. The CLI supplies programs and argument lists. Nothing in the DOM grants process or socket access.
 
 ### Window placement
 
 The shell returns the presented window IDs and a rectangle and stacking index for each frame in logical pixels. The host uses this result for both live and exported HTML. CSS styles the frame and lays out its contents. The native adapter uses the same presented set to pause hidden clients and the resolved inner surface to configure client size. A screen resize recomputes the presentation without modifying saved placements.
+
+The compact dock opens a shell-wide Windows dialog. `state/window.rs` snapshots the recent shell IDs once per opening and presents four rows per page. The dialog resolves an action only against a live ID on the displayed page. A departed window leaves a placeholder until the menu reopens. This keeps other targets stationary during a tap, including when a provider disconnects or an app slot is reused. The keyboard switcher and the dialog share labels and icons.
+
+Frame buttons, dock shortcuts and menu selections use the same typed window actions. Only launchers can open an absent window. Built-in and panel closes use the existing loss review. Native close returns a host command to request Wayland closure, leaving the surface registered until the client exits or destroys it. Closing a background panel keeps the foreground window active.
 
 A most-recent-first stack determines switch order, stacking and fallback focus. The separate tile order records which windows are available. Minimized windows leave the tile order but stay in the switcher. Compact mode, tile pagination, a dock selection in tiled mode and maximization can temporarily show fewer windows. Maximization belongs to each window and survives a switch. Tile windows restores the full set and clears manual placements and maximization.
 
@@ -67,7 +71,7 @@ The buffer path validates XRGB8888 and ARGB8888 `wl_shm` buffers, copies cropped
 
 ### Focus and popups
 
-The shell resolves one keyboard destination. Host blur suspends delivery. A modal takes priority over the switcher, followed by the active window or the desktop when none is active. `host/focus.rs` applies this decision to both Blitz and the Wayland seat. Editor restoration requires the same live shell ID and a field inside the matching frame. Tab traversal is scoped to the modal, focused popup, or active HTML window and dock. Wayland clients handle their own Tab events while the seat is focused. When a guest takes pointer motion, the embedding adapter clears Blitz’s hover position so a panel reflow cannot highlight a control at the previous pointer location.
+The shell resolves one keyboard destination. Host blur suspends delivery. A modal takes priority over the switcher, followed by the active window or the desktop when none is active. `host/focus.rs` applies this decision to both Blitz and the Wayland seat. Editor restoration requires the same live shell ID and a field in the same keyboard scope. A dock dialog temporarily borrows focus. Cancelling returns to the previous editor, including a focused popup. Explicitly showing its owner returns input to that window. Tab traversal is scoped to the modal, focused popup, or active HTML window and dock. Wayland clients handle their own Tab events while the seat is focused. When a guest takes pointer motion, the embedding adapter clears Blitz’s hover position so a panel reflow cannot highlight a control at the previous pointer location.
 
 Ask Folio targets the selected window. Opening or cancelling Ask preserves that window and its placement. A client exit invalidates its request, closes associated panels and leaves any open review with a window-closed message.
 

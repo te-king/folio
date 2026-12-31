@@ -15,8 +15,7 @@ pub(super) struct Focus {
 
 impl Focus {
     pub(super) fn prune(&mut self, windows: &crate::windows::WindowBindings) {
-        self.editors
-            .retain(|id, _| windows.shell.recent().any(|w| w == *id));
+        self.editors.retain(|id, _| windows.get(*id).is_some());
     }
 }
 
@@ -105,29 +104,37 @@ impl Client {
                 .filter(|&n| self.within(n, "overlay"))
                 .or_else(|| self.dom.get_element_by_id("editor"))
                 .or_else(|| self.dom.query_selector(".modal button").ok().flatten()),
-            (_, Some(_), Some(app)) => {
-                let root = format!("panel-{}", app.key());
-                current.filter(|&n| self.within(n, &root)).or_else(|| {
-                    self.dom
-                        .query_selector(&format!("#{root} input, #{root} button"))
-                        .ok()
-                        .flatten()
-                })
-            }
-            (_, Some((id, content)), _) => {
-                let root = content.element();
-                let valid = current
-                    .filter(|&n| self.within(n, &root) || (!changed && self.within(n, "dock")));
-                if changed || editor_removed {
+            (_, Some((id, content)), popup) => {
+                let root = match popup {
+                    Some(app) => format!("panel-{}", app.key()),
+                    None => content.element(),
+                };
+                let valid = current.filter(|&n| {
+                    self.within(n, &root) || (popup.is_none() && !changed && self.within(n, "dock"))
+                });
+                let restored = if changed || editor_removed {
                     self.focus
                         .editors
                         .get(&id)
                         .and_then(|field| self.dom.get_element_by_id(field))
                         .filter(|&n| self.within(n, &root))
-                        .or(valid)
+                        .filter(|&n| {
+                            // A popup is mounted inside the owner but is a
+                            // separate keyboard destination.
+                            popup.is_some()
+                                || !self.state.popup(content.app())
+                                || !self.within(n, &format!("panel-{}", content.app().key()))
+                        })
                 } else {
-                    valid
-                }
+                    None
+                };
+                restored.or(valid).or_else(|| {
+                    popup?;
+                    self.dom
+                        .query_selector(&format!("#{root} input, #{root} button"))
+                        .ok()
+                        .flatten()
+                })
             }
             (Keyboard::Desktop, _, _) => current.filter(|&n| self.within(n, "dock")),
             _ => None,

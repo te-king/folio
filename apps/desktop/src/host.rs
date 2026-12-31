@@ -10,7 +10,7 @@ use folio_wayland::{Update, WindowId};
 
 use crate::{
     App, icons,
-    state::{Desktop, LayoutEffect},
+    state::{CommandEffect, Desktop},
     view,
 };
 use anyhow::Result;
@@ -352,12 +352,17 @@ impl Client {
             .is_some_and(|(id, press, kind)| self.client_drag(id, press, kind));
         rebuild || repaint || drag
     }
-    fn finish_command(&mut self, result: Result<LayoutEffect>) {
+    fn finish_command(&mut self, result: Result<CommandEffect>) {
         match result {
             Err(e) => self.state.error = Some(e.to_string()),
-            Ok(LayoutEffect::Unchanged) => {}
-            Ok(LayoutEffect::Commit) => self.commit_layout(),
-            Ok(LayoutEffect::Reset) => {
+            Ok(CommandEffect::Unchanged) => {}
+            Ok(CommandEffect::Commit) => self.commit_layout(),
+            Ok(CommandEffect::CloseGuest(id)) => {
+                if let Some(session) = &self.session {
+                    session.display.control(id).close();
+                }
+            }
+            Ok(CommandEffect::Reset) => {
                 if let Some(layout) = &mut self.layout {
                     layout.reset();
                 }
@@ -384,10 +389,7 @@ impl Client {
         if self.state.dialog.is_none()
             && let Some(content) = self.state.windows.active()
         {
-            self.state.context = match content {
-                Content::Builtin(app) | Content::Tool(app) => app,
-                Content::Native(id) => App::Guest(id),
-            };
+            self.state.context = content.app();
         }
         self.state.prepare_previews();
         let changed = self.reconcile(view::scene(&self.state));
@@ -460,6 +462,9 @@ impl Document for Client {
                 } else if let Some(node) = self
                     .dom
                     .element_from_point(p.coords.client_x, p.coords.client_y)
+                    // Only a press in the workspace chooses between a popup
+                    // and its owner. A dock command may just open a dialog.
+                    && self.within(node, "windows")
                 {
                     let popup = self
                         .previous
@@ -504,14 +509,6 @@ impl Document for Client {
             panel,
         }) = action
         {
-            if let Some(session) = &mut self.session
-                && let Some(key) = cmd.strip_prefix("guest-close:")
-                && self.state.dialog.is_none()
-                && let Some(id) = self.state.windows.id(key)
-            {
-                session.display.control(id).close();
-                return;
-            }
             if cmd == "edit" {
                 if let Some(app) = app
                     && self.state.dialog.is_none()

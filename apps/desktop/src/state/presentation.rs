@@ -69,40 +69,23 @@ impl Desktop {
         self.activate_panel(app);
         Ok(())
     }
-    pub(super) fn activate_target(&mut self, app: App, target: Content) -> LayoutEffect {
+    pub(super) fn activate_target(&mut self, app: App, target: Content) -> CommandEffect {
         self.context = app;
         if self.windows.active() == Some(target) && !self.windows.shell.awaiting_startup_focus() {
-            return LayoutEffect::Unchanged;
+            return CommandEffect::Unchanged;
         }
         self.windows.activate(target);
-        LayoutEffect::Commit
+        CommandEffect::Commit
     }
 
-    pub(super) fn activate_panel(&mut self, app: App) -> LayoutEffect {
+    pub(super) fn activate_panel(&mut self, app: App) -> CommandEffect {
         if app == App::Local && self.layer(app).is_none() {
-            return LayoutEffect::Commit;
+            return CommandEffect::Commit;
         }
         if self.popup(app) {
             self.popup_focus = Some(app);
         }
         self.activate_target(app, self.panel_target(app))
-    }
-
-    pub(super) fn request_window_close(&mut self, app: App) -> Result<PanelOutcome> {
-        ensure!(
-            matches!(app.owner(), Content::Builtin(_)),
-            "Close native clients through their application"
-        );
-        ensure!(
-            self.windows.lookup(app.owner()).is_some(),
-            "This window is closed"
-        );
-        let mut drafts = self.draft_changes(app, None);
-        // Rename undo belongs to the browser, even after its panel is gone.
-        if let Some(browser) = self.browsers.get(&app) {
-            drafts.clears_undo |= browser.files.can_undo_names();
-        }
-        self.request_panel_change(app, PanelChange::CloseWindow(drafts))
     }
 
     pub(super) fn close_builtin(&mut self, app: App) {
@@ -127,7 +110,7 @@ impl Desktop {
         self.plugins.remove(&app);
         self.discard(app);
         if self.context == app {
-            if self.dialog.is_some() {
+            if self.dialog.as_ref().is_some_and(Dialog::app_scoped) {
                 self.cancel();
                 self.dialog = Some(Dialog::Closed);
             }
@@ -177,7 +160,7 @@ mod tests {
 
                 assert!(matches!(
                     d.command(app, "close", "")?,
-                    LayoutEffect::Unchanged
+                    CommandEffect::Unchanged
                 ));
                 d.command(other, "confirm-panel", "")?;
                 let Some(Dialog::PanelReview(review)) = &d.dialog else {
@@ -194,7 +177,7 @@ mod tests {
                 d.command(app, "close", "")?;
                 assert!(matches!(
                     d.command(app, "confirm-panel", "")?,
-                    LayoutEffect::Commit
+                    CommandEffect::Commit
                 ));
                 assert!(d.dialog.is_none() && d.layer(app).is_none());
                 assert!(d.windows.lookup(app.owner()).is_none());

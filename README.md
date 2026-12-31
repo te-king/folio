@@ -19,7 +19,8 @@ The first launch starts [tiled](previews/desktop.png). Drag a title or a blank p
 
 - Click a window or its dock icon to bring it forward. Each window remembers its maximized state across switches. Restoring it brings back its previous placement.
 - Drag to the left or right edge for a half, a corner for a quarter, or the top to maximize. Release when the outline appears. Hold **Shift** to bypass snapping. Drag away to restore the previous size.
-- Press **Escape** during a drag to undo it. **Tile windows** in the dock resets the arrangement.
+- Press **Escape** during a drag to undo it. **Tile windows** resets the arrangement.
+- On a phone, tap the overlapping squares beside **Ask Folio** in the dock to open **Windows**. Tap a name to switch or restore, **−** to minimize or **×** to close. The list includes detached panels and native apps. Use the arrows to see more windows or choose **Tile windows** to reset the layout. Escape or the top **×** cancels.
 - At 720 logical pixels wide or less, only the active window is shown. Widening the desktop restores the floating arrangement. Two snapped built-ins fit side by side from 1112 pixels.
 
 In Calendar, pick **Focus time**, choose an open block and review it before saving. In Files, use **+** to open another independent Files window. Use **Ask Folio** to try **Quick search**, **Images**, **Largest files** or **Number photos**. **Ticket forecast** demonstrates live local calculations. Dismiss a panel with its × button. Calendar changes last for the session. Files defaults to sample content and browses an explicit root read-only. The demo date defaults to 13 May 2026 and accepts `--date YYYY-MM-DD`.

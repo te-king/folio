@@ -24,7 +24,9 @@ impl Desktop {
                 self.discard(app);
             }
             if self.context == app && (waiting || bound) {
-                self.cancel();
+                if self.dialog.as_ref().is_none_or(Dialog::app_scoped) {
+                    self.cancel();
+                }
                 if applying {
                     bail!("Lost contact during apply. Check the app before retrying");
                 }

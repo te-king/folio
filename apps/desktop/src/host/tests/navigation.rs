@@ -13,7 +13,7 @@ impl Client {
         self.send(UiEventData::PointerUp(p));
     }
 
-    fn key_event(&mut self, code: Code, mods: Modifiers, down: bool) {
+    pub(super) fn key_event(&mut self, code: Code, mods: Modifiers, down: bool) {
         let key = match code {
             Code::AltLeft => Key::Named(NamedKey::Alt),
             Code::ControlLeft => Key::Named(NamedKey::Control),
@@ -791,7 +791,11 @@ fn standalone_calculator_has_no_implicit_provider_or_parent() -> Result<()> {
             .install(App::Local, crate::state::AGENDA.into())
             .is_err()
     );
-    c.click("[data-action=dismiss]");
+    c.click("#tool-local [aria-label='Close panel']");
+    assert!(matches!(
+        c.state.dialog,
+        Some(crate::state::Dialog::PanelReview(_))
+    ));
     assert_eq!(c.state.windows.shown(), [Content::Tool(App::Local)]);
     c.click("[data-action=confirm-panel]");
     assert!(c.state.windows.shown().is_empty());

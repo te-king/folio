@@ -283,12 +283,27 @@ fn guest_survives_remount_and_stays_out_of_model_dialogs() {
     }
 }
 
+fn wait_until(c: &mut Client, mut predicate: impl FnMut(&mut Client) -> bool) {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if c.read_guest() && predicate(c) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "No client update: {:?}",
+            c.state.error
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 // The test drives the same Blitz event path and Vello paint as the native host.
 // Counting ink away from the cursor avoids false positives from cursor blinking.
 #[test]
 #[ignore = "requires weston-terminal on PATH"]
 fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
-    use std::time::{Duration, Instant};
     const W: u32 = 1440;
     const H: u32 = 860;
     fn ink(c: &mut Client) -> usize {
@@ -307,20 +322,6 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
                     .count()
             })
             .sum()
-    }
-    fn wait_until(c: &mut Client, mut predicate: impl FnMut(&mut Client) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(15);
-        loop {
-            if c.read_guest() && predicate(c) {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "No client update: {:?}",
-                c.state.error
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
     }
     let mut c = client(Mode::Calendar, W, H);
     c.state.windows.launch(["Terminal".into()], true);
@@ -687,3 +688,4 @@ fn cascade_can_raise_and_reopen_a_fifth_independent_window() {
 mod interaction;
 mod navigation;
 mod rendering;
+mod window_menu;

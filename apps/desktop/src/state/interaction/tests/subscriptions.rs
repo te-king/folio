@@ -181,6 +181,22 @@ fn disconnect_retires_only_panel_reviews_that_depend_on_the_provider() -> Result
 }
 
 #[test]
+fn disconnect_revokes_the_tool_without_retargeting_the_window_menu() -> Result<()> {
+    let (mut d, owner, socket) = inspected()?;
+    d.panel_command(owner, "detach", "")?;
+    d.command(owner, "windows", "")?;
+    drop(socket);
+    assert!(next(&mut d).is_err());
+    assert!(d.layer(owner).is_none());
+    assert!(matches!(d.dialog, Some(Dialog::Windows(_))));
+    assert!(d.command(owner, "window:close:0", "").is_err());
+    assert!(d.windows.lookup(owner.owner()).is_some());
+    d.command(owner, "cancel", "")?;
+    assert!(d.dialog.is_none());
+    Ok(())
+}
+
+#[test]
 fn dismissal_never_rearms_a_notice_or_resurrects_a_panel() -> Result<()> {
     for refreshing in [false, true] {
         let (mut d, owner, socket) = inspected()?;

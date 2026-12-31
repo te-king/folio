@@ -266,7 +266,17 @@ impl Desktop {
                 self.close_builtin(app);
                 return Ok(PanelOutcome::WindowClosed);
             }
-            PanelChange::Dismiss(_) => self.dismiss_panel(app),
+            PanelChange::Dismiss(_) => {
+                let target = self.panel_target(app);
+                let background =
+                    matches!(target, Content::Tool(_)) && self.windows.active() != Some(target);
+                self.dismiss_panel(app);
+                // Return from the foreground tool to its owner. Closing a
+                // background tool must not raise (or unminimize) its owner.
+                if background {
+                    return Ok(PanelOutcome::WindowClosed);
+                }
+            }
             PanelChange::Preset(change) => self.publish(app, change, None),
         }
         Ok(PanelOutcome::Updated)

@@ -165,6 +165,18 @@ ol {list-style:none}
 .panel p {margin:8px 0}
 .scrim {position:absolute;inset:0;background:rgba(21,26,67,.24);display:flex;align-items:center;justify-content:center}
 .modal {width:420px;max-width:94%;max-height:80%;overflow:auto;background:white;padding:22px;border-radius:18px;box-shadow:0 15px 45px rgba(36,28,79,.25);--hover:#eef0ff}
+.window-list,.window-menu button {flex:none;width:44px;height:44px;border-radius:12px}
+.window-list svg {width:21px;height:21px}
+.window-menu {max-height:94%;padding:14px}
+.window-menu .heading {margin:0 0 4px 10px}
+.window-row,.window-actions {display:flex;align-items:center;min-height:56px;gap:4px}
+.window-row {border-top:1px solid var(--rule)}
+.window-menu .window-name {flex:1;justify-content:flex-start;padding:0 10px}
+.window-name.current {background:#eef0ff;color:#42499d;font-weight:bold}
+.window-name span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left}
+.window-row small {display:block;color:var(--muted);font-size:12px}
+.window-actions {margin-top:4px;font-size:13px}
+.window-actions .tile {width:auto;padding:0 10px;margin-right:auto;font-weight:bold}
 .modal h2 {font-size:20px;overflow-wrap:anywhere}
 .modal p {color:var(--muted);margin:10px 0 14px}
 .modal img {width:100%;border-radius:12px}

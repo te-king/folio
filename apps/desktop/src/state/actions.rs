@@ -1,5 +1,6 @@
 //! Only trusted templates produce these commands. Decode once, check the
 //! target's capabilities here, and hand each controller its own action type.
+use super::window::WindowAction;
 use super::*;
 use folio_calendar::View;
 use folio_files::model::View as FileView;
@@ -15,21 +16,15 @@ pub enum Action {
     SaveProperty,
     Confirm,
     Cancel,
-    Show(App),
+    Window(Content, WindowAction),
+    Windows,
+    WindowPage(bool),
+    ChooseWindow(WindowAction, usize),
     Tile,
-    Maximize,
-    Minimize,
-    Close,
     Place(Presentation),
     CycleAnchor,
-    ToolShow,
-    ToolZoom,
-    ToolHide,
     NewFiles,
-    GuestShow(Guest),
     GuestFocus(Guest),
-    GuestZoom(Guest),
-    GuestHide(Guest),
     Ask,
     Generate,
     Activate,
@@ -83,26 +78,34 @@ impl Action {
         use Action::*;
         use CalendarAction as C;
         use FilesAction as F;
+        use WindowAction as W;
         let parts = cmd.split(':').collect::<Vec<_>>();
         let guest = |key: &str| windows.id(key).context("Unknown guest");
+        let builtin = |app: App| match app.owner() {
+            target @ Content::Builtin(_) => Ok(target),
+            _ => bail!("Expected a built-in window"),
+        };
         let action = match parts.as_slice() {
-            ["guest-show", k] => GuestShow(guest(k)?),
+            ["guest-show", k] => Window(Content::Native(guest(k)?), W::Show),
             ["guest-focus", k] => GuestFocus(guest(k)?),
-            ["guest-zoom", k] => GuestZoom(guest(k)?),
-            ["guest-hide", k] => GuestHide(guest(k)?),
-            ["show", k] => Show(
-                App::from_key(k)
-                    .filter(|a| {
-                        matches!(a.owner(), Content::Builtin(_))
-                            && (a.has_launcher() || windows.lookup(a.owner()).is_some())
-                    })
-                    .context("Unknown window")?,
+            ["guest-zoom", k] => Window(Content::Native(guest(k)?), W::Zoom),
+            ["guest-hide", k] => Window(Content::Native(guest(k)?), W::Minimize),
+            ["guest-close", k] => Window(Content::Native(guest(k)?), W::Close),
+            ["show", k] => Window(
+                builtin(App::from_key(k).context("Unknown window")?)?,
+                W::Show,
             ),
             ["cancel"] => Cancel,
             ["split"] => Tile,
-            ["maximize"] => Maximize,
-            ["minimize"] => Minimize,
-            ["close"] => Close,
+            ["windows"] => Windows,
+            ["window", "next"] => WindowPage(true),
+            ["window", "prev"] => WindowPage(false),
+            ["window", "show", i] => ChooseWindow(W::Show, i.parse()?),
+            ["window", "hide", i] => ChooseWindow(W::Minimize, i.parse()?),
+            ["window", "close", i] => ChooseWindow(W::Close, i.parse()?),
+            ["maximize"] => Window(builtin(app)?, W::Zoom),
+            ["minimize"] => Window(builtin(app)?, W::Minimize),
+            ["close"] => Window(builtin(app)?, W::Close),
             ["ask"] => Ask,
             ["inspect"] if matches!(app, App::Guest(_)) => Inspect,
             ["confirm-panel"] => ConfirmPanel,
@@ -120,9 +123,10 @@ impl Action {
             ["popup"] => Place(Presentation::Popup),
             ["detach"] => Place(Presentation::Window),
             ["corner"] => CycleAnchor,
-            ["tool-show"] => ToolShow,
-            ["tool-hide"] => ToolHide,
-            ["tool-zoom"] => ToolZoom,
+            ["tool-show"] => Window(Content::Tool(app), W::Show),
+            ["tool-hide"] => Window(Content::Tool(app), W::Minimize),
+            ["tool-zoom"] => Window(Content::Tool(app), W::Zoom),
+            ["tool-close"] => Window(Content::Tool(app), W::Close),
             ["tickets"] => Preset(TICKETS),
             ["print-estimate"] => Preset(PRINT),
             ["increase", name] => Adjust((*name).into(), true),
@@ -200,10 +204,15 @@ impl Action {
 }
 
 impl Dialog {
+    pub(super) fn app_scoped(&self) -> bool {
+        !matches!(self, Self::Windows(_))
+    }
+
     pub fn allows(&self, command: &Action) -> bool {
         use Action::*;
         (matches!(command, Cancel) && !matches!(self, Self::Waiting(_, Job::Apply(_))))
             || match self {
+                Self::Windows(_) => matches!(command, WindowPage(_) | ChooseWindow(..) | Tile),
                 Self::Property { .. } => matches!(command, SaveProperty),
                 Self::Search => matches!(command, Filter),
                 Self::Ask => matches!(command, Generate | Preset(_) | Inspect),

@@ -16,6 +16,13 @@ pub enum Content {
 use Content::*;
 
 impl Content {
+    pub fn app(self) -> App {
+        match self {
+            Builtin(app) | Tool(app) => app,
+            Native(id) => App::Guest(id),
+        }
+    }
+
     pub fn element(self) -> String {
         match self {
             Tool(app) => format!("tool-{}", app.key()),
@@ -56,13 +63,17 @@ impl WindowBindings {
     }
 
     pub fn content(&self, id: WindowId) -> Content {
-        self.contents[&id]
+        self.get(id).expect("Every live shell window has content")
+    }
+
+    pub fn get(&self, id: WindowId) -> Option<Content> {
+        self.contents.get(&id).copied()
     }
 
     /// Asynchronous callbacks can outlive a window and its reusable app slot.
     pub fn builtin(&self, id: WindowId) -> Option<App> {
-        match self.contents.get(&id)? {
-            Builtin(app) => Some(*app),
+        match self.get(id)? {
+            Builtin(app) => Some(app),
             _ => None,
         }
     }

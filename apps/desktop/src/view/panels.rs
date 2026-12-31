@@ -394,16 +394,53 @@ fn editor(value: &str, placeholder: &str, cmd: &str, text: &str) -> Markup {
     html! {input id="editor" data-enter=(cmd) value=(value) aria-label=(placeholder) placeholder=(placeholder);
     button.primary data-action=(cmd){(text)}}
 }
+fn window_menu(s: &Desktop, menu: &crate::state::WindowMenu) -> Markup {
+    let shell = &s.windows.shell;
+    html! {
+        @if menu.pages() == 0 { p{"No open windows"} }
+        @for (index, id) in menu.rows() {
+            div.window-row {
+                @if let Some(window) = s.windows.get(id) {
+                    @let (label, glyph) = window_label(s,window);
+                    @let minimized = shell.minimized(id);
+                    @let current = shell.active() == Some(id);
+                    button.window-name.current[current] data-action=(format!("window:show:{index}"))
+                        aria-label=(if minimized {format!("Restore {label}")} else {format!("Show {label}")})
+                        aria-current=(current.to_string()){
+                        (dark(glyph))
+                        span{(label.as_ref()) @if minimized {small{"Minimized"}}}
+                    }
+                    @if !minimized {
+                        button aria-label=(format!("Minimize {label}")) data-action=(format!("window:hide:{index}")){(dark("minimize"))}
+                    }
+                    button aria-label=(format!("Close {label}")) data-action=(format!("window:close:{index}")){(dark("close"))}
+                } @else {
+                    small{"Window closed"}
+                }
+            }
+        }
+        div.window-actions{
+            button.tile data-action="split"{(dark("split")) "Tile windows"}
+            @if menu.pages()>1 {
+                @if menu.page()>0 {button data-action="window:prev" aria-label="Previous windows"{(dark("prev"))}}
+                span aria-live="polite"{(menu.page()+1)" / "(menu.pages())}
+                @if menu.page()+1<menu.pages() {button data-action="window:next" aria-label="Next windows"{(dark("next"))}}
+            }
+        }
+    }
+}
+
 pub(super) fn dialog(s: &Desktop) -> Markup {
     let Some(dialog) = &s.dialog else {
         return html! {};
     };
     let cal = s.context == App::Calendar;
     html! {div.scrim{
-        section.modal role="dialog" aria-modal="true"{
+        section.modal.window-menu[matches!(dialog,Dialog::Windows(_))] role="dialog" aria-modal="true" aria-labelledby="dialog-title"{
             div.heading{
-                strong{
+                strong id="dialog-title"{
                     @match dialog{
+                        Dialog::Windows(_)=>{"Windows"}
                         Dialog::PanelReview(review)=>@match review.change {
                             PanelChange::CloseWindow(_)=>{"Close " (builtin_label(s.context)) "?"}
                             PanelChange::Dismiss(_)=>{"Close this panel?"}
@@ -427,6 +464,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                 }
             }
             @match dialog{
+                Dialog::Windows(menu)=>(window_menu(s, menu)),
                 Dialog::PanelReview(review)=>{
                     @match &review.change {
                         PanelChange::Inspect(_)=>p{"Folio will read the app’s current controls and replace this panel. This won’t change the app."}
