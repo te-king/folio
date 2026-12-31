@@ -8,6 +8,14 @@ use std::{
 const RESPONSE: &str = "<aside hidden></aside>";
 const PROMPT: &str = "Current panel definition: none\nRequest: My next two events";
 
+fn request(format: Option<Value>) -> ModelRequest {
+    ModelRequest {
+        prompt: PROMPT.into(),
+        system: "HTML test".into(),
+        format,
+    }
+}
+
 fn exchange(
     status: &'static str,
     body: impl ToString,
@@ -38,13 +46,17 @@ fn exchange(
         let mut bytes = vec![0; size.context("Missing request length")?];
         reader.read_exact(&mut bytes)?;
         let payload: Value = serde_json::from_slice(&bytes)?;
-        assert_eq!(payload["stream"], false);
-        assert_eq!(payload["model"], "test");
-        assert_eq!(payload["options"]["temperature"], 0);
-        assert_eq!(payload["options"]["num_predict"], 1024);
-        assert_eq!(payload["prompt"], PROMPT);
-        assert_eq!(payload["system"], "HTML test");
-        assert_eq!(payload.get("format"), expected.as_ref());
+        let mut expected_payload = json!({
+            "stream": false,
+            "model": "test",
+            "options": {"temperature": 0, "num_predict": 1024},
+            "prompt": PROMPT,
+            "system": "HTML test",
+        });
+        if let Some(format) = expected {
+            expected_payload["format"] = format;
+        }
+        assert_eq!(payload, expected_payload);
         write!(
             stream,
             "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -52,7 +64,7 @@ fn exchange(
         )?;
         Ok(())
     });
-    let result = Client::loopback(port).generate("test", PROMPT, "HTML test", format.as_ref());
+    let result = Client::loopback(port).generate("test", &request(format));
     worker.join().unwrap().expect("loopback fixture failed");
     result
 }
@@ -90,7 +102,7 @@ fn loopback_protocol_shutdown_before_connect_rejects_all_clones() -> Result<()> 
     listener.set_nonblocking(true)?;
     let client = Client::loopback(listener.local_addr()?.port());
     client.clone().shutdown();
-    assert!(client.generate("test", PROMPT, "HTML test", None).is_err());
+    assert!(client.generate("test", &request(None)).is_err());
     assert_eq!(
         listener.accept().unwrap_err().kind(),
         std::io::ErrorKind::WouldBlock
@@ -102,7 +114,7 @@ fn loopback_protocol_shutdown_before_connect_rejects_all_clones() -> Result<()> 
 fn reject_cloud_and_empty_models_before_using_the_network() {
     for model in ["", "   ", "model:ClOuD"] {
         let error = Client::loopback(0)
-            .generate(model, PROMPT, "HTML test", None)
+            .generate(model, &request(None))
             .unwrap_err();
         assert_eq!(error.to_string(), "Use an installed local Ollama model");
     }

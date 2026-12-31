@@ -1,6 +1,7 @@
 //! The desktop and the headless evaluator send identical, bounded requests.
 //! Only the approved guide, previous generated source and prompt go on the wire.
 use anyhow::{Context, Result, ensure};
+use folio_html::ModelRequest;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::time::Duration;
@@ -63,23 +64,17 @@ impl Client {
         self.agent.shutdown();
     }
 
-    pub fn generate(
-        &self,
-        model: &str,
-        prompt: &str,
-        system: &str,
-        format: Option<&serde_json::Value>,
-    ) -> Result<Generation> {
+    pub fn generate(&self, model: &str, request: &ModelRequest) -> Result<Generation> {
         ensure!(
             !model.trim().is_empty() && !model.to_ascii_lowercase().contains("cloud"),
             "Use an installed local Ollama model"
         );
         let mut payload = json!({
-            "model":model,"stream":false,"system":system,
-            "prompt":prompt,
+            "model":model,"stream":false,"system":request.system,
+            "prompt":request.prompt,
             "options":{"temperature":0,"num_predict":1024}
         });
-        if let Some(schema) = format {
+        if let Some(schema) = &request.format {
             payload["format"] = schema.clone();
         }
         let mut reply = self

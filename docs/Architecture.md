@@ -163,7 +163,7 @@ Switching views and applying the edit both recheck the same target, including pl
 
 With `--model`, `apps/desktop/src/state/generation/worker.rs` runs one worker for the desktop's single Ask dialog. The worker takes one queued turn at a time. Cancellation removes a waiting turn or shuts down the running turn's HTTP client. A retry can take the slot immediately. Only the worker can mark a turn running, so finishing a cancelled turn leaves any retry untouched. HTTP and completion delivery run outside the queue lock. Desktop shutdown stops and joins the worker.
 
-The desktop and evaluator each create a fresh `folio_ollama::Client` per turn. Clones share a shutdown boundary within a turn. Shutdown closes connected sockets and prevents new requests. Address resolution and TCP connection setup each have a two-second limit because shutdown cannot interrupt those steps. The whole request retains its 90-second deadline.
+The desktop and evaluator each create a fresh `folio_ollama::Client` per turn and pass it the same `&ModelRequest` interface. Only the client maps the approved fields to Ollama’s JSON payload. Offline replay has no client. Clones share a shutdown boundary within a turn. Shutdown closes connected sockets and prevents new requests. Address resolution and TCP connection setup each have a two-second limit because shutdown cannot interrupt those steps. The whole request retains its 90-second deadline.
 
 `crates/html` tokenizes model HTML with html5ever. It rejects malformed or unrecognized fragments before they reach the DOM. Typed blocks are rendered through the same escaped templates as native controls. No model source is interpolated as raw HTML. `crates/ollama` supplies loopback transport, shared by the desktop and headless evaluator.
 

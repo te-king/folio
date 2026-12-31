@@ -66,12 +66,7 @@ impl Inbox {
     fn run(&self, model: &str, port: u16) {
         while let Some((job, client)) = self.next(port) {
             let result = client
-                .generate(
-                    model,
-                    &job.request.prompt,
-                    &job.request.system,
-                    job.request.format.as_ref(),
-                )
+                .generate(model, &job.request)
                 .map(|reply| reply.response);
             if self.finish() {
                 job.complete(result);

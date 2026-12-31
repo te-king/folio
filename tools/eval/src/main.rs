@@ -83,12 +83,7 @@ fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
                         turn.prompt
                     );
                     let start = Instant::now();
-                    let result = folio_ollama::Client::default().generate(
-                        model,
-                        &request.prompt,
-                        &request.system,
-                        request.format.as_ref(),
-                    );
+                    let result = folio_ollama::Client::default().generate(model, &request);
                     row.elapsed_ms = Some(start.elapsed().as_millis() as u64);
                     match result {
                         Ok(reply) => {
