@@ -28,7 +28,8 @@ pub(super) fn focused_button(dom: &BaseDocument) -> Option<(NodeId, &ElementData
 impl Client {
     pub(super) fn keyboard(&self) -> Keyboard {
         if self.focused
-            && let Some((key, _)) = self.state.quit_window()
+            && let Some((key, id)) = self.state.quit_window()
+            && self.session.as_ref().is_none_or(|s| s.mapped(id))
         {
             return Keyboard::Window(key);
         }

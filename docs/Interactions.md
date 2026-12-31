@@ -238,6 +238,8 @@ To try closing the source window, change **Copies** in the Print Studio panel an
 
 To try closing **Folio itself**, leave a Print Studio edit pending and minimize the app. Close the outer Folio window. The review names the affected windows and field keys without draft values. Press Escape and restore Print Studio to keep editing. A live change to a background inspection also invalidates this review. Choose **Quit Folio** to ask native windows to close in order. Folio checks any remaining inspections again before each request.
 
-If an app opens a save dialog, respond directly in that app. If you decline its close request, choose **Cancel quit** in the dock or press Escape to return to Folio. The app keeps its draft while its window and grant remain live. Quitting again requires a new review. Windows already closed will stay closed.
+If an app opens a save dialog, respond directly in that app. For multi-document apps, set the Wayland `xdg_toplevel` parent on dialogs and nested prompts. For example, in GTK set the Save dialog’s `transient_for` to its document window and the folder chooser’s `transient_for` to Save. Folio follows that chain even if another document opens a tool window later. Without parent information, Folio can only use the connection and arrival order.
+
+If you decline its close request, choose **Cancel quit** in the dock or press Escape to return to Folio. The app keeps its draft while its window and grant remain live. Quitting again requires a new review. Windows already closed will stay closed.
 
 Cancelling Ask, choosing a preset, closing the target or losing the current inspection retires the request. Folio drops queued work and closes the active connection to Ollama. You can ask again immediately. A reply already in the desktop queue must still match the request and inspection before review. The local server may continue computing after the connection closes.

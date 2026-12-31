@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 /// The requested window and any additional toplevels it opens (e.g. Save
 /// As). They may receive input, but never receive another close request.
 struct Closing {
-    client: usize,
+    owner: Guest,
+    focus: Guest,
     open: BTreeSet<Guest>,
 }
 
@@ -47,17 +48,30 @@ impl QuitReview {
     }
 
     pub fn ends_clients(&self) -> bool {
-        self.next_guest().is_some()
+        self.losses().any(|(app, _)| matches!(app, App::Guest(_)))
     }
 
-    fn next_guest(&self) -> Option<(usize, Guest)> {
-        self.windows
+    fn next_guest(&self, windows: &WindowBindings) -> Option<(usize, Guest)> {
+        let mut guests = self
+            .windows
             .iter()
             .enumerate()
-            .find_map(|(index, (target, _))| match target.owner {
+            .filter_map(|(index, (target, _))| match target.owner {
                 App::Guest(id) => Some((index, id)),
                 _ => None,
-            })
+            });
+        let first = guests.next()?;
+        let mut next = first;
+        let mut deepest = 0;
+        for candidate in guests {
+            if let Some(depth) = windows.native.depth(first.1, candidate.1)
+                && depth > deepest
+            {
+                next = candidate;
+                deepest = depth;
+            }
+        }
+        Some(next)
     }
 
     pub fn waiting(&self) -> bool {
@@ -76,7 +90,7 @@ impl QuitReview {
 
     pub(super) fn opened(&mut self, id: Guest) {
         if let Some(closing) = &mut self.closing
-            && closing.client == id.client
+            && closing.owner.client == id.client
         {
             closing.open.insert(id);
         }
@@ -113,13 +127,13 @@ impl Desktop {
         Ok(CommandEffect::Unchanged)
     }
 
-    /// Present the most recent client prompt without mutating the workspace.
+    /// Present the selected document or its prompt without changing the workspace.
     pub(crate) fn quit_window(&self) -> Option<(folio_shell::WindowId, Guest)> {
         let Dialog::Quit(review) = self.dialog.as_ref()? else {
             return None;
         };
-        let id = review.closing.as_ref()?.open.last()?;
-        Some((self.windows.lookup(Content::Native(*id))?, *id))
+        let id = review.closing.as_ref()?.focus;
+        Some((self.windows.lookup(Content::Native(id))?, id))
     }
 
     pub(crate) fn closing_clients(&self) -> bool {
@@ -137,14 +151,32 @@ impl Desktop {
 
     /// Advance only after processing the entire compositor batch. The owner
     /// can disappear in the same batch that presents a new save dialog.
-    pub(crate) fn after_guest_updates(&mut self) -> Result<CommandEffect> {
-        if let Some(Dialog::Quit(review)) = &self.dialog
-            && review
-                .closing
-                .as_ref()
-                .is_some_and(|closing| closing.open.is_empty())
+    pub(crate) fn after_guest_updates(
+        &mut self,
+        mapped: impl Fn(Guest) -> bool,
+    ) -> Result<CommandEffect> {
+        if let Some(Dialog::Quit(review)) = &mut self.dialog
+            && let Some(closing) = &mut review.closing
         {
-            return self.advance_quit();
+            if closing.open.is_empty() {
+                return self.advance_quit();
+            }
+            // Resolve once for the whole batch. Keyboard and rendering
+            // must agree even when a new surface has yet to paint.
+            let owner = closing.owner;
+            let open = &closing.open;
+            let native = &self.windows.native;
+            closing.focus = if let Some(id) = native.preferred(owner, open, mapped) {
+                id
+            } else if open.contains(&owner) {
+                owner
+            } else if let Some(id) = native.preferred(owner, open, |_| true) {
+                // Keep the replacement mounted while waiting for its first buffer.
+                id
+            } else {
+                self.cancel();
+                bail!("Another window opened. Review quitting again.");
+            };
         }
         Ok(CommandEffect::Unchanged)
     }
@@ -155,12 +187,13 @@ impl Desktop {
         };
         // Check queued plugin notifications before every irreversible step.
         review.check(self)?;
-        let Some((index, id)) = review.next_guest() else {
+        let Some((index, id)) = review.next_guest(&self.windows) else {
             return Ok(CommandEffect::Quit);
         };
         review.windows.remove(index);
         review.closing = Some(Closing {
-            client: id.client,
+            owner: id,
+            focus: id,
             open: BTreeSet::from([id]),
         });
         self.dialog = Some(Dialog::Quit(review));

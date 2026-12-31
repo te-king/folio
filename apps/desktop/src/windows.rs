@@ -1,5 +1,6 @@
 //! Desktop content bindings. Shell IDs never encode an app, DOM node or Wayland ID.
 mod layout;
+mod native;
 use crate::{App, Mode};
 pub use folio_shell::{Area, Drag, HANDLES, Placement, Rect, Target};
 use folio_shell::{Minimum, WindowId};
@@ -45,6 +46,7 @@ pub struct WindowBindings {
     // Remember deliberate closes separately from apps absent from a launch preset.
     closed_builtins: Vec<App>,
     pub names: BTreeMap<Surface, String>,
+    pub native: native::NativeFocus,
 }
 
 impl WindowBindings {
@@ -54,6 +56,7 @@ impl WindowBindings {
             contents: BTreeMap::new(),
             closed_builtins: vec![],
             names: BTreeMap::new(),
+            native: Default::default(),
         };
         ws.register(Builtin(app));
         if mode == Mode::Both {
@@ -138,6 +141,7 @@ impl WindowBindings {
             }
             self.contents.clear();
             self.names.clear();
+            self.native = Default::default();
         }
         for (index, title) in titles.into_iter().enumerate() {
             self.open(Surface::first(index), title, true);
@@ -215,6 +219,7 @@ impl WindowBindings {
         if self.names.remove(&id).is_none() {
             return;
         }
+        self.native.closed(id);
         self.close(Native(id));
         if self.shell.active().is_none() {
             self.show(Builtin(app));

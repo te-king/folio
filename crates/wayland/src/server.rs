@@ -50,7 +50,7 @@ use smithay::{
         },
         shell::xdg::{
             PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler,
-            XdgShellState,
+            XdgShellState, XdgToplevelSurfaceData,
             decoration::{XdgDecorationHandler, XdgDecorationState},
         },
         shm::{ShmHandler, ShmState},
@@ -375,6 +375,53 @@ impl Server {
             .find(|(_, w)| w.owns(surface))
             .map(|(&id, _)| id)
     }
+    fn mapped_parent(&self, id: WindowId, surface: &WlSurface) -> Option<WindowId> {
+        self.windows.iter().find_map(|(&key, window)| {
+            (key.client == id.client
+                && key != id
+                && window.root() == Some(surface)
+                && window.tree.mapped(surface))
+            .then_some(key)
+        })
+    }
+
+    // Smithay calls parent_changed for explicit requests. Keep its role
+    // data authoritative for implicit changes too, including the comparison
+    // it makes when a client later sets the same parent again.
+    fn set_parent(top: &ToplevelSurface, parent: Option<WlSurface>) {
+        with_states(top.wl_surface(), |states| {
+            let role = states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .expect("xdg toplevel");
+            role.lock().unwrap().parent = parent;
+        });
+    }
+
+    fn unmap_toplevel(&mut self, id: WindowId) {
+        let top = self.windows[&id].top.as_ref().unwrap();
+        let parent = if let Some(surface) = top.parent() {
+            Self::set_parent(top, None);
+            self.pending.parents.insert(id, None);
+            self.mapped_parent(id, &surface).map(|key| (key, surface))
+        } else {
+            None
+        };
+        // xdg-shell transfers a departing parent's children to its own
+        // parent, or detaches them if no mapped ancestor remains.
+        for (&child, window) in &self.windows {
+            if child.client == id.client
+                && let Some(other) = &window.top
+                && other.parent().as_ref() == Some(top.wl_surface())
+            {
+                Self::set_parent(other, parent.as_ref().map(|(_, root)| root.clone()));
+                self.pending
+                    .parents
+                    .insert(child, parent.as_ref().map(|(key, _)| *key));
+            }
+        }
+    }
+
     fn request(&mut self, req: Request) {
         match req {
             Request::Input(id, input, press) => self.input(id, input, press),
@@ -470,6 +517,19 @@ impl XdgShellHandler for Server {
             w.close();
         }
     }
+    fn parent_changed(&mut self, top: ToplevelSurface) {
+        let Some(id) = self.owner(top.wl_surface()) else {
+            return;
+        };
+        let parent = top.parent().and_then(|surface| {
+            let key = self.mapped_parent(id, &surface);
+            if key.is_none() {
+                Self::set_parent(&top, None);
+            }
+            key
+        });
+        self.pending.parents.insert(id, parent);
+    }
     fn toplevel_destroyed(&mut self, top: ToplevelSurface) {
         if let Some(id) = self.owner(top.wl_surface()) {
             if self.focused == Some(id) {
@@ -478,6 +538,7 @@ impl XdgShellHandler for Server {
             if self.hovering == Some(id) {
                 self.leave();
             }
+            self.unmap_toplevel(id);
             self.windows.remove(&id);
             self.pending.windows.insert(id, Update::Closed);
         }
@@ -625,10 +686,14 @@ impl CompositorHandler for Server {
             }
             Some(BufferAssignment::Removed) => {
                 self.output.leave(surface);
+                let mapped = w.tree.mapped(surface);
                 w.tree.remove(surface);
                 if surface == top.wl_surface() {
                     w.popups.dismiss(&mut w.tree);
                     top.reset_initial_configure_sent();
+                    if mapped {
+                        self.unmap_toplevel(id);
+                    }
                 } else if let Some(p) = popup
                     && p.wl_surface() == surface
                 {

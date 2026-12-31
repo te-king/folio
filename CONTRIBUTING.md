@@ -74,10 +74,11 @@ WGPU_BACKEND=vulkan LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- \
     cargo test --locked -p folio-desktop --test host_quit -- --ignored
 ```
 
-The GTK shutdown tests also exercise a save prompt and two clients that decline their first close request. Run them with the same private runtime directory.
+The GTK tests exercise two documents with competing dialogs, nested prompts, parent changes and two clients that decline their first close request. Run them with the same private runtime directory.
 
 ```sh
 dbus-run-session -- cargo test --locked -p folio-desktop --lib interaction_quit_ -- --ignored --test-threads=1
+dbus-run-session -- cargo test --locked -p folio-desktop --lib interaction_native_dialog_ -- --ignored --test-threads=1
 ```
 
 The loopback and desktop generation tests start temporary HTTP listeners on ephemeral ports. They need no installed model. The desktop tests hold replies open to check socket closure, plugin invalidation and retries.

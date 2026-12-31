@@ -215,20 +215,34 @@ fn quit_waits_for_the_whole_save_dialog_batch_and_never_closes_new_windows() -> 
         d.command(d.context, "confirm-quit", "")?,
         CommandEffect::Unchanged
     ));
-    assert!(matches!(d.after_guest_updates()?, CommandEffect::Unchanged));
+    assert!(matches!(
+        d.after_guest_updates(|_| true)?,
+        CommandEffect::Unchanged
+    ));
     // Wayland coalesces and orders updates by window ID. The old surface
     // may already be gone when the prompt first presents.
     d.guest_exited(FIRST);
     d.guest_opened(prompt, "Save".into());
-    assert!(matches!(d.after_guest_updates()?, CommandEffect::Unchanged));
+    assert!(matches!(
+        d.after_guest_updates(|_| true)?,
+        CommandEffect::Unchanged
+    ));
     assert_eq!(d.quit_window().unwrap().1, prompt);
     d.guest_exited(prompt);
-    assert!(matches!(d.after_guest_updates()?, CommandEffect::CloseGuest(id) if id == second));
-    assert!(matches!(d.after_guest_updates()?, CommandEffect::Unchanged));
+    assert!(
+        matches!(d.after_guest_updates(|_| true)?, CommandEffect::CloseGuest(id) if id == second)
+    );
+    assert!(matches!(
+        d.after_guest_updates(|_| true)?,
+        CommandEffect::Unchanged
+    ));
     d.guest_opened(WindowId::first(2), "Other app".into());
     assert!(d.dialog.is_none());
     d.guest_exited(second);
-    assert!(matches!(d.after_guest_updates()?, CommandEffect::Unchanged));
+    assert!(matches!(
+        d.after_guest_updates(|_| true)?,
+        CommandEffect::Unchanged
+    ));
     Ok(())
 }
 
@@ -283,7 +297,7 @@ fn quit_can_stop_on_a_minimized_client_without_losing_focus_or_edits() -> Result
     }
     c.state.guest_exited(FIRST);
     assert!(matches!(
-        c.state.after_guest_updates()?,
+        c.state.after_guest_updates(|_| true)?,
         CommandEffect::Unchanged
     ));
     Ok(())
@@ -298,23 +312,28 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk
 editor = Gtk.Window(title="Editor")
 editor.set_default_size(480, 300)
+other = Gtk.Window(title="Other document")
+background = Gtk.Window(title="Other tools", transient_for=other)
 prompt = Gtk.Window(title="Save", transient_for=editor, modal=True)
 prompt.set_default_size(240, 150)
 button = Gtk.Button(label="Save")
 prompt.add(button)
 def ask(window, event):
     prompt.show_all()
+    background.show_all()
     return True
 def confirm(window, event):
     if event.keyval == Gdk.KEY_Return and button.get_label() == "Ready":
+        background.destroy()
         prompt.destroy()
         editor.destroy()
     return True
 editor.connect("delete-event", ask)
 prompt.connect("key-press-event", confirm)
 button.connect("clicked", lambda button: button.set_label("Ready"))
-editor.connect("destroy", Gtk.main_quit)
+other.connect("destroy", Gtk.main_quit)
 editor.show_all()
+other.show_all()
 Gtk.main()"#;
     let mut c = client(Mode::Files, 1280, 800);
     let closes = track(&mut c);
@@ -331,6 +350,13 @@ Gtk.main()"#;
     c.update();
     c.embed(argv)?;
     c.session.as_ref().unwrap().snapshot()?;
+    let other = WindowId {
+        client: 0,
+        number: 1,
+    };
+    wait_until(&mut c, |c| {
+        c.session.as_ref().unwrap().dimensions(other).is_some()
+    });
     c.state.windows.hide(App::Guest(FIRST).owner());
     c.update();
     c.commit_layout();
@@ -341,16 +367,24 @@ Gtk.main()"#;
     c.tap("[data-action=confirm-quit]");
     let prompt = WindowId {
         client: 0,
-        number: 1,
+        number: 2,
+    };
+    let background = WindowId {
+        client: 0,
+        number: 3,
     };
     wait_until(&mut c, |c| {
         let session = c.session.as_ref().unwrap();
-        session.focused == Some(prompt) && session.dimensions(prompt).is_some()
+        session.dimensions(prompt).is_some() && session.dimensions(background).is_some()
     });
+    assert_eq!(c.state.windows.native.depth(FIRST, prompt), Some(1));
+    assert_eq!(c.state.windows.native.depth(other, background), Some(1));
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(prompt));
+    assert!(c.dom.get_element_by_id("wayland-0-3").is_none());
     assert_eq!(closes.0.load(Ordering::Relaxed), 0);
     assert!(c.dom.get_element_by_id("wayland-0-0").is_none());
     c.dom.resolve_at_time_origin();
-    c.click("#wayland-0-1");
+    c.click("#wayland-0-2");
     c.enter();
     wait_until(&mut c, |_| closes.0.load(Ordering::Relaxed) > 0);
     assert_eq!(closes.0.load(Ordering::Relaxed), 1);
@@ -418,5 +452,85 @@ fn interaction_quit_stops_on_refusal_and_only_retries_with_fresh_consent() -> Re
     wait_until(&mut c, |_| closes.0.load(Ordering::Relaxed) > 0);
     assert_eq!(closes.0.load(Ordering::Relaxed), 1);
     assert!(c.state.windows.names.is_empty());
+    Ok(())
+}
+
+#[test]
+fn quit_reviews_each_document_and_closes_its_existing_dialogs_first() -> Result<()> {
+    let mut c = client(Mode::Files, 1280, 800);
+    let d = &mut c.state;
+    d.windows.launch(["Editor".into()], true);
+    let window = |number| WindowId { client: 0, number };
+    let (other, nested, dialog) = (window(1), window(2), window(3));
+    for id in [other, nested, dialog] {
+        d.guest_opened(id, "Document".into());
+    }
+    // Reparent an older dialog below a newer one. The independent
+    // document keeps its own place after the entire first family.
+    d.windows
+        .update_parents([(nested, Some(dialog)), (dialog, Some(FIRST))].into());
+    d.request_quit()?;
+    let mut effect = d.command(d.context, "confirm-quit", "")?;
+    for expected in [nested, dialog, FIRST, other] {
+        assert!(matches!(effect, CommandEffect::CloseGuest(id) if id == expected));
+        assert_eq!(d.quit_window().unwrap().1, expected);
+        d.guest_exited(expected);
+        effect = d.after_guest_updates(|_| true)?;
+    }
+    assert!(matches!(effect, CommandEffect::Quit));
+    Ok(())
+}
+
+#[test]
+fn quit_follows_nested_prompts_and_stops_before_another_documents_new_dialog() -> Result<()> {
+    let mut c = client(Mode::Files, 1280, 800);
+    let d = &mut c.state;
+    d.windows.launch(["Editor".into()], true);
+    let window = |number| WindowId { client: 0, number };
+    let (other, dialog, nested, extra) = (window(1), window(2), window(3), window(4));
+    d.guest_opened(other, "Other".into());
+    d.request_quit()?;
+    assert!(matches!(
+        d.command(d.context, "confirm-quit", "")?,
+        CommandEffect::CloseGuest(FIRST)
+    ));
+    for (id, parent) in [(dialog, FIRST), (nested, dialog), (extra, other)] {
+        d.guest_opened(id, "Tools".into());
+        d.windows.update_parents([(id, Some(parent))].into());
+    }
+    // Announcing a toplevel does not make it ready for keyboard input.
+    for (mapped, expected) in [
+        (vec![FIRST, extra], FIRST),
+        (vec![FIRST, extra, dialog], dialog),
+        (vec![FIRST, extra, dialog, nested], nested),
+    ] {
+        assert!(matches!(
+            d.after_guest_updates(|id| mapped.contains(&id))?,
+            CommandEffect::Unchanged
+        ));
+        assert_eq!(d.quit_window().unwrap().1, expected);
+    }
+    d.guest_exited(nested);
+    assert!(matches!(
+        d.after_guest_updates(|_| true)?,
+        CommandEffect::Unchanged
+    ));
+    assert_eq!(d.quit_window().unwrap().1, dialog);
+    d.windows.update_parents([(dialog, Some(other))].into());
+    assert!(matches!(
+        d.after_guest_updates(|_| true)?,
+        CommandEffect::Unchanged
+    ));
+    assert_eq!(d.quit_window().unwrap().1, FIRST);
+    d.guest_exited(FIRST);
+    assert!(d.after_guest_updates(|_| true).is_err());
+    assert!(d.dialog.is_none());
+    assert!(matches!(
+        d.after_guest_updates(|_| true)?,
+        CommandEffect::Unchanged
+    ));
+    for id in [other, dialog, extra] {
+        assert!(d.windows.names.contains_key(&id));
+    }
     Ok(())
 }

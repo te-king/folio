@@ -63,6 +63,14 @@ Exports only read an explicitly supplied layout and have no writer. A profile is
 
 The first window for each launch is reserved before the handshake. Smithay announces each new toplevel as soon as it exists. A live surface may have no buffer during initial configuration or after an unmap. Each nonempty dispatch publishes its window changes, exits and requests together with one wakeup. The mailbox coalesces frames by window ID. This lets the host observe a replacement prompt alongside the old window’s destruction, even when the prompt has yet to paint. The session binds a Wayland widget when its surface enters the document. Minimizing the window removes the widget and keeps its connection and latest image. Restoring it binds the new node to that same slot.
 
+### Native dialog ownership
+
+Smithay’s xdg-toplevel role holds the live parent. The Wayland adapter accepts only mapped parents on the same connection. When a parent unmaps or closes, its children inherit its own parent or detach. The mailbox keeps the latest parent change per child separately from buffers, including explicit detachment. A new frame cannot erase a relationship change. The host resolves the links after processing arrivals and exits for the entire batch.
+
+[Native focus](../apps/desktop/src/windows/native.rs) uses these links for normal activation and shutdown. The deepest eligible descendant of the foreground document wins, with the newest window breaking ties. An unparented arrival on the same connection is a fallback for clients that omit the relationship. A dialog belonging to another existing document cannot take focus this way. Automatic activation waits for the first buffer and checks that the original foreground window is still active. A restored or minimized arrival keeps its placement. Reparenting alone leaves ordinary keyboard focus intact.
+
+Parent links last only for the live session. They confer no access to plugin data, actions or model context.
+
 ### Quitting the desktop
 
 The Winit adapter in [host/application.rs](../apps/desktop/src/host/application.rs) routes a user close request to the desktop before Blitz drops the outer window. An existing editor, proposal or pending write keeps its dialog. Dismissing a notice leaves that dialog alone. A clean workspace without native windows can quit immediately.
@@ -71,7 +79,9 @@ The Winit adapter in [host/application.rs](../apps/desktop/src/host/application.
 
 A review holds window and inspection identities and loss summaries. Before approval, guest arrivals, exits, disk updates and plugin replies can invalidate it. After approval, the desktop rechecks the remaining owners against current worker observations before each close request. A changed grant or an unrelated arrival stops the sequence. A window that has already closed drops out of the queue. Folio sends no plugin writes.
 
-One native window at a time receives the same advisory close request as a frame close. The desktop tracks that window and any additional toplevels its connection opens while saving. The latest of these temporarily occupies the work area and receives native input. New prompts receive no close request. The host finishes processing the entire compositor batch before advancing. Only surface destruction or client exit releases a window. A refusal, unmap or delay leaves the dock’s cancellation action available.
+One reviewed native window at a time receives an advisory close request. For each document the desktop asks its deepest reviewed descendant first. It tracks additional windows on the connection while the app saves. They can receive input but never inherit permission to close. If only new windows belonging to a different document remain from that step, Folio stops and requires another review.
+
+After processing a batch of lifecycle or parent changes, the desktop selects one temporary surface for the keyboard and renderer. A replacement waiting for its first buffer can stay mounted without receiving keyboard input. Only surface destruction or client exit releases a window. A refusal, unmap or delay leaves the dock’s cancellation action available.
 
 The temporary view preserves the workspace’s placement and focus history. Native changes use the same deferred layout commit as a drag. Cancellation saves the surviving windows. A completed quit drains the writer with the pre-quit layout before asking Blitz to release the view. Cancelling stops further requests but cannot revoke a delivered close. Forced process termination bypasses the review.
 

@@ -108,6 +108,9 @@ pub enum Update {
 #[derive(Default)]
 pub struct Changes {
     pub windows: BTreeMap<WindowId, Update>,
+    /// The last xdg-toplevel parent change per child. None detaches it.
+    /// A frame can neither erase a parent change nor be required for one.
+    pub parents: BTreeMap<WindowId, Option<WindowId>>,
     pub minimized: BTreeSet<WindowId>,
     pub drag: Option<(WindowId, PressId, WindowDrag)>,
     pub exits: BTreeMap<usize, Result<(), String>>,
@@ -115,6 +118,7 @@ pub struct Changes {
 impl Changes {
     pub fn is_empty(&self) -> bool {
         self.windows.is_empty()
+            && self.parents.is_empty()
             && self.exits.is_empty()
             && self.minimized.is_empty()
             && self.drag.is_none()
@@ -138,6 +142,7 @@ impl Mailbox {
                 *current = batch;
             } else {
                 current.windows.extend(batch.windows);
+                current.parents.extend(batch.parents);
                 current.minimized.extend(batch.minimized);
                 current.exits.extend(batch.exits);
                 current.drag = batch.drag.or(current.drag);
@@ -369,6 +374,36 @@ impl Drop for ManagedProcess {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn parent_changes_coalesce_independently_of_buffers() {
+        let mailbox = Mailbox {
+            latest: Mutex::default(),
+            ready: Condvar::new(),
+            wake: Box::new(|| {}),
+        };
+        let owner = WindowId::first(0);
+        let child = WindowId {
+            client: 0,
+            number: 1,
+        };
+        let reparent = |parent| {
+            mailbox.publish(Changes {
+                parents: BTreeMap::from([(child, parent)]),
+                ..Changes::default()
+            })
+        };
+        reparent(Some(owner));
+        mailbox.publish(Changes {
+            windows: BTreeMap::from([(child, Update::Present(None))]),
+            ..Changes::default()
+        });
+        assert_eq!(mailbox.latest.lock().unwrap().parents[&child], Some(owner));
+        reparent(None);
+        let batch = mailbox.latest.lock().unwrap();
+        assert_eq!(batch.parents[&child], None);
+        assert!(batch.windows.contains_key(&child));
+    }
 
     #[test]
     fn one_wake_per_dispatch_preserves_lifetimes_across_unread_frames() {

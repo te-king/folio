@@ -212,10 +212,13 @@ fn quit_checks_background_grants_before_and_after_poll() -> Result<()> {
         assert!(d.plugins[&owner].busy.is_none());
         d.guest_exited(WindowId::first(0));
         assert!(
-            matches!(d.after_guest_updates()?, CommandEffect::CloseGuest(id) if App::Guest(id) == front)
+            matches!(d.after_guest_updates(|_| true)?, CommandEffect::CloseGuest(id) if App::Guest(id) == front)
         );
         d.guest_exited(WindowId::first(1));
-        assert!(matches!(d.after_guest_updates()?, CommandEffect::Quit));
+        assert!(matches!(
+            d.after_guest_updates(|_| true)?,
+            CommandEffect::Quit
+        ));
     }
     Ok(())
 }
@@ -233,14 +236,20 @@ fn quit_rechecks_the_next_grant_while_the_first_client_is_saving() -> Result<()>
         let notice = queued_change(&d, &socket, "first")?;
         if queued {
             d.guest_exited(WindowId::first(0));
-            assert!(matches!(d.after_guest_updates()?, CommandEffect::Unchanged));
+            assert!(matches!(
+                d.after_guest_updates(|_| true)?,
+                CommandEffect::Unchanged
+            ));
         }
         d.receive(notice)?;
         assert!(d.dialog.is_none());
         if !queued {
             d.guest_exited(WindowId::first(0));
         }
-        assert!(matches!(d.after_guest_updates()?, CommandEffect::Unchanged));
+        assert!(matches!(
+            d.after_guest_updates(|_| true)?,
+            CommandEffect::Unchanged
+        ));
         assert!(d.windows.lookup(owner.owner()).is_some());
         assert!(matches!(
             exchange(&mut d, &socket, live("second", 20)?)?,

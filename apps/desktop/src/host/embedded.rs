@@ -258,10 +258,22 @@ impl Session {
         }
         ready
     }
-    pub fn present(&self, id: WindowId, frame: Option<Frame>) {
-        if let Some(slot) = self.slots.get(&id) {
-            slot.borrow_mut().image = frame.map(Into::into);
-        }
+    pub fn mapped(&self, id: WindowId) -> bool {
+        self.slots
+            .get(&id)
+            .is_some_and(|slot| slot.borrow().image.is_some())
+    }
+
+    /// Only a map or unmap can affect focus. Ordinary repaints do not
+    /// need to revisit the toplevel hierarchy.
+    pub fn present(&self, id: WindowId, frame: Option<Frame>) -> bool {
+        let Some(slot) = self.slots.get(&id) else {
+            return false;
+        };
+        let mut slot = slot.borrow_mut();
+        let changed = slot.image.is_some() != frame.is_some();
+        slot.image = frame.map(Into::into);
+        changed
     }
     fn send(&self, id: WindowId, input: Input) {
         self.display.control(id).input(input);

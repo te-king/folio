@@ -268,8 +268,18 @@ impl Client {
             return false;
         };
         let updates = session.display.take();
+        if updates.is_empty() {
+            return false;
+        }
         let repaint = !updates.windows.is_empty();
         let mut rebuild = false;
+        let mut arrivals = std::collections::BTreeSet::new();
+        let mut focus_changed = !updates.parents.is_empty();
+        let foreground = self
+            .state
+            .windows
+            .guest()
+            .filter(|_| self.state.dialog.is_none());
         for (id, update) in updates.windows {
             match update {
                 Update::Present(frame) => {
@@ -281,23 +291,27 @@ impl Client {
                             .get(&WindowId::first(id.client))
                             .map_or("Application", String::as_str);
                         let title = format!("{title} · {}", id.number + 1);
-                        let activate = self.state.dialog.is_none()
-                            && self
-                                .state
-                                .windows
-                                .guest()
-                                .is_some_and(|w| w.client == id.client);
                         self.state.guest_opened(id, title);
                         let restored = self.layout.as_mut().is_some_and(|store| {
                             store.restore_arrival(&mut self.state.windows, Content::Native(id))
                         });
-                        if activate && !restored {
-                            self.state.windows.activate(Content::Native(id));
+                        if !restored && let Some(owner) = foreground {
+                            self.state.windows.native.arriving(id, owner);
                         }
                         session.add(id, frame.as_ref().map(|image| image.size));
                         rebuild = true;
                     }
-                    if frame.is_some()
+                    let mapped = frame.is_some();
+                    if session.present(id, frame) {
+                        focus_changed = true;
+                        if mapped
+                            && let Some(owner) = self.state.windows.native.first_map(id)
+                            && foreground == Some(owner)
+                        {
+                            arrivals.insert(id);
+                        }
+                    }
+                    if mapped
                         && self.state.registrations.inspect == Some(App::Guest(id))
                         && self.state.dialog.is_none()
                     {
@@ -308,7 +322,6 @@ impl Client {
                         }
                         rebuild = true;
                     }
-                    session.present(id, frame);
                 }
                 Update::Closed => {
                     // A toplevel may be destroyed before it produces its first frame.
@@ -343,15 +356,23 @@ impl Client {
             }
             rebuild = true;
         }
+        self.state.windows.update_parents(updates.parents);
+        if self.state.dialog.is_none() && self.state.windows.activate_arrival(foreground, &arrivals)
+        {
+            rebuild = true;
+        }
         if rebuild {
             self.layout_deferred = true;
-            let result = self.state.after_guest_updates();
+        }
+        let refresh = rebuild || (focus_changed && self.state.closing_clients());
+        if refresh {
+            let result = self.state.after_guest_updates(|id| session.mapped(id));
             self.finish_command(result);
         }
         let drag = updates
             .drag
             .is_some_and(|(id, press, kind)| self.client_drag(id, press, kind));
-        rebuild || repaint || drag
+        refresh || repaint || drag
     }
     fn finish_command(&mut self, result: Result<CommandEffect>) {
         match result {

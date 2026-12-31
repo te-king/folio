@@ -56,7 +56,7 @@ When you close a native app from its frame or the **Windows** menu, Folio checks
 
 Closing the outer Folio window starts a review if you have pending changes or native windows. Folio lists pending panel edits and undo across all windows, including minimized ones. Calendar event changes live only in memory and appear here even after you close Calendar. **Keep working** or Escape returns to the previous window. Finish or cancel any open dialog before quitting.
 
-**Quit Folio** asks each native window to close in turn. Respond to any save prompts in the app. Each app decides whether to prompt, so save important documents first. Folio never applies panel edits when quitting.
+**Quit Folio** asks each native window to close in turn, starting with any open dialogs for that document. If the app identifies a save prompt’s parent, Folio keeps input with the prompt for the document being closed. Respond directly in the app. Each app decides whether to prompt, so save important documents first. Folio never applies panel edits when quitting.
 
 If an app stays open, Folio waits. Choose **Cancel quit** in the dock, press Escape or close the outer window again to stop. Windows that already closed stay closed. An app can still finish a close you already requested.
 
