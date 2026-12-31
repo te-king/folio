@@ -14,7 +14,7 @@ use folio_shell::{Rect, Snap};
 use folio_wayland::WindowId;
 
 fn workspace(n: usize) -> WindowBindings {
-    let mut ws = WindowBindings::new(Mode::Calendar, App::Calendar);
+    let mut ws = WindowBindings::new(Mode::Calendar, App::CALENDAR);
     ws.launch((0..n).map(|_| "Private document".into()), false);
     ws
 }
@@ -94,29 +94,29 @@ fn builtins_opened_from_the_dock_and_tile_reset_round_trip() -> Result<()> {
     let path = dir.path().join("state.json");
     let area = Area::new(1400, 840);
     let mut file = profile(path.clone(), &[], true, false)?;
-    let mut ws = WindowBindings::new(Mode::Files, App::Files);
+    let mut ws = WindowBindings::new(Mode::Files, App::FILES);
     ws.shell.resize(area);
     ws.shell.float(&[]);
-    ws.show(Content::Builtin(App::Calendar));
-    ws.hide(Content::Builtin(App::Files));
+    ws.show(Content::Builtin(App::CALENDAR));
+    ws.hide(Content::Builtin(App::FILES));
     file.commit(&ws);
     file.flush()?;
     let mut file = profile(path.clone(), &[], true, false)?;
-    let mut next = WindowBindings::new(Mode::Files, App::Files);
+    let mut next = WindowBindings::new(Mode::Files, App::FILES);
     file.restore(&mut next, Area::new(390, 844));
     next.shell.resize(area);
-    assert_eq!(next.shown(), [Content::Builtin(App::Calendar)]);
+    assert_eq!(next.shown(), [Content::Builtin(App::CALENDAR)]);
     assert_eq!(
         next.shell
-            .placement(next.lookup(Content::Builtin(App::Files)).unwrap()),
+            .placement(next.lookup(Content::Builtin(App::FILES)).unwrap()),
         ws.shell
-            .placement(ws.lookup(Content::Builtin(App::Files)).unwrap())
+            .placement(ws.lookup(Content::Builtin(App::FILES)).unwrap())
     );
-    next.tile(App::Calendar);
+    next.tile(App::CALENDAR);
     file.commit(&next);
     file.flush()?;
     let mut file = profile(path, &[], false, false)?;
-    let mut restored = WindowBindings::new(Mode::Files, App::Files);
+    let mut restored = WindowBindings::new(Mode::Files, App::FILES);
     file.restore(&mut restored, area);
     assert_eq!(next.shown(), restored.shown());
     assert!(!restored.shell.floating());
@@ -133,17 +133,17 @@ fn legacy_zoom_and_inactive_maximize_round_trip() -> Result<()> {
     )?;
     let mut store = profile(path.clone(), &[], true, false)?;
     let area = Area::new(1600, 880);
-    let mut ws = WindowBindings::new(Mode::Both, App::Calendar);
+    let mut ws = WindowBindings::new(Mode::Both, App::CALENDAR);
     store.restore(&mut ws, area);
     assert!(ws.expanded());
-    ws.show(Content::Builtin(App::Files));
+    ws.show(Content::Builtin(App::FILES));
     assert!(!ws.expanded());
     store.commit(&ws);
     store.flush()?;
-    let mut next = WindowBindings::new(Mode::Both, App::Calendar);
+    let mut next = WindowBindings::new(Mode::Both, App::CALENDAR);
     profile(path, &[], false, false)?.restore(&mut next, area);
-    assert_eq!(next.shown(), [Content::Builtin(App::Files)]);
-    let calendar = next.lookup(Content::Builtin(App::Calendar)).unwrap();
+    assert_eq!(next.shown(), [Content::Builtin(App::FILES)]);
+    let calendar = next.lookup(Content::Builtin(App::CALENDAR)).unwrap();
     assert!(!next.shell.minimized(calendar));
     assert!(next.shell.maximized(calendar));
     next.shell.activate(calendar);
@@ -167,7 +167,7 @@ fn invalid_files_are_never_overwritten_and_exports_are_read_only() -> Result<()>
     let empty = r#"{"version":1,"windows":[],"expanded":false}"#;
     fs::write(&path, empty)?;
     let mut file = profile(path.clone(), &[], false, false)?;
-    file.commit(&WindowBindings::new(Mode::Calendar, App::Calendar));
+    file.commit(&WindowBindings::new(Mode::Calendar, App::CALENDAR));
     file.flush()?;
     assert_eq!(fs::read_to_string(path)?, empty);
     Ok(())
@@ -188,7 +188,7 @@ fn terminal(dir: &Path) -> Result<LayoutSession> {
 }
 
 fn initial_workspace() -> WindowBindings {
-    let mut ws = WindowBindings::new(Mode::Both, App::Calendar);
+    let mut ws = WindowBindings::new(Mode::Both, App::CALENDAR);
     ws.launch(["Terminal".into()], true);
     ws
 }
@@ -244,7 +244,7 @@ fn partial_startup_survives_two_restarts_and_claims_once() -> Result<()> {
 fn newer_focus_wins_during_restore_and_after_another_restart() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let placement = save_with_late_sibling(dir.path())?;
-    let files = Content::Builtin(App::Files);
+    let files = Content::Builtin(App::FILES);
     let mut ws = initial_workspace();
     let mut store = terminal(dir.path())?;
     store.restore(&mut ws, Area::new(1600, 880));
@@ -315,11 +315,11 @@ fn closed_and_reset_records_do_not_come_back() -> Result<()> {
             "closed" => {
                 ws.open(LATE, "Extra".into(), false);
                 assert!(store.restore_arrival(&mut ws, extra));
-                ws.closed(LATE, App::Calendar);
+                ws.closed(LATE, App::CALENDAR);
             }
             "never-presented" => store.forget(extra),
             "tiled" => {
-                ws.tile(App::Calendar);
+                ws.tile(App::CALENDAR);
                 store.reset();
             }
             _ => ws.shell.float(&[]),
@@ -418,15 +418,15 @@ fn version_one_fixture_is_read_only_until_a_committed_change() -> Result<()> {
     let path = dir.path().join("side-by-side.json");
     let original = include_bytes!("../../../../../examples/side-by-side.json");
     fs::write(&path, original)?;
-    let mut ws = WindowBindings::new(Mode::Both, App::Calendar);
+    let mut ws = WindowBindings::new(Mode::Both, App::CALENDAR);
     let mut store = profile(path.clone(), &[], true, false)?;
     store.restore(&mut ws, Area::new(1180, 800));
-    assert_eq!(ws.active(), Some(Content::Builtin(App::Files)));
+    assert_eq!(ws.active(), Some(Content::Builtin(App::FILES)));
     assert_eq!(ws.shown().len(), 2);
     store.commit(&ws);
     store.flush()?;
     assert_eq!(fs::read(&path)?, original);
-    ws.activate(Content::Builtin(App::Calendar));
+    ws.activate(Content::Builtin(App::CALENDAR));
     store.commit(&ws);
     drop(store);
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path)?)?;
@@ -434,7 +434,7 @@ fn version_one_fixture_is_read_only_until_a_committed_change() -> Result<()> {
     assert_eq!(saved["layout"], "floating");
     assert_eq!(saved["windows"][0]["window"], "calendar");
     assert_eq!(saved["windows"][0]["placement"]["snap"], "left");
-    let mut restored = WindowBindings::new(Mode::Both, App::Calendar);
+    let mut restored = WindowBindings::new(Mode::Both, App::CALENDAR);
     profile(path, &[], false, false)?.restore(&mut restored, Area::new(1180, 800));
     assert_eq!(restored.active(), ws.active());
     assert_eq!(restored.shown(), ws.shown());
@@ -445,7 +445,7 @@ fn version_one_fixture_is_read_only_until_a_committed_change() -> Result<()> {
 fn early_restart_with_real_edits_retains_both_live_and_pending_positions() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let late = save_with_late_sibling(dir.path())?;
-    let current = Content::Builtin(App::Files);
+    let current = Content::Builtin(App::FILES);
     let mut ws = initial_workspace();
     let mut file = terminal(dir.path())?;
     file.restore(&mut ws, Area::new(1600, 880));
@@ -458,7 +458,7 @@ fn early_restart_with_real_edits_retains_both_live_and_pending_positions() -> Re
     });
     ws.shell.activate(id);
     ws.shell.position(id, edited);
-    ws.hide(Content::Builtin(App::Calendar));
+    ws.hide(Content::Builtin(App::CALENDAR));
     file.commit(&ws);
     drop(file);
     let mut ws = initial_workspace();
@@ -475,7 +475,7 @@ fn early_restart_with_real_edits_retains_both_live_and_pending_positions() -> Re
     );
     assert!(
         ws.shell
-            .minimized(ws.lookup(Content::Builtin(App::Calendar)).unwrap())
+            .minimized(ws.lookup(Content::Builtin(App::CALENDAR)).unwrap())
     );
     Ok(())
 }
@@ -484,8 +484,8 @@ fn early_restart_with_real_edits_retains_both_live_and_pending_positions() -> Re
 fn intentional_builtin_close_survives_default_launch_until_reopened() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("desktop.json");
-    let app = Content::Builtin(App::Calendar);
-    let desktop = || WindowBindings::new(Mode::Both, App::Calendar);
+    let app = Content::Builtin(App::CALENDAR);
+    let desktop = || WindowBindings::new(Mode::Both, App::CALENDAR);
     let mut ws = desktop();
     ws.close(app);
     profile(path.clone(), &[], true, false)?.commit(&ws);
@@ -493,7 +493,7 @@ fn intentional_builtin_close_survives_default_launch_until_reopened() -> Result<
     let mut next = desktop();
     store.restore(&mut next, Area::new(1600, 880));
     assert!(next.lookup(app).is_none());
-    assert_eq!(next.shown(), [Content::Builtin(App::Files)]);
+    assert_eq!(next.shown(), [Content::Builtin(App::FILES)]);
     next.show(app);
     store.commit(&next);
     drop(store);
@@ -509,15 +509,15 @@ fn secondary_files_geometry_survives_primary_close() -> Result<()> {
     let path = dir.path().join("layout.json");
     let area = Area::new(1440, 900);
     let mut store = profile(path.clone(), &[], true, false)?;
-    let mut ws = WindowBindings::new(Mode::Files, App::Files);
-    let second = Content::Builtin(App::FilesWindow(2));
+    let mut ws = WindowBindings::new(Mode::Files, App::FILES);
+    let second = Content::Builtin(App::files(2));
     ws.activate(second);
-    ws.close(Content::Builtin(App::Files));
+    ws.close(Content::Builtin(App::FILES));
     ws.shell.resize(area);
     ws.shell.float(&[]);
     store.commit(&ws);
     store.flush()?;
-    let mut restored = WindowBindings::new(Mode::Files, App::Files);
+    let mut restored = WindowBindings::new(Mode::Files, App::FILES);
     profile(path, &[], false, false)?.restore(&mut restored, area);
     assert_eq!(restored.shown(), [second]);
     assert_eq!(
@@ -532,19 +532,19 @@ fn generated_windows_are_ephemeral_and_leave_no_slot_gaps() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("layout.json");
     let mut store = profile(path.clone(), &[], true, false)?;
-    let mut ws = WindowBindings::new(Mode::Calendar, App::Calendar);
-    ws.activate(Content::Tool(App::Calendar));
-    ws.activate(Content::Builtin(App::Files));
+    let mut ws = WindowBindings::new(Mode::Calendar, App::CALENDAR);
+    ws.activate(Content::Tool(App::CALENDAR));
+    ws.activate(Content::Builtin(App::FILES));
     store.commit(&ws);
     store.flush()?;
     let mut fresh = profile(path, &[], false, false)?;
-    let mut next = WindowBindings::new(Mode::Calendar, App::Calendar);
+    let mut next = WindowBindings::new(Mode::Calendar, App::CALENDAR);
     fresh.restore(&mut next, Area::new(1600, 880));
     assert_eq!(
         next.shown(),
         [
-            Content::Builtin(App::Calendar),
-            Content::Builtin(App::Files)
+            Content::Builtin(App::CALENDAR),
+            Content::Builtin(App::FILES)
         ]
     );
     Ok(())

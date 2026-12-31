@@ -93,10 +93,10 @@ impl Desktop {
                     Content::Builtin(a) => Some(a),
                     _ => None,
                 })
-                .unwrap_or(App::Calendar);
+                .unwrap_or(App::CALENDAR);
         }
         let fallback = if matches!(self.context, App::Guest(_) | App::Local) {
-            App::Calendar
+            App::CALENDAR
         } else {
             self.context
         };

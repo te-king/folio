@@ -126,23 +126,23 @@ fn calendar_clicks_and_draft() {
     c.click("[data-action=week]");
     assert_eq!(c.state.calendar.view, View::Week);
     c.click("[data-action=focus]");
-    assert!(c.state.layer(App::Calendar).is_some());
+    assert!(c.state.layer(App::CALENDAR).is_some());
     c.click(".panel li button");
     c.click("[data-action=save]");
     assert_eq!(c.state.calendar.events.len(), 4);
     c.click("[data-action=dismiss]");
-    assert!(c.state.layer(App::Calendar).is_none());
+    assert!(c.state.layer(App::CALENDAR).is_none());
     assert_eq!(c.state.calendar.events[3].title, "Focus time");
 }
 #[test]
 fn dock_files_and_keyboard() {
     let mut c = client(Mode::Both, 1440, 860);
     c.click("[data-action='show:files']");
-    assert_eq!(c.state.context, App::Files);
+    assert_eq!(c.state.context, App::FILES);
     c.click("[data-action=search]");
     c.send(UiEventData::Paste("Fern".into()));
     c.enter();
-    assert_eq!(c.state.browser(App::Files).files.visible().len(), 1);
+    assert_eq!(c.state.browser(App::FILES).files.visible().len(), 1);
     c.click(".item");
     assert!(matches!(
         c.state.dialog,
@@ -155,13 +155,13 @@ fn dock_files_and_keyboard() {
     c.click("#files-query");
     c.send(UiEventData::Paste("Brief".into()));
     c.click(".panel .primary");
-    assert_eq!(c.state.browser(App::Files).files.query(), "Brief");
+    assert_eq!(c.state.browser(App::FILES).files.query(), "Brief");
 }
 #[test]
 fn surface_inset_and_responsive_dock() {
     for (w, h) in [(320, 600), (390, 844), (720, 780), (1024, 768), (1280, 800)] {
         let mut c = client(Mode::Calendar, w, h);
-        c.state.install(App::Calendar, FOCUS.into()).unwrap();
+        c.state.install(App::CALENDAR, FOCUS.into()).unwrap();
         c.update();
         c.dom.resolve_at_time_origin();
         let frame = c.rect("folio-window");
@@ -173,14 +173,14 @@ fn surface_inset_and_responsive_dock() {
         assert!(week.width > 260. && week.height > 170., "{w} {week:?}");
         assert!(dock.x >= 0. && dock.x + dock.width <= w as f64 && dock.y > frame.y + frame.height);
         c.click("[data-action=dismiss]");
-        assert!(c.state.layer(App::Calendar).is_none());
+        assert!(c.state.layer(App::CALENDAR).is_none());
     }
 }
 #[test]
 fn user_input_survives_html_replacement_and_window_switch() {
     let mut c = client(Mode::Files, 1280, 800);
     c.state
-        .install(App::Files, crate::state::SEARCH.into())
+        .install(App::FILES, crate::state::SEARCH.into())
         .unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
@@ -188,7 +188,7 @@ fn user_input_survives_html_replacement_and_window_switch() {
     c.send(UiEventData::Paste("Coast".into()));
     c.state
         .install(
-            App::Files,
+            App::FILES,
             crate::state::SEARCH.replace(">Search<", ">Find<"),
         )
         .unwrap();
@@ -197,15 +197,15 @@ fn user_input_survives_html_replacement_and_window_switch() {
     c.click("[data-action='show:calendar']");
     c.click("[data-action='show:files']");
     c.click(".panel .primary");
-    assert_eq!(c.state.browser(App::Files).files.query(), "Coast");
-    assert_eq!(c.state.browser(App::Files).files.visible().len(), 1);
+    assert_eq!(c.state.browser(App::FILES).files.query(), "Coast");
+    assert_eq!(c.state.browser(App::FILES).files.visible().len(), 1);
 }
 #[test]
 fn generated_draft_requires_a_second_action_to_save() {
     let mut c = client(Mode::Calendar, 1280, 800);
     c.state
         .install(
-            App::Calendar,
+            App::CALENDAR,
             include_str!("../../../../examples/plan.html").into(),
         )
         .unwrap();
@@ -510,7 +510,7 @@ fn moving_and_raising_changes_hit_testing_without_moving_siblings() {
     assert_eq!(c.rect("#window-files").x, files.x.round());
     assert_eq!(c.window_at(935., 310.), Some("window-calendar"));
     c.click("#window-files h1");
-    assert_eq!(c.state.context, App::Files);
+    assert_eq!(c.state.context, App::FILES);
     assert_eq!(c.window_at(935., 310.), Some("window-files"));
     c.click("[data-action='show:calendar']");
     assert_eq!(c.window_at(935., 310.), Some("window-calendar"));
@@ -519,7 +519,7 @@ fn moving_and_raising_changes_hit_testing_without_moving_siblings() {
     c.click("#window-calendar [data-action=maximize]");
     assert_eq!(c.rect("#window-calendar").x, moved.x);
     c.click("#window-calendar [data-action=minimize]");
-    assert_eq!(c.state.context, App::Files);
+    assert_eq!(c.state.context, App::FILES);
     assert_eq!(c.window_at(935., 310.), Some("window-files"));
     c.click("[data-action='show:calendar']");
     assert_eq!(c.rect("#window-calendar").x, moved.x);

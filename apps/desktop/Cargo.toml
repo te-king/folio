@@ -36,6 +36,9 @@ folio-layout = { path = "../../crates/layout" }
 folio-plugins = { path = "../../crates/plugins" }
 folio-assistant = { path = "../../crates/assistant" }
 
+folio-app = { path = "../../crates/app" }
+folio-runtime = { path = "../../crates/runtime" }
+
 [dev-dependencies]
 serde_json.workspace = true
 tempfile = "3"

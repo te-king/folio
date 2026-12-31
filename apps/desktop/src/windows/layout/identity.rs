@@ -51,9 +51,12 @@ impl Launches {
     pub(super) fn key(&self, content: Content) -> Option<Key> {
         Some(match content {
             Content::Tool(_) | Content::Builtin(App::Guest(_) | App::Local) => return None,
-            Content::Builtin(App::Calendar) => Key::Calendar,
-            Content::Builtin(App::Files) => Key::Files,
-            Content::Builtin(App::FilesWindow(n)) => Key::FilesWindow(n),
+            Content::Builtin(App::CALENDAR) => Key::Calendar,
+            Content::Builtin(App::FILES) => Key::Files,
+            Content::Builtin(App::Builtin(i)) if i.app == folio_files::application::ID => {
+                Key::FilesWindow(i.slot)
+            }
+            Content::Builtin(_) => return None,
             Content::Native(id) => {
                 let (program, instance) = &self.0[id.client];
                 Key::Native {

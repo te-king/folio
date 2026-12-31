@@ -1,0 +1,5 @@
+[package]
+name = "folio-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true

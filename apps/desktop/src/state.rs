@@ -2,7 +2,7 @@ pub mod interaction;
 use interaction::{Binding, ChangeMode, Job, Plugin, Proposal, Registrations};
 mod presentation;
 pub use presentation::{Anchor, Presentation};
-mod actions;
+pub(crate) mod actions;
 mod calendar;
 mod files;
 use crate::{
@@ -33,12 +33,10 @@ use std::sync::{Arc, mpsc};
 
 pub const PRINT: &str = include_str!("../../../examples/print.html");
 pub const TICKETS: &str = include_str!("../../../examples/tickets.html");
-pub const RENAME: &str = include_str!("../../../examples/rename.html");
-pub const FOCUS: &str = include_str!("../../../examples/focus.html");
-pub const AGENDA: &str = include_str!("../../../examples/agenda.html");
-pub const IMAGES: &str = include_str!("../../../examples/images.html");
-pub const LARGEST: &str = include_str!("../../../examples/largest.html");
-pub const SEARCH: &str = include_str!("../../../examples/search.html");
+#[cfg(test)]
+pub use folio_calendar::application::{AGENDA, FOCUS};
+#[cfg(test)]
+pub use folio_files::application::{IMAGES, RENAME, SEARCH};
 
 pub struct Layer {
     pub binding: Option<Binding>,
@@ -135,13 +133,13 @@ impl Desktop {
         live: bool,
     ) -> Result<Self> {
         let active = if mode == Mode::Files {
-            App::Files
+            App::FILES
         } else {
-            App::Calendar
+            App::CALENDAR
         };
         let (tx, rx) = mpsc::channel();
         let wake = Arc::new(AtomicWaker::new());
-        let files = FilesController::new(source, live, App::Files, 0, &tx, &wake)?;
+        let files = FilesController::new(source, live, App::FILES, 0, &tx, &wake)?;
         let state = Self {
             registrations: Default::default(),
             plugins: BTreeMap::new(),
@@ -150,7 +148,7 @@ impl Desktop {
             anchor: Anchor::default(),
             popup_focus: None,
             calendar: Calendar::example(date),
-            browsers: BTreeMap::from([(App::Files, files)]),
+            browsers: BTreeMap::from([(App::FILES, files)]),
             live,
             incarnation: 0,
             context: active,
@@ -172,7 +170,7 @@ impl Desktop {
             .windows
             .recent()
             .filter_map(|c| match c {
-                Content::Builtin(a @ App::FilesWindow(_)) => Some(a),
+                Content::Builtin(a) if a.extra_slot().is_some() => Some(a),
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -182,7 +180,7 @@ impl Desktop {
         Ok(())
     }
     fn open_browser(&mut self, app: App) -> Result<()> {
-        let source = self.browsers[&App::Files].files.source.clone();
+        let source = self.browsers[&App::FILES].files.source.clone();
         self.incarnation += 1;
         let controller = FilesController::new(
             source,
@@ -356,7 +354,7 @@ impl Desktop {
             );
         }
         ensure!(
-            !matches!(app, App::FilesWindow(_)) || self.browsers.contains_key(&app),
+            app.extra_slot().is_none() || self.browsers.contains_key(&app),
             "This window is closed"
         );
         Ok(())
@@ -429,9 +427,11 @@ impl Desktop {
             A::Maximize => self.windows.toggle_zoom(target),
             A::Minimize => self.windows.hide(target),
             A::NewFiles => {
-                let next = (2..=crate::MAX_FILES_WINDOWS)
-                    .map(App::FilesWindow)
-                    .find(|slot| !self.browsers.contains_key(slot))
+                let next = crate::applications::APPS
+                    .vacant(folio_files::application::ID, |i| {
+                        self.browsers.contains_key(&App::Builtin(i))
+                    })
+                    .map(App::Builtin)
                     .context("Close a Files window first")?;
                 self.open_browser(next)?;
                 self.windows.activate(Content::Builtin(next));
@@ -439,11 +439,11 @@ impl Desktop {
             }
             A::Close => {
                 match app {
-                    App::FilesWindow(_) => {
+                    App::Builtin(_) if app.extra_slot().is_some() => {
                         self.browsers.remove(&app);
                     }
-                    App::Files => self.open_browser(app)?,
-                    App::Calendar => {}
+                    App::FILES => self.open_browser(app)?,
+                    App::Builtin(_) => {}
                     App::Guest(_) | App::Local => {
                         bail!("Close native clients through their application")
                     }
@@ -459,7 +459,7 @@ impl Desktop {
                             Content::Builtin(a) => Some(a),
                             _ => None,
                         })
-                        .unwrap_or(App::Calendar);
+                        .unwrap_or(App::CALENDAR);
                 }
             }
             A::Ask => {
@@ -539,7 +539,7 @@ impl Desktop {
                         {
                             layer.draft = None;
                         }
-                        if app == App::Calendar {
+                        if app == App::CALENDAR {
                             self.calendar.query = q.into()
                         } else {
                             self.browsers
@@ -604,68 +604,68 @@ mod tests {
     fn preview_work_follows_presentation_and_quick_look() {
         let mut s = demo();
         let image = s
-            .browser(App::Files)
+            .browser(App::FILES)
             .files
             .entries()
             .iter()
             .position(|e| e.kind == Kind::Image)
             .unwrap();
-        let path = s.browser(App::Files).files.entries()[image].path.clone();
+        let path = s.browser(App::FILES).files.entries()[image].path.clone();
         s.prepare_previews();
-        assert!(s.browser(App::Files).previews.get(&path).is_none());
-        s.windows.activate(Content::Builtin(App::Files));
+        assert!(s.browser(App::FILES).previews.get(&path).is_none());
+        s.windows.activate(Content::Builtin(App::FILES));
         let _ = crate::view::page(&s);
-        assert!(s.browser(App::Files).previews.get(&path).is_none());
+        assert!(s.browser(App::FILES).previews.get(&path).is_none());
         s.prepare_previews();
-        assert!(s.browser(App::Files).previews.get(&path).is_some());
-        s.windows.hide(Content::Builtin(App::Files));
-        s.context = App::Files;
-        s.dialog = Some(Dialog::File(s.browser(App::Files).files.id(image)));
+        assert!(s.browser(App::FILES).previews.get(&path).is_some());
+        s.windows.hide(Content::Builtin(App::FILES));
+        s.context = App::FILES;
+        s.dialog = Some(Dialog::File(s.browser(App::FILES).files.id(image)));
         s.prepare_previews();
-        assert!(s.browser(App::Files).previews.get(&path).is_some());
+        assert!(s.browser(App::FILES).previews.get(&path).is_some());
         s.dialog = None;
         s.prepare_previews();
-        assert!(s.browser(App::Files).previews.get(&path).is_none());
+        assert!(s.browser(App::FILES).previews.get(&path).is_none());
     }
 
     #[test]
     fn stale_and_invalid_proposals_never_replace_user_work() {
         let mut d = demo();
-        d.pending = Some((App::Calendar, d.revision));
+        d.pending = Some((App::CALENDAR, d.revision));
         let request = d.revision;
-        d.install(App::Calendar, FOCUS.into()).unwrap();
-        d.receive(Message::Model(request, App::Calendar, Ok(AGENDA.into())))
+        d.install(App::CALENDAR, FOCUS.into()).unwrap();
+        d.receive(Message::Model(request, App::CALENDAR, Ok(AGENDA.into())))
             .unwrap();
         assert!(d.dialog.is_none());
-        d.pending = Some((App::Calendar, d.revision));
+        d.pending = Some((App::CALENDAR, d.revision));
         assert!(
-            d.receive(Message::Model(d.revision, App::Calendar, Ok(IMAGES.into())))
+            d.receive(Message::Model(d.revision, App::CALENDAR, Ok(IMAGES.into())))
                 .is_err()
         );
-        assert_eq!(d.layer(App::Calendar).unwrap().source, FOCUS);
+        assert_eq!(d.layer(App::CALENDAR).unwrap().source, FOCUS);
     }
     #[test]
     fn valid_proposals_are_reviewed_and_bound_to_one_app() {
         let mut d = demo();
-        d.install(App::Files, IMAGES.into()).unwrap();
-        d.pending = Some((App::Calendar, d.revision));
-        d.receive(Message::Model(d.revision, App::Calendar, Ok(FOCUS.into())))
+        d.install(App::FILES, IMAGES.into()).unwrap();
+        d.pending = Some((App::CALENDAR, d.revision));
+        d.receive(Message::Model(d.revision, App::CALENDAR, Ok(FOCUS.into())))
             .unwrap();
-        assert!(d.layer(App::Calendar).is_none());
-        d.command(App::Calendar, "accept", "").unwrap();
-        assert_eq!(d.layer(App::Calendar).unwrap().source, FOCUS);
-        d.command(App::Calendar, "dismiss", "").unwrap();
-        assert!(d.layer(App::Calendar).is_none());
-        assert_eq!(d.layer(App::Files).unwrap().source, IMAGES);
+        assert!(d.layer(App::CALENDAR).is_none());
+        d.command(App::CALENDAR, "accept", "").unwrap();
+        assert_eq!(d.layer(App::CALENDAR).unwrap().source, FOCUS);
+        d.command(App::CALENDAR, "dismiss", "").unwrap();
+        assert!(d.layer(App::CALENDAR).is_none());
+        assert_eq!(d.layer(App::FILES).unwrap().source, IMAGES);
     }
     #[test]
     fn stale_entry_commands_are_rejected_after_navigation() {
         let mut d = demo();
-        let id = d.browser(App::Files).files.id(4);
-        d.command(App::Files, "parent", "").unwrap();
+        let id = d.browser(App::FILES).files.id(4);
+        d.command(App::FILES, "parent", "").unwrap();
         assert!(
             d.command(
-                App::Files,
+                App::FILES,
                 &format!("entry:{}:{}", id.snapshot, id.index),
                 ""
             )
@@ -677,23 +677,23 @@ mod tests {
     #[test]
     fn reused_window_slots_reject_old_work_and_cross_app_actions() -> Result<()> {
         let mut d = demo();
-        d.command(App::Calendar, "show:files", "")?;
-        d.command(App::Files, "new-files", "")?;
+        d.command(App::CALENDAR, "show:files", "")?;
+        d.command(App::FILES, "new-files", "")?;
         let other = d.context;
         assert!(d.command(other, "save", "").is_err());
-        assert!(d.command(App::Calendar, "entry:0:1", "").is_err());
+        assert!(d.command(App::CALENDAR, "entry:0:1", "").is_err());
         assert!(d.install(other, AGENDA.into()).is_err());
         d.command(other, "parent", "")?;
         assert_ne!(
             d.browser(other).files.location,
-            d.browser(App::Files).files.location
+            d.browser(App::FILES).files.location
         );
         let instance = d.browser(other).incarnation;
         let id = d.revision;
         d.pending = Some((other, id));
         d.command(other, "close", "")?;
         assert!(d.command(other, "list", "").is_err());
-        d.command(App::Files, "new-files", "")?;
+        d.command(App::FILES, "new-files", "")?;
         assert_eq!(other, d.context);
         assert_ne!(d.browser(other).incarnation, instance);
         d.receive(Message::Model(id, other, Ok(IMAGES.into())))?;

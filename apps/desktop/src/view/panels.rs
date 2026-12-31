@@ -321,8 +321,8 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
                 let default = match (draft, app) {
                     (true, _) => "",
                     (_, App::Guest(_) | App::Local) => unreachable!("local profile has no forms"),
-                    (_, App::Calendar) => &s.calendar.query,
-                    (_, App::Files | App::FilesWindow(_)) => s.browser(app).files.query(),
+                    (_, App::CALENDAR) => &s.calendar.query,
+                    (_, App::Builtin(_)) => s.browser(app).files.query(),
                 };
                 PanelBlock::Form {
                     app,
@@ -379,7 +379,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
     let Some(dialog) = &s.dialog else {
         return html! {};
     };
-    let cal = s.context == App::Calendar;
+    let cal = s.context == App::CALENDAR;
     html! {div.scrim{
         section.modal role="dialog" aria-modal="true"{
             div.heading{
@@ -422,11 +422,12 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                 Dialog::Ask=>{
                     @if let App::Guest(id)=s.context{
                         p{"For "(s.windows.names[&id]) (if s.plugins.contains_key(&s.context){" · integration enabled"}else{" · local controls only"})}
-                    }@else if s.context==App::Local{p{"Standalone · local controls only"}}@else{p{"For " (if cal{"Calendar"}else{"Files"})}}
+                    }@else if s.context==App::Local{p{"Standalone · local controls only"}}@else{p{"For " (s.context.registration().unwrap().0.title)}}
                     div.actions{
                         @if s.plugins.contains_key(&s.context){button data-action="inspect"{"App controls"}}
-                        @if cal{button data-action="focus"{"Focus time"} button data-action="agenda"{"Agenda"}}
-                        @else if s.context.capabilities()==folio_html::Capabilities::Files{button data-action="images"{"Images"} button data-action="largest"{"Largest files"} button data-action="refine"{"Quick search"} button data-action="rename"{"Number photos"}}
+                        @if let Some((descriptor,_))=s.context.registration(){
+                            @for preset in descriptor.presets{button data-action=(preset.command){(preset.label)}}
+                        }
                         button data-action="tickets"{"Ticket forecast"}
                         @if s.context.capabilities()==folio_html::Capabilities::Local{button data-action="print-estimate"{"Print estimate"}}
                     }

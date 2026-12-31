@@ -19,7 +19,7 @@ pub(super) fn view(s: &Desktop) -> Markup {
         }};
     }
     let gaps = if s
-        .layer(App::Calendar)
+        .layer(App::CALENDAR)
         .is_some_and(|l| l.panel.highlight == Some(Feed::Gaps))
     {
         c.gaps()

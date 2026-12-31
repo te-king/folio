@@ -1154,6 +1154,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
+name = "folio-app"
+version = "0.2.0"
+
+[[package]]
 name = "folio-assistant"
 version = "0.2.0"
 dependencies = [
@@ -1167,6 +1171,7 @@ name = "folio-calendar"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "folio-app",
  "jiff",
 ]
 
@@ -1184,6 +1189,7 @@ dependencies = [
  "blitz-shell",
  "blitz-traits",
  "clap",
+ "folio-app",
  "folio-assistant",
  "folio-calendar",
  "folio-files",
@@ -1191,6 +1197,7 @@ dependencies = [
  "folio-interaction",
  "folio-layout",
  "folio-plugins",
+ "folio-runtime",
  "folio-shell",
  "folio-wayland",
  "fontique",
@@ -1224,6 +1231,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "folio-app",
  "image",
  "jiff",
  "rustix",
@@ -1275,6 +1283,14 @@ dependencies = [
  "anyhow",
  "folio-interaction",
  "serde_json",
+]
+
+[[package]]
+name = "folio-runtime"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "folio-app",
 ]
 
 [[package]]

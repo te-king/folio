@@ -8,60 +8,8 @@ use anyhow::{Result, ensure};
 use clap::{Parser, ValueEnum};
 use folio_calendar::Date;
 use folio_files::storage::Source;
-/// An assistant target. A slot may be reused after closing, whereas
-/// the shell allocates a fresh WindowId on every open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum App {
-    Calendar,
-    Files,
-    FilesWindow(u8),
-    Guest(folio_wayland::WindowId),
-    Local,
-}
-use folio_layout::MAX_FILES_WINDOWS;
-impl App {
-    fn owner(self) -> windows::Content {
-        match self {
-            Self::Guest(id) => windows::Content::Native(id),
-            Self::Local => windows::Content::Tool(self),
-            _ => windows::Content::Builtin(self),
-        }
-    }
-    fn key(self) -> String {
-        match self {
-            Self::Guest(id) => format!("guest-{id}"),
-            Self::FilesWindow(n) => format!("files-{n}"),
-            _ => name(self).into(),
-        }
-    }
-    fn from_key(key: &str) -> Option<Self> {
-        match key {
-            "calendar" => Some(Self::Calendar),
-            "files" => Some(Self::Files),
-            "local" => Some(Self::Local),
-            key if key.starts_with("guest-") => {
-                let (client, number) = key.strip_prefix("guest-")?.split_once('-')?;
-                Some(Self::Guest(folio_wayland::WindowId {
-                    client: client.parse().ok()?,
-                    number: number.parse().ok()?,
-                }))
-            }
-            _ => {
-                let n = key.strip_prefix("files-")?.parse().ok()?;
-                (2..=MAX_FILES_WINDOWS)
-                    .contains(&n)
-                    .then_some(Self::FilesWindow(n))
-            }
-        }
-    }
-    fn capabilities(self) -> folio_html::Capabilities {
-        match self {
-            Self::Calendar => folio_html::Capabilities::Calendar,
-            Self::Guest(_) | Self::Local => folio_html::Capabilities::Local,
-            Self::Files | Self::FilesWindow(_) => folio_html::Capabilities::Files,
-        }
-    }
-}
+mod applications;
+use applications::App;
 use std::{ffi::OsString, fs, path::PathBuf};
 
 #[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
@@ -286,13 +234,11 @@ pub fn run(default: Mode) -> Result<()> {
 
 fn name(app: App) -> &'static str {
     match app {
-        App::Calendar => "calendar",
         App::Guest(_) => "application",
         App::Local => "local",
-        App::Files | App::FilesWindow(_) => "files",
+        App::Builtin(i) => i.app.0,
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;

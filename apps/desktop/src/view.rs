@@ -160,11 +160,7 @@ impl Window {
                 }
             }
             Content::Builtin(app) => {
-                let title = match app {
-                    App::Calendar => "Calendar",
-                    App::Guest(_) | App::Local => unreachable!("not built in"),
-                    App::Files | App::FilesWindow(_) => "Files",
-                };
+                let title = app.registration().expect("registered built-in").0.title;
                 Self {
                     frame,
                     title: title.into(),
@@ -259,15 +255,13 @@ pub fn switcher(state: &Desktop, windows: &[WindowId], selected: usize) -> Strin
                     @let window = workspace.content(key);
                     @let (label,glyph)=match window {
                         Content::Tool(app)=>(state.layer(app).map_or("Folio panel",|l|l.panel.title.as_str()),"spark"),
-                        Content::Builtin(App::Guest(_)|App::Local)=>unreachable!(),
-                        Content::Builtin(App::Calendar)=>("Calendar","calendar"),
-                        Content::Builtin(App::Files|App::FilesWindow(_))=>("Files","files"),
+                        Content::Builtin(app)=>{let (d,_)=app.registration().expect("registered built-in");(d.title,d.icon)}
                         Content::Native(id)=>{let title=workspace.names[&id].as_str();(title,guest_icon(title))}
                     };
                     button.choice.selected[i==selected] role="option" aria-selected=((i==selected).to_string()) data-switch=(i) {
                         (dark(glyph)) span{
                             (label)
-                            @if let Content::Builtin(App::FilesWindow(n))=window {" · "(n)}
+                            @if let Content::Builtin(app)=window && let Some(n)=app.extra_slot() {" · "(n)}
                             @if let Content::Native(id)=window
                                 && workspace.names.values().filter(|t|t.as_str()==label).count()>1 {
                                 " · "(workspace.names.range(..=id).filter(|(_,t)|t.as_str()==label).count())
@@ -304,19 +298,18 @@ fn dock(s: &Desktop) -> Markup {
     let additional = s
         .windows
         .recent()
-        .filter(|w| !matches!(w, Content::Builtin(App::Calendar | App::Files)))
+        .filter(|w| !matches!(w, Content::Builtin(App::CALENDAR | App::FILES)))
         .count();
     html! {nav style=(format!("height:{}px;margin-bottom:{}px",area.dock_height,area.dock_bottom)) .multiple[additional>1].crowded[additional>2] aria-label="Dock"{
         button.ask data-action="ask" {(icons::mark()) "Ask Folio" (dark("down"))}
         i.divider{}
         div.tasks.with-guest[additional>0]{
-            @for (cmd,label,glyph,selected) in [
-                ("show:files","Files","files",active==Some(Content::Builtin(App::Files))),
-                ("split","Tile windows","split",false),
-                ("show:calendar","Calendar","calendar",active==Some(Content::Builtin(App::Calendar)))]{
-                button.task.selected[selected] aria-label=(label) data-action=(cmd) {(dark(glyph))}
+            @for (index,(desc,_)) in crate::applications::APPS.iter().enumerate(){
+                @if index==1{button.task aria-label="Tile windows" data-action="split"{(dark("split"))}}
+                @let app=App::Builtin(folio_app::InstanceId::primary(desc.id));
+                button.task.selected[active==Some(Content::Builtin(app))] aria-label=(desc.title) data-action=(format!("show:{}",app.key())) {(dark(desc.icon))}
             }
-            @for &app in s.browsers.keys().filter(|app|matches!(app,App::FilesWindow(_))) {
+            @for &app in s.browsers.keys().filter(|app|app.extra_slot().is_some()) {
                 button.task.selected[active==Some(Content::Builtin(app))] data-action=(format!("show:{}",app.key())) aria-label=(app.key()) title=(app.key()){(dark("files"))}
             }
             @for app in s.windows.recent().filter_map(|w|if let Content::Tool(app)=w{Some(app)}else{None}) {
@@ -339,7 +332,7 @@ fn nav(cmd: &str, title: &str, glyph: &str, active: bool) -> Markup {
     html! {button.nav.selected[active] aria-pressed=(active.to_string()) data-action=(cmd){(icon(glyph)) span{(title)}}}
 }
 fn header(s: &Desktop, app: App, title: &str, maximized: bool) -> Markup {
-    let cal = app == App::Calendar;
+    let cal = app == App::CALENDAR;
     let c = &s.calendar;
     let query = if cal {
         &c.query
@@ -379,7 +372,7 @@ fn header(s: &Desktop, app: App, title: &str, maximized: bool) -> Markup {
 }
 
 fn app_view(s: &Desktop, app: App) -> AppView {
-    let cal = app == App::Calendar;
+    let cal = app == App::CALENDAR;
     let c = &s.calendar;
     let query = if cal {
         &c.query

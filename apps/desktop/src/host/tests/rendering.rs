@@ -35,11 +35,11 @@ impl Client {
 #[test]
 fn background_update_preserves_selection_and_scroll() {
     let mut c = client(Mode::Both, 1600, 620);
-    c.state.browsers.get_mut(&App::Files).unwrap().files.view = folio_files::model::View::List;
+    c.state.browsers.get_mut(&App::FILES).unwrap().files.view = folio_files::model::View::List;
     c.state
-        .install(App::Files, crate::state::SEARCH.into())
+        .install(App::FILES, crate::state::SEARCH.into())
         .unwrap();
-    c.state.windows.activate(Content::Builtin(App::Files));
+    c.state.windows.activate(Content::Builtin(App::FILES));
     c.update();
     c.dom.resolve_at_time_origin();
     c.click("#files-query");
@@ -66,7 +66,7 @@ fn background_update_preserves_selection_and_scroll() {
     assert!(!c.update());
     c.send(UiEventData::Paste("tal".into()));
     assert_eq!(
-        c.state.layer(App::Files).unwrap().draft.as_deref(),
+        c.state.layer(App::FILES).unwrap().draft.as_deref(),
         Some("Coastal")
     );
 }
@@ -95,7 +95,7 @@ fn assistant_panel_edits_leave_app_and_unchanged_form_mounted() {
     let mut c = client(Mode::Files, 1280, 800);
     let browser = c.node(".browser");
     c.state
-        .install(App::Files, crate::state::SEARCH.into())
+        .install(App::FILES, crate::state::SEARCH.into())
         .unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
@@ -106,7 +106,7 @@ fn assistant_panel_edits_leave_app_and_unchanged_form_mounted() {
     let field = c.node("#files-query");
     c.state
         .install(
-            App::Files,
+            App::FILES,
             crate::state::SEARCH
                 .replace("<form", "<p>Search here</p><form")
                 .replace("Matches", "Results"),
@@ -131,16 +131,16 @@ fn arriving_thumbnails_keep_list_offset_and_unrelated_rows() {
         false,
     )
     .unwrap();
-    state.browsers.get_mut(&App::Files).unwrap().files.view = folio_files::model::View::List;
+    state.browsers.get_mut(&App::FILES).unwrap().files.view = folio_files::model::View::List;
     let (tx, rx) = std::sync::mpsc::channel();
-    state.browsers.get_mut(&App::Files).unwrap().previews.start(
+    state.browsers.get_mut(&App::FILES).unwrap().previews.start(
         Source::Demo,
         Box::new(move || {
             let _ = tx.send(());
         }),
     );
     let count = state
-        .browser(App::Files)
+        .browser(App::FILES)
         .files
         .entries()
         .iter()
@@ -176,7 +176,7 @@ fn close_and_reopen_in_one_update_does_not_reuse_a_window() {
     let mut c = client(Mode::Both, 1600, 880);
     c.state
         .install(
-            App::Calendar,
+            App::CALENDAR,
             crate::state::SEARCH.replace("entries", "events"),
         )
         .unwrap();
@@ -189,8 +189,8 @@ fn close_and_reopen_in_one_update_does_not_reuse_a_window() {
     );
     let files = c.node("#window-files");
     let calendar = c.node("#window-calendar");
-    c.state.windows.close(Content::Builtin(App::Calendar));
-    c.state.windows.activate(Content::Builtin(App::Calendar));
+    c.state.windows.close(Content::Builtin(App::CALENDAR));
+    c.state.windows.activate(Content::Builtin(App::CALENDAR));
     c.update();
     c.dom.resolve_at_time_origin();
     assert!(c.dom.get_node(calendar).is_none());
@@ -211,19 +211,19 @@ fn close_and_reopen_in_one_update_does_not_reuse_a_window() {
 fn incremental_panel_and_layout_changes_match_a_fresh_render() {
     let mut c = client(Mode::Both, 1440, 800);
     c.state
-        .install(App::Files, crate::state::SEARCH.into())
+        .install(App::FILES, crate::state::SEARCH.into())
         .unwrap();
     c.update();
-    c.state.windows.toggle_zoom(Content::Builtin(App::Files));
-    c.state.command(App::Files, "filter", "Fern").unwrap();
+    c.state.windows.toggle_zoom(Content::Builtin(App::FILES));
+    c.state.command(App::FILES, "filter", "Fern").unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
-    c.state.windows.toggle_zoom(Content::Builtin(App::Files));
-    c.state.command(App::Files, "clear", "").unwrap();
+    c.state.windows.toggle_zoom(Content::Builtin(App::FILES));
+    c.state.command(App::FILES, "clear", "").unwrap();
     c.state
-        .install(App::Files, crate::state::IMAGES.into())
+        .install(App::FILES, crate::state::IMAGES.into())
         .unwrap();
-    c.state.install(App::Calendar, FOCUS.into()).unwrap();
+    c.state.install(App::CALENDAR, FOCUS.into()).unwrap();
     c.update();
     let pixels = render(&mut c.dom, 1440, 800);
     let mut fresh = parse(&view::page(&c.state), 1440, 800);
@@ -237,9 +237,9 @@ fn incremental_panel_and_layout_changes_match_a_fresh_render() {
 fn two_files_windows_keep_drafts_and_selection_independent() {
     let mut c = client(Mode::Files, 1800, 820);
     c.click("[data-action=new-files]");
-    let other = App::FilesWindow(2);
+    let other = App::files(2);
     assert_eq!(c.state.context, other);
-    for app in [App::Files, other] {
+    for app in [App::FILES, other] {
         c.state.install(app, crate::state::SEARCH.into()).unwrap();
     }
     c.update();
@@ -249,7 +249,7 @@ fn two_files_windows_keep_drafts_and_selection_independent() {
     c.click("#files-query");
     c.send(UiEventData::Paste("Fern".into()));
     c.click("#window-files [data-action=filter]");
-    assert_eq!(c.state.browser(App::Files).files.query(), "Fern");
+    assert_eq!(c.state.browser(App::FILES).files.query(), "Fern");
     assert_eq!(c.state.browser(other).files.query(), "");
     assert_eq!(
         c.state.layer(other).unwrap().draft.as_deref(),
@@ -257,7 +257,7 @@ fn two_files_windows_keep_drafts_and_selection_independent() {
     );
     c.click("#window-files-2 [data-action=close]");
     assert!(c.state.layer(other).is_none());
-    assert_eq!(c.state.browser(App::Files).files.query(), "Fern");
+    assert_eq!(c.state.browser(App::FILES).files.query(), "Fern");
 }
 
 #[test]
@@ -265,7 +265,7 @@ fn number_controls_rebind_lists_and_duplicate_outputs() {
     let mut c = client(Mode::Files, 1280, 800);
     c.state
         .install(
-            App::Files,
+            App::FILES,
             include_str!("../../../../../examples/collection.html").into(),
         )
         .unwrap();
@@ -283,7 +283,7 @@ fn number_controls_rebind_lists_and_duplicate_outputs() {
     assert!(c.dom.query_selector(".panel p").unwrap().is_none());
     c.state
         .install(
-            App::Files,
+            App::FILES,
             include_str!("../../../../../examples/collection.html").replace(
                 "</aside>",
                 "<output data-calc='limit'>A</output><output data-calc='limit'>A</output></aside>",
@@ -294,7 +294,7 @@ fn number_controls_rebind_lists_and_duplicate_outputs() {
     c.dom.resolve_at_time_origin();
     c.click("[data-action='decrease:limit']");
     assert_eq!(
-        c.state.layer(App::Files).unwrap().values.get("limit"),
+        c.state.layer(App::FILES).unwrap().values.get("limit"),
         Some(3)
     );
     assert_eq!(c.dom.get_node(c.node(".panel")).unwrap().children.len(), 6);
@@ -304,7 +304,7 @@ fn number_controls_rebind_lists_and_duplicate_outputs() {
 fn rename_preview_retains_editor_then_reviews_and_undoes() {
     let mut c = client(Mode::Files, 1280, 880);
     c.state
-        .install(App::Files, crate::state::RENAME.into())
+        .install(App::FILES, crate::state::RENAME.into())
         .unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
@@ -315,8 +315,8 @@ fn rename_preview_retains_editor_then_reviews_and_undoes() {
     assert_eq!(c.dom.get_focussed_node_id(), Some(field));
     c.click(".name-row");
     c.click("[data-action='increase:start']");
-    let b = &c.state.browser(App::Files).files;
-    let preview = c.state.layer(App::Files).unwrap().plan_names(b).unwrap();
+    let b = &c.state.browser(App::FILES).files;
+    let preview = c.state.layer(App::FILES).unwrap().plan_names(b).unwrap();
     assert_eq!(preview.changes(), 3);
     let second = &preview.rows()[1];
     assert!(second.to.as_ref().unwrap().ends_with("-002.jpg"));
@@ -327,12 +327,12 @@ fn rename_preview_retains_editor_then_reviews_and_undoes() {
     c.click("[data-action=review-names]");
     c.click("[data-action=apply-names]");
     assert_eq!(
-        &c.state.browser(App::Files).files.entries()[second.id.index].name,
+        &c.state.browser(App::FILES).files.entries()[second.id.index].name,
         second.to.as_ref().unwrap()
     );
     c.click("[data-action=undo-names]");
     assert_eq!(
-        c.state.browser(App::Files).files.entries()[second.id.index].name,
+        c.state.browser(App::FILES).files.entries()[second.id.index].name,
         second.from
     );
 }
@@ -349,10 +349,10 @@ fn real_root_can_review_but_cannot_apply_names() -> Result<()> {
         None,
         false,
     )?;
-    d.install(App::Files, crate::state::RENAME.into())?;
-    d.command(App::Files, "review-names", "")?;
+    d.install(App::FILES, crate::state::RENAME.into())?;
+    d.command(App::FILES, "review-names", "")?;
     assert!(!crate::view::page(&d).contains("apply-names"));
-    assert!(d.command(App::Files, "apply-names", "").is_err());
+    assert!(d.command(App::FILES, "apply-names", "").is_err());
     assert_eq!(std::fs::read(&file)?, b"no writes");
     assert_eq!(std::fs::read_dir(temp.path())?.count(), 1);
     Ok(())
