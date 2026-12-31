@@ -404,7 +404,11 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
             div.heading{
                 strong{
                     @match dialog{
-                        Dialog::PanelReview(review)=>{(if matches!(review.change, PanelChange::Dismiss(_)){"Close this panel?"}else{"Replace this panel?"})}
+                        Dialog::PanelReview(review)=>@match review.change {
+                            PanelChange::CloseWindow(_)=>{"Close " (builtin_label(s.context)) "?"}
+                            PanelChange::Dismiss(_)=>{"Close this panel?"}
+                            _=>{"Replace this panel?"}
+                        }
                         Dialog::Waiting(..)=>{"App controls"}
                         Dialog::Proposal(p)=>{(match p.change.mode{ChangeMode::Undo=>"Review undo",ChangeMode::Action(_)=>"Review action",ChangeMode::Edit=>"Review changes"})}
                         Dialog::Property{label,..}=>{(label)}
@@ -427,6 +431,10 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     @match &review.change {
                         PanelChange::Inspect(_)=>p{"Folio will read the app’s current controls and replace this panel. This won’t change the app."}
                         PanelChange::Dismiss(_)=>p{"Closing the panel will discard the changes below."}
+                        PanelChange::CloseWindow(_)=>p{
+                            @if s.layer(s.context).is_some() {"This will close the window and its panel."}
+                            @else {"This will close the window."}
+                        }
                         PanelChange::Preset(change)=>@if let Some(panel)=&change.panel {
                             p{"Switch to " strong{(panel.title)} "?"}
                         }
@@ -435,9 +443,14 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         small{"Folio will give up access to the inspected controls. No changes will be sent to the app."}
                     }
                     div.scroll-region{(preview::drafts(review.change.drafts()))}
+                    @let (keep, confirm) = match review.change {
+                        PanelChange::CloseWindow(_) => ("Keep window", "Close window"),
+                        PanelChange::Dismiss(_) => ("Keep panel", "Close panel"),
+                        _ => ("Keep panel", "Replace panel"),
+                    };
                     div.actions.replace-actions{
-                        button data-action="cancel"{"Keep panel"}
-                        button.danger data-action="confirm-panel"{(if matches!(review.change, PanelChange::Dismiss(_)){"Close panel"}else{"Replace panel"})}
+                        button data-action="cancel"{(keep)}
+                        button.danger data-action="confirm-panel"{(confirm)}
                     }
                 }
                 Dialog::Waiting(_,job)=>p{(match job{

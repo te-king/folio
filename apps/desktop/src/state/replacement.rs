@@ -7,6 +7,8 @@ use folio_html::{Block, Values};
 #[derive(Clone, Copy)]
 pub(super) struct ReviewTarget {
     pub(super) owner: App,
+    // A Files slot may be reused. Approval belongs to the original window.
+    window: Option<folio_shell::WindowId>,
     pub(super) inspection: Option<u64>,
 }
 
@@ -14,6 +16,7 @@ impl ReviewTarget {
     pub(super) fn capture(desktop: &Desktop, owner: App) -> Result<Self> {
         Ok(Self {
             owner,
+            window: desktop.windows.lookup(owner.owner()),
             inspection: desktop.current_inspection(owner)?,
         })
     }
@@ -22,6 +25,7 @@ impl ReviewTarget {
         ensure!(
             self.owner == app
                 && desktop.context == app
+                && self.window == desktop.windows.lookup(app.owner())
                 && self.inspection == desktop.current_inspection(app)?,
             "The app changed. Try again"
         );
@@ -41,16 +45,25 @@ pub struct Replacement {
 pub enum PanelChange {
     Inspect(DraftChanges),
     Dismiss(DraftChanges),
+    CloseWindow(DraftChanges),
     Preset(Replacement),
 }
 
 impl PanelChange {
     pub fn drafts(&self) -> &DraftChanges {
         match self {
-            Self::Inspect(drafts) | Self::Dismiss(drafts) => drafts,
+            Self::Inspect(drafts) | Self::Dismiss(drafts) | Self::CloseWindow(drafts) => drafts,
             Self::Preset(change) => &change.drafts,
         }
     }
+}
+
+/// A user command may need to focus the published panel. Startup and
+/// background installs leave that decision to their caller.
+pub(crate) enum PanelOutcome {
+    Pending,
+    Updated,
+    WindowClosed,
 }
 
 pub struct PanelReview {
@@ -203,7 +216,7 @@ impl Desktop {
         self.plan_replacement(app, source, panel, self.layer(app))
     }
 
-    pub fn install(&mut self, app: App, source: String) -> Result<()> {
+    pub fn install(&mut self, app: App, source: String) -> Result<PanelOutcome> {
         self.ensure_instance(app)?;
         let Some(panel) = folio_html::parse(app.capabilities(), &source)? else {
             return self.dismiss(app);
@@ -214,12 +227,16 @@ impl Desktop {
         self.request_panel_change(app, PanelChange::Preset(change))
     }
 
-    pub(super) fn dismiss(&mut self, app: App) -> Result<()> {
+    pub(super) fn dismiss(&mut self, app: App) -> Result<PanelOutcome> {
         let drafts = self.draft_changes(app, None);
         self.request_panel_change(app, PanelChange::Dismiss(drafts))
     }
 
-    pub(super) fn request_panel_change(&mut self, app: App, change: PanelChange) -> Result<()> {
+    pub(super) fn request_panel_change(
+        &mut self,
+        app: App,
+        change: PanelChange,
+    ) -> Result<PanelOutcome> {
         if !change.drafts().has_loss() {
             return self.apply_panel_change(app, change);
         }
@@ -228,10 +245,10 @@ impl Desktop {
         self.cancel_generation();
         self.context = app;
         self.dialog = Some(Dialog::PanelReview(PanelReview { target, change }));
-        Ok(())
+        Ok(PanelOutcome::Pending)
     }
 
-    pub(super) fn confirm_panel(&mut self, app: App) -> Result<()> {
+    pub(super) fn confirm_panel(&mut self, app: App) -> Result<PanelOutcome> {
         let Some(Dialog::PanelReview(review)) = self.dialog.take() else {
             bail!("Review the panel change first")
         };
@@ -239,24 +256,31 @@ impl Desktop {
         self.apply_panel_change(app, review.change)
     }
 
-    fn apply_panel_change(&mut self, app: App, change: PanelChange) -> Result<()> {
+    fn apply_panel_change(&mut self, app: App, change: PanelChange) -> Result<PanelOutcome> {
         match change {
-            PanelChange::Inspect(_) => self.send_inspection(app)?,
-            PanelChange::Dismiss(_) => {
-                self.discard(app);
-                self.cancel();
+            PanelChange::Inspect(_) => {
+                self.send_inspection(app)?;
+                return Ok(PanelOutcome::Pending);
             }
+            PanelChange::CloseWindow(_) => {
+                self.close_builtin(app);
+                return Ok(PanelOutcome::WindowClosed);
+            }
+            PanelChange::Dismiss(_) => self.dismiss_panel(app),
             PanelChange::Preset(change) => self.publish(app, change, None),
         }
-        Ok(())
+        Ok(PanelOutcome::Updated)
+    }
+
+    fn dismiss_panel(&mut self, app: App) {
+        self.discard(app);
+        self.cancel();
     }
 
     pub(super) fn publish(&mut self, app: App, change: Replacement, inspection: Option<Binding>) {
         let keeps_access = change.keeps_access();
         let Some(panel) = change.panel else {
-            self.discard(app);
-            self.cancel();
-            return;
+            return self.dismiss_panel(app);
         };
         let previous = self.layers.remove(&app);
         let mut presentation = previous

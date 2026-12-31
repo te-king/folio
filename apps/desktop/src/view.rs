@@ -160,11 +160,7 @@ impl Window {
                 }
             }
             Content::Builtin(app) => {
-                let title = match app {
-                    App::Calendar => "Calendar",
-                    App::Guest(_) | App::Local => unreachable!("not built in"),
-                    App::Files | App::FilesWindow(_) => "Files",
-                };
+                let title = builtin_title(app);
                 Self {
                     frame,
                     title: title.into(),
@@ -246,6 +242,18 @@ fn guest_icon(title: &str) -> &'static str {
         _ => "application",
     }
 }
+fn builtin_title(app: App) -> &'static str {
+    match app {
+        App::Calendar => "Calendar",
+        App::Files | App::FilesWindow(_) => "Files",
+        App::Guest(_) | App::Local => unreachable!("not built in"),
+    }
+}
+
+fn builtin_label(app: App) -> Markup {
+    html! { (builtin_title(app)) @if let App::FilesWindow(n) = app { " · " (n) } }
+}
+
 pub fn switcher(state: &Desktop, windows: &[WindowId], selected: usize) -> String {
     let workspace = &state.windows;
     let start = selected
@@ -259,15 +267,12 @@ pub fn switcher(state: &Desktop, windows: &[WindowId], selected: usize) -> Strin
                     @let window = workspace.content(key);
                     @let (label,glyph)=match window {
                         Content::Tool(app)=>(state.layer(app).map_or("Folio panel",|l|l.panel.title.as_str()),"spark"),
-                        Content::Builtin(App::Guest(_)|App::Local)=>unreachable!(),
-                        Content::Builtin(App::Calendar)=>("Calendar","calendar"),
-                        Content::Builtin(App::Files|App::FilesWindow(_))=>("Files","files"),
+                        Content::Builtin(app)=>(builtin_title(app),name(app)),
                         Content::Native(id)=>{let title=workspace.names[&id].as_str();(title,guest_icon(title))}
                     };
                     button.choice.selected[i==selected] role="option" aria-selected=((i==selected).to_string()) data-switch=(i) {
                         (dark(glyph)) span{
-                            (label)
-                            @if let Content::Builtin(App::FilesWindow(n))=window {" · "(n)}
+                            @if let Content::Builtin(app)=window {(builtin_label(app))} @else {(label)}
                             @if let Content::Native(id)=window
                                 && workspace.names.values().filter(|t|t.as_str()==label).count()>1 {
                                 " · "(workspace.names.range(..=id).filter(|(_,t)|t.as_str()==label).count())
@@ -304,7 +309,7 @@ fn dock(s: &Desktop) -> Markup {
     let additional = s
         .windows
         .recent()
-        .filter(|w| !matches!(w, Content::Builtin(App::Calendar | App::Files)))
+        .filter(|w| !matches!(w, Content::Builtin(app) if app.has_launcher()))
         .count();
     html! {nav style=(format!("height:{}px;margin-bottom:{}px",area.dock_height,area.dock_bottom)) .multiple[additional>1].crowded[additional>2] aria-label="Dock"{
         button.ask data-action="ask" {(icons::mark()) "Ask Folio" (dark("down"))}

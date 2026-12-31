@@ -59,6 +59,18 @@ impl WindowBindings {
         self.contents[&id]
     }
 
+    /// Asynchronous callbacks can outlive a window and its reusable app slot.
+    pub fn builtin(&self, id: WindowId) -> Option<App> {
+        match self.contents.get(&id)? {
+            Builtin(app) => Some(*app),
+            _ => None,
+        }
+    }
+
+    pub fn recent_builtin(&self) -> Option<App> {
+        self.shell.recent().find_map(|id| self.builtin(id))
+    }
+
     pub fn lookup(&self, window: Content) -> Option<WindowId> {
         self.contents
             .iter()
@@ -168,7 +180,7 @@ impl WindowBindings {
 
     pub fn close(&mut self, window: Content) {
         if let Builtin(app) = window
-            && !matches!(app, App::FilesWindow(_))
+            && app.has_launcher()
             && !self.closed_builtins.contains(&app)
         {
             self.closed_builtins.push(app);

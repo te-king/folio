@@ -21,7 +21,9 @@ For a follow-up such as “Keep the highlights and hide the list”, return the 
 </aside>
 ```
 
-Return `<aside hidden></aside>` to dismiss the panel or `REFUSE` for an unsupported request. A refusal has no effect. Model proposals always need confirmation. A startup `--panel` opens directly. Switching built-in presets or closing a panel asks for confirmation when it would discard edits, reset a value, clear photo exclusions or remove app undo.
+Return `<aside hidden></aside>` to dismiss the panel or `REFUSE` for an unsupported request. A refusal has no effect. Model proposals always need confirmation. A startup `--panel` opens directly. Switching built-in presets, dismissing a panel or closing its Files or Calendar window asks for confirmation when it would discard edits, reset a value, clear photo exclusions or remove app undo.
+
+The panel close button leaves its owner open. The window close button also closes the panel in any placement. Choose **Keep window** to cancel. In the Files demo, undo for a photo rename belongs to the browser. You can dismiss the panel and reopen **Number photos** to undo a rename in the same listing. Closing that Files window also drops the undo option.
 
 ## Review a suggestion
 

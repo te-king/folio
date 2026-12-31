@@ -92,7 +92,10 @@ impl Action {
             ["guest-hide", k] => GuestHide(guest(k)?),
             ["show", k] => Show(
                 App::from_key(k)
-                    .filter(|a| matches!(a.owner(), Content::Builtin(_)))
+                    .filter(|a| {
+                        matches!(a.owner(), Content::Builtin(_))
+                            && (a.has_launcher() || windows.lookup(a.owner()).is_some())
+                    })
                     .context("Unknown window")?,
             ),
             ["cancel"] => Cancel,

@@ -264,8 +264,27 @@ fn two_files_windows_keep_drafts_and_selection_independent() {
         c.state.layer(other).unwrap().draft.as_deref(),
         Some("Coast")
     );
+    let field = c.node("#files-2-query");
     c.click("#window-files-2 [data-action=close]");
+    let text = c.dom.get_node(c.node(".modal")).unwrap().text_content();
+    assert!(
+        text.contains("Files · 2") && text.contains("query"),
+        "{text}"
+    );
+    assert!(!text.contains("Coast") && !text.contains("Fern"));
+    c.enter();
+    assert!(c.state.dialog.is_none());
+    assert_eq!(c.state.windows.active(), Some(App::Files.owner()));
+    assert_eq!(c.node("#files-2-query"), field);
+    assert_eq!(
+        c.state.layer(other).unwrap().draft.as_deref(),
+        Some("Coast")
+    );
+    c.click("#window-files-2 [data-action=close]");
+    c.click(".replace-actions [data-action=confirm-panel]");
     assert!(c.state.layer(other).is_none());
+    assert!(c.state.windows.lookup(other.owner()).is_none());
+    assert!(!c.state.browsers.contains_key(&other));
     assert_eq!(c.state.browser(App::Files).files.query(), "Fern");
 }
 

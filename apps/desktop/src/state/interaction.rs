@@ -168,7 +168,7 @@ impl Desktop {
         Ok(PanelChange::Inspect(self.draft_changes(app, None)))
     }
 
-    pub fn inspect(&mut self, app: App) -> Result<()> {
+    pub fn inspect(&mut self, app: App) -> Result<PanelOutcome> {
         let change = self.inspection_change(app)?;
         self.request_panel_change(app, change)
     }

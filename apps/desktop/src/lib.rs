@@ -20,6 +20,12 @@ pub(crate) enum App {
 }
 const MAX_FILES_WINDOWS: u8 = 8;
 impl App {
+    /// A launcher can create a new window. Other dock entries identify
+    /// running instances and disappear with their windows.
+    fn has_launcher(self) -> bool {
+        matches!(self, Self::Calendar | Self::Files)
+    }
+
     fn owner(self) -> windows::Content {
         match self {
             Self::Guest(id) => windows::Content::Native(id),
@@ -69,6 +75,15 @@ pub enum Mode {
     Calendar,
     Files,
     Both,
+}
+
+impl Mode {
+    fn initial_app(self) -> App {
+        match self {
+            Self::Files => App::Files,
+            Self::Calendar | Self::Both => App::Calendar,
+        }
+    }
 }
 
 #[derive(Parser)]
@@ -183,14 +198,11 @@ pub fn run(default: Mode) -> Result<()> {
         None => Source::Demo,
     };
     let live = options.snapshot.is_none() && options.html.is_none();
-    let mut state = state::Desktop::new(mode, options.date, source, options.model, live)?;
-    state.registrations = registrations;
-    let panel = options.panel.is_some();
-    state.default_presentation = options.panel_placement;
-    state.anchor = options.anchor;
+    let mut context = mode.initial_app();
+    let mut windows = windows::WindowBindings::new(mode, context);
     if standalone {
-        state.windows.launch([], false);
-        state.context = App::Local;
+        windows.launch([], false);
+        context = App::Local;
     }
     if embedding {
         let titles = clients.iter().map(|args| {
@@ -210,10 +222,10 @@ pub fn run(default: Mode) -> Result<()> {
                 .collect::<Vec<_>>()
                 .join(" ")
         });
-        state.windows.launch(titles, include_app);
+        windows.launch(titles, include_app);
     }
     let area = windows::Area::new(w as i32, h as i32);
-    state.windows.shell.resize(area);
+    windows.shell.resize(area);
     let mut layout = if standalone {
         None
     } else if let Some(path) = options.layout {
@@ -238,37 +250,41 @@ pub fn run(default: Mode) -> Result<()> {
         None
     };
     if options.cascade {
-        state.windows.shell.float(&[]);
+        windows.shell.float(&[]);
     } else if let Some(layout) = &mut layout {
-        layout.restore(&mut state.windows, area);
+        layout.restore(&mut windows, area);
         if let Some(requested) = options.app {
-            state.windows.request_builtins(requested);
+            windows.request_builtins(requested);
         } else if !embedding && default != Mode::Both {
-            state.windows.request_builtins(default);
+            windows.request_builtins(default);
         }
-        if !panel
-            && let Some(app) = state.windows.recent().find_map(|w| match w {
-                windows::Content::Builtin(app) => Some(app),
-                _ => None,
-            })
+        if options.panel.is_none()
+            && let Some(app) = windows.recent_builtin()
         {
-            state.context = app;
+            context = app;
         }
     }
-    state.restore_instances()?;
+    if options.panel.is_some() && !standalone {
+        if guest_target {
+            context = App::Guest(folio_wayland::WindowId::first(0));
+        }
+        windows.activate(context.owner());
+    }
+
+    // Start app controllers only after launch options and the saved layout
+    // have determined which windows actually exist.
+    let mut state =
+        state::Desktop::from_windows(windows, context, options.date, source, options.model, live)?;
+    state.registrations = registrations;
+    state.default_presentation = options.panel_placement;
+    state.anchor = options.anchor;
     if let Some(path) = options.panel {
         use std::io::Read;
         let mut src = String::new();
         fs::File::open(path)?
             .take((folio_html::MAX_HTML + 1) as u64)
             .read_to_string(&mut src)?;
-        if guest_target {
-            state.context = App::Guest(folio_wayland::WindowId::first(0));
-        }
-        if !standalone {
-            state.windows.activate(state.context.owner());
-        }
-        state.install(state.context, src)?;
+        state.install(context, src)?;
     }
 
     if live {

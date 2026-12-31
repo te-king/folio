@@ -49,6 +49,8 @@ In Files, change the prefix, increment the starting number or toggle a row to ex
 
 Use the panel heading to float it over the content, change corners, detach it into a separate window or close it. A detached tool has its own dock icon and window controls. The split icon returns it to its owner. Press Escape while the popup has focus to dismiss it.
 
+Closing a Files or Calendar window also closes its panel, even when detached. Try typing in **Quick search** without submitting, then close the Files window. Folio lists the edits you would lose. **Keep window** or Escape leaves the editor intact. **Close window** closes just that window and its panel. Closing a window with no pending losses is immediate.
+
 By default, **Ask Folio** offers local calculators over a native window. Clicking the client returns keyboard control to it. These panels can calculate from entered values. They have no access to native document contents or editing commands. The print example estimates a price and never submits a print job.
 
 See the [phone layout](previews/rename-mobile.png), [standalone forecast](previews/standalone.png) and [HTML contract](docs/HTML.md).
@@ -70,7 +72,7 @@ cargo run --locked -p folio-desktop -- --plugin 1=app --inspect 1 --embed ./plug
 
 Try [live updates](docs/Interactions.md#live-updates) by clicking inside Print Studio. With the app API, press **Alt+C** to toggle Cover. With the accessibility adapter, press **Alt+O** to focus Copies and use the left and right arrows. The panel follows changes while Print Studio keeps keyboard focus. A native change closes stale reviews. If a live update clears edits or undo, the affected panel explains what changed.
 
-Folio asks before closing a panel, switching presets or refreshing app controls if you would lose edits, photo exclusions or undo. Choose **Keep panel** to preserve the draft and live subscription. Clean panels close immediately. Model suggestions still need approval.
+Folio asks before closing a panel, switching presets or refreshing app controls if you would lose edits, photo exclusions or app undo. Choose **Keep panel** to preserve the draft and live subscription. Clean panels close immediately. Model suggestions still need approval.
 
 In Print Studio, try **Create proof** after changing Copies to 13. Review the exact settings and choose **Run in app**. The app records an in-memory proof without sending a print job or updating its settings. [See the typed popup](previews/print-interaction.png) and [review dialog](previews/proof-review.png).
 

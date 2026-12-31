@@ -1,4 +1,4 @@
-use super::{App, Dialog, Message, actions::FilesAction as F};
+use super::{App, Desktop, Dialog, Message, actions::FilesAction as F};
 use anyhow::{Context, Result};
 use folio_files::{
     model::{Browser, Location, Place, Travel, View as FileView},
@@ -6,23 +6,63 @@ use folio_files::{
     reads::{Data, Read, Reads},
     storage::{Kind, Source},
 };
+use folio_shell::WindowId;
 use futures_util::task::AtomicWaker;
 use std::sync::{Arc, mpsc};
+
+pub enum Update {
+    Disk(folio_files::reads::Completion),
+    Thumbnail,
+}
+
+impl Desktop {
+    /// All Files windows share only the configured source. A slot owns
+    /// workers and a listing for the lifetime of its shell window.
+    pub(super) fn attach_browsers(&mut self) -> Result<()> {
+        let missing = self
+            .windows
+            .shell
+            .recent()
+            .filter_map(|id| {
+                let app = self.windows.builtin(id)?;
+                (matches!(app, App::Files | App::FilesWindow(_))
+                    && !self.browsers.contains_key(&app))
+                .then_some((app, id))
+            })
+            .collect::<Vec<_>>();
+        for (app, id) in missing {
+            match FilesController::new(
+                self.files_source.clone(),
+                self.live,
+                id,
+                &self.tx,
+                &self.wake,
+            ) {
+                Ok(controller) => {
+                    self.browsers.insert(app, controller);
+                }
+                Err(error) => {
+                    self.windows.close(app.owner());
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+}
 
 pub struct FilesController {
     pub files: Browser,
     pub previews: Previews,
     pub reads: Reads,
     pub page: usize,
-    pub(super) incarnation: u64,
     pub text: Option<String>,
 }
 impl FilesController {
-    pub(super) fn new(
+    fn new(
         source: Source,
         live: bool,
-        app: App,
-        incarnation: u64,
+        window: WindowId,
         tx: &mpsc::Sender<Message>,
         wake: &Arc<AtomicWaker>,
     ) -> Result<Self> {
@@ -34,7 +74,9 @@ impl FilesController {
             reads.start(
                 source.clone(),
                 Box::new(move |result| {
-                    let sent = sender.send(Message::Disk(app, incarnation, result)).is_ok();
+                    let sent = sender
+                        .send(Message::Files(window, Update::Disk(result)))
+                        .is_ok();
                     w.wake();
                     sent
                 }),
@@ -44,7 +86,7 @@ impl FilesController {
             previews.start(
                 source.clone(),
                 Box::new(move || {
-                    let _ = sender.send(Message::Thumbnail);
+                    let _ = sender.send(Message::Files(window, Update::Thumbnail));
                     w.wake()
                 }),
             );
@@ -58,7 +100,6 @@ impl FilesController {
             previews,
             reads,
             page: 0,
-            incarnation,
             text: None,
         };
         if disk {
@@ -88,7 +129,17 @@ impl FilesController {
         }
         Ok(())
     }
-    pub(super) fn apply_read(&mut self, data: Data) -> Result<()> {
+    pub(super) fn receive(&mut self, update: Update) -> Result<bool> {
+        if let Update::Disk(completion) = update {
+            let Some(data) = self.reads.complete(completion)? else {
+                return Ok(false);
+            };
+            self.apply_read(data)?;
+        }
+        Ok(true)
+    }
+
+    fn apply_read(&mut self, data: Data) -> Result<()> {
         match data {
             Data::Folder(nav, entries) => {
                 if self.files.publish(nav, entries?) {
@@ -213,7 +264,31 @@ impl FilesController {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Mode, state::Desktop};
+    use crate::Mode;
+    #[test]
+    fn only_open_files_windows_own_browsers() -> Result<()> {
+        let date = "2026-05-13".parse()?;
+        let mut d = Desktop::new(Mode::Calendar, date, Source::Demo, None, false)?;
+        assert!(d.browsers.is_empty());
+        d.command(App::Calendar, "split", "")?;
+        assert!(d.browsers.contains_key(&App::Files));
+        d.command(App::Files, "new-files", "")?;
+        let second = App::FilesWindow(2);
+        d.command(second, "parent", "")?;
+        let location = d.browser(second).files.location.clone();
+        d.command(App::Files, "close", "")?;
+        assert_eq!(d.browsers.keys().copied().collect::<Vec<_>>(), [second]);
+        assert!(d.command(App::Files, "list", "").is_err());
+        d.command(second, "new-files", "")?;
+        assert!(d.browsers.contains_key(&App::FilesWindow(3)));
+        d.command(second, "show:files", "")?;
+        assert_eq!(d.browser(second).files.location, location);
+        d.command(second, "close", "")?;
+        assert!(d.command(App::Files, "show:files-2", "").is_err());
+        assert!(d.windows.lookup(second.owner()).is_none());
+        Ok(())
+    }
+
     #[test]
     fn reopened_slot_ignores_the_previous_read() -> Result<()> {
         let root = tempfile::tempdir()?;
@@ -226,13 +301,19 @@ mod tests {
         )?;
         let stale = desktop.rx.recv_timeout(std::time::Duration::from_secs(5))?;
         std::fs::write(root.path().join("new.txt"), "new")?;
+        let old = desktop.windows.lookup(App::Files.owner()).unwrap();
         desktop.command(App::Files, "close", "")?;
+        assert!(desktop.browsers.is_empty());
+        assert!(!desktop.receive(Message::Files(old, Update::Thumbnail))?);
+        std::fs::write(root.path().join("since-close.txt"), "newer")?;
         desktop.command(App::Calendar, "show:files", "")?;
-        desktop.receive(stale)?;
+        assert!(!desktop.receive(stale)?);
+        assert!(!desktop.receive(Message::Files(old, Update::Thumbnail))?);
         assert!(desktop.browser(App::Files).reads.busy());
         assert!(!desktop.browser(App::Files).files.loaded());
         let fresh = desktop.rx.recv_timeout(std::time::Duration::from_secs(5))?;
-        desktop.receive(fresh)?;
+        assert!(desktop.receive(fresh)?);
+        assert_eq!(desktop.browser(App::Files).files.entries().len(), 2);
         assert_eq!(
             desktop.browser(App::Files).files.entries()[0].name,
             "new.txt"

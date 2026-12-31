@@ -6,15 +6,17 @@ mod actions;
 mod calendar;
 mod files;
 mod generation;
+#[cfg(test)]
+use crate::Mode;
 use crate::{
-    App, Mode,
+    App,
     windows::{Content, WindowBindings},
 };
 use actions::Action;
 use anyhow::{Context, Result, bail, ensure};
 pub use files::FilesController;
 use folio_calendar::{Calendar, Date, EventId, Slot};
-use folio_files::{model::EntryId, reads, storage::Source};
+use folio_files::{model::EntryId, storage::Source};
 use std::collections::BTreeMap;
 
 pub fn file_feed(feed: folio_html::FileFeed) -> folio_files::model::Feed {
@@ -43,7 +45,7 @@ pub const SEARCH: &str = include_str!("../../../examples/search.html");
 
 mod replacement;
 pub use replacement::{DraftChanges, PanelChange};
-use replacement::{Replacement, ReviewTarget};
+use replacement::{PanelOutcome, Replacement, ReviewTarget};
 
 pub struct Layer {
     pub binding: Option<Binding>,
@@ -97,8 +99,7 @@ pub enum Dialog {
 }
 pub enum Message {
     Plugin(App, u64, Result<folio_interaction::Reply>),
-    Disk(App, u64, reads::Completion),
-    Thumbnail,
+    Files(folio_shell::WindowId, files::Update),
     Model(u64, App, Result<String>),
 }
 /// Only committed shell decisions need a persistence check.
@@ -118,7 +119,7 @@ pub struct Desktop {
     pub calendar: Calendar,
     pub browsers: BTreeMap<App, FilesController>,
     live: bool,
-    incarnation: u64,
+    files_source: Source,
     /// Target supplying assistant context, independent of keyboard ownership.
     pub context: App,
     layers: BTreeMap<App, Layer>,
@@ -132,6 +133,7 @@ pub struct Desktop {
     rx: mpsc::Receiver<Message>,
 }
 impl Desktop {
+    #[cfg(test)]
     pub fn new(
         mode: Mode,
         date: Date,
@@ -139,26 +141,39 @@ impl Desktop {
         model: Option<String>,
         live: bool,
     ) -> Result<Self> {
-        let active = if mode == Mode::Files {
-            App::Files
-        } else {
-            App::Calendar
-        };
+        let app = mode.initial_app();
+        Self::from_windows(
+            WindowBindings::new(mode, app),
+            app,
+            date,
+            source,
+            model,
+            live,
+        )
+    }
+
+    pub fn from_windows(
+        windows: WindowBindings,
+        context: App,
+        date: Date,
+        files_source: Source,
+        model: Option<String>,
+        live: bool,
+    ) -> Result<Self> {
         let (tx, rx) = mpsc::channel();
         let wake = Arc::new(AtomicWaker::new());
-        let files = FilesController::new(source, live, App::Files, 0, &tx, &wake)?;
-        let state = Self {
+        let mut state = Self {
             registrations: Default::default(),
             plugins: BTreeMap::new(),
-            windows: WindowBindings::new(mode, active),
+            windows,
             default_presentation: Presentation::Inline,
             anchor: Anchor::default(),
             popup_focus: None,
             calendar: Calendar::example(date),
-            browsers: BTreeMap::from([(App::Files, files)]),
+            browsers: BTreeMap::new(),
+            files_source,
             live,
-            incarnation: 0,
-            context: active,
+            context,
             layers: BTreeMap::new(),
             dialog: None,
             error: None,
@@ -169,35 +184,8 @@ impl Desktop {
             tx,
             rx,
         };
+        state.attach_browsers()?;
         Ok(state)
-    }
-    pub fn restore_instances(&mut self) -> Result<()> {
-        for app in self
-            .windows
-            .recent()
-            .filter_map(|c| match c {
-                Content::Builtin(a @ App::FilesWindow(_)) => Some(a),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-        {
-            self.open_browser(app)?;
-        }
-        Ok(())
-    }
-    fn open_browser(&mut self, app: App) -> Result<()> {
-        let source = self.browsers[&App::Files].files.source.clone();
-        self.incarnation += 1;
-        let controller = FilesController::new(
-            source,
-            self.live,
-            app,
-            self.incarnation,
-            &self.tx,
-            &self.wake,
-        )?;
-        self.browsers.insert(app, controller);
-        Ok(())
     }
     pub fn browser(&self, app: App) -> &FilesController {
         &self.browsers[&app]
@@ -265,16 +253,17 @@ impl Desktop {
     fn receive(&mut self, msg: Message) -> Result<bool> {
         match msg {
             Message::Plugin(app, id, result) => self.plugin_reply(app, id, result)?,
-            Message::Disk(app, incarnation, c) => {
-                if let Some(browser) = self.browsers.get_mut(&app)
-                    && browser.incarnation == incarnation
-                    && let Some(data) = browser.reads.complete(c)?
-                {
-                    browser.apply_read(data)?
-                }
+            Message::Files(window, update) => {
+                let Some(app) = self.windows.builtin(window) else {
+                    return Ok(false);
+                };
+                return self
+                    .browsers
+                    .get_mut(&app)
+                    .context("Missing browser")?
+                    .receive(update);
             }
             Message::Model(id, app, result) => return self.receive_model(id, app, result),
-            Message::Thumbnail => {}
         }
         Ok(true)
     }
@@ -299,7 +288,8 @@ impl Desktop {
             );
         }
         ensure!(
-            !matches!(app, App::FilesWindow(_)) || self.browsers.contains_key(&app),
+            !matches!(app, App::Files | App::FilesWindow(_))
+                || self.windows.lookup(app.owner()).is_some(),
             "This window is closed"
         );
         Ok(())
@@ -346,9 +336,31 @@ impl Desktop {
             return Ok(LayoutEffect::Unchanged);
         }
         self.error = None;
+        let outcome = match action {
+            A::Inspect => self.inspect(app)?,
+            A::Preset(src) => self.install(app, src.into())?,
+            A::Dismiss => self.dismiss(app)?,
+            A::Close => self.request_window_close(app)?,
+            A::ConfirmPanel => self.confirm_panel(app)?,
+            other => return self.dispatch_command(app, other, value, from_panel),
+        };
+        Ok(match outcome {
+            PanelOutcome::Pending => LayoutEffect::Unchanged,
+            PanelOutcome::Updated => self.activate_panel(app),
+            PanelOutcome::WindowClosed => LayoutEffect::Commit,
+        })
+    }
+
+    fn dispatch_command(
+        &mut self,
+        app: App,
+        action: Action,
+        value: &str,
+        from_panel: bool,
+    ) -> Result<LayoutEffect> {
+        use Action as A;
         let target = app.owner();
         match action {
-            A::Inspect => self.inspect(app)?,
             A::Preview(mode) => self.prepare_change(app, mode)?,
             A::EditProperty(name, edit) => self.edit_property(app, &name, edit)?,
             A::OpenProperty(name) => self.open_property(app, name)?,
@@ -386,12 +398,16 @@ impl Desktop {
                 return Ok(LayoutEffect::Unchanged);
             }
             A::Show(slot) => {
-                self.ensure_instance(slot)?;
-                self.context = slot;
+                let opening = self.windows.lookup(slot.owner()).is_none();
                 self.windows.show(slot.owner());
+                if opening {
+                    self.attach_browsers()?;
+                }
+                self.context = slot;
             }
             A::Tile => {
                 self.windows.tile(self.context);
+                self.attach_browsers()?;
                 return Ok(LayoutEffect::Reset);
             }
             A::Maximize => self.windows.toggle_zoom(target),
@@ -399,36 +415,11 @@ impl Desktop {
             A::NewFiles => {
                 let next = (2..=crate::MAX_FILES_WINDOWS)
                     .map(App::FilesWindow)
-                    .find(|slot| !self.browsers.contains_key(slot))
+                    .find(|slot| self.windows.lookup(slot.owner()).is_none())
                     .context("Close a Files window first")?;
-                self.open_browser(next)?;
                 self.windows.activate(Content::Builtin(next));
+                self.attach_browsers()?;
                 self.context = next;
-            }
-            A::Close => {
-                match app {
-                    App::FilesWindow(_) => {
-                        self.browsers.remove(&app);
-                    }
-                    App::Files => self.open_browser(app)?,
-                    App::Calendar => {}
-                    App::Guest(_) | App::Local => {
-                        bail!("Close native clients through their application")
-                    }
-                }
-                self.discard(app);
-                self.windows.close(target);
-                if self.context == app {
-                    self.cancel();
-                    self.context = self
-                        .windows
-                        .recent()
-                        .find_map(|w| match w {
-                            Content::Builtin(a) => Some(a),
-                            _ => None,
-                        })
-                        .unwrap_or(App::Calendar);
-                }
             }
             A::Ask => {
                 self.context = app;
@@ -450,11 +441,8 @@ impl Desktop {
                 return Ok(LayoutEffect::Unchanged);
             }
             action => {
-                let for_panel = from_panel
-                    || matches!(
-                        action,
-                        A::Preset(_) | A::ConfirmPanel | A::Accept | A::ApplyNames | A::UndoNames
-                    );
+                let for_panel =
+                    from_panel || matches!(action, A::Accept | A::ApplyNames | A::UndoNames);
                 match action {
                     A::Activate => {}
                     A::Adjust(name, up) => {
@@ -498,9 +486,6 @@ impl Desktop {
                         self.cancel();
                     }
                     A::Accept => self.accept_model(app)?,
-                    A::Preset(src) => self.install(app, src.into())?,
-                    A::Dismiss => self.dismiss(app)?,
-                    A::ConfirmPanel => self.confirm_panel(app)?,
                     A::Search => self.dialog = Some(Dialog::Search),
                     A::Filter | A::Clear => {
                         let q = if matches!(action, A::Clear) {
@@ -538,32 +523,11 @@ impl Desktop {
                         .dispatch(a, &mut self.dialog)?,
                     _ => unreachable!("shell actions handled above"),
                 }
-                self.context = app;
-                // Keep the current window in front while consent or a read is pending.
-                // Only an applied change should raise a detached tool.
-                if matches!(
-                    self.dialog,
-                    Some(Dialog::PanelReview(_) | Dialog::Waiting(..))
-                ) {
-                    return Ok(LayoutEffect::Unchanged);
-                }
-                if app == App::Local && self.layer(app).is_none() {
-                    return Ok(LayoutEffect::Commit);
-                }
-                let target = if for_panel {
-                    self.panel_target(app)
+                return Ok(if for_panel {
+                    self.activate_panel(app)
                 } else {
-                    target
-                };
-                if for_panel && self.popup(app) {
-                    self.popup_focus = Some(app);
-                }
-                if self.windows.active() == Some(target)
-                    && !self.windows.shell.awaiting_startup_focus()
-                {
-                    return Ok(LayoutEffect::Unchanged);
-                }
-                self.windows.activate(target);
+                    self.activate_target(app, target)
+                });
             }
         }
         Ok(LayoutEffect::Commit)
@@ -575,7 +539,7 @@ mod tests {
     use folio_files::storage::Kind;
     fn demo() -> Desktop {
         Desktop::new(
-            Mode::Calendar,
+            Mode::Both,
             "2026-05-13".parse().unwrap(),
             Source::Demo,
             None,
@@ -586,6 +550,7 @@ mod tests {
     #[test]
     fn preview_work_follows_presentation_and_quick_look() {
         let mut s = demo();
+        s.windows.hide(App::Files.owner());
         let image = s
             .browser(App::Files)
             .files
@@ -847,13 +812,13 @@ mod tests {
             d.browser(other).files.location,
             d.browser(App::Files).files.location
         );
-        let instance = d.browser(other).incarnation;
+        let instance = d.windows.lookup(other.owner()).unwrap();
         let id = d.begin_generation("Images")?.id;
         d.command(other, "close", "")?;
         assert!(d.command(other, "list", "").is_err());
         d.command(App::Files, "new-files", "")?;
         assert_eq!(other, d.context);
-        assert_ne!(d.browser(other).incarnation, instance);
+        assert_ne!(d.windows.lookup(other.owner()).unwrap(), instance);
         d.receive(Message::Model(id, other, Ok(IMAGES.into())))?;
         assert!(d.dialog.is_none());
         assert!(d.layer(other).is_none());

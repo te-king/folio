@@ -189,6 +189,62 @@ fn switcher_excludes_closed_windows_and_does_not_dismiss_dialogs() {
 }
 
 #[test]
+fn window_close_commits_only_after_approval_and_survives_resize() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("layout.json");
+    let mut c = client(Mode::Files, 1280, 800);
+    let app = App::Files;
+    let original = c.state.windows.lookup(app.owner()).unwrap();
+    c.state.install(app, crate::state::SEARCH.into())?;
+    c.update();
+    c.dom.resolve_at_time_origin();
+    c.click("#files-query");
+    c.send(UiEventData::Paste("Portland".into()));
+    let editor = c.dom.get_element_by_id("files-query").unwrap();
+    c.layout = Some(LayoutSession::open(
+        path.clone(),
+        Default::default(),
+        true,
+        false,
+    )?);
+    c.click("#window-files [data-action=close]");
+    c.key_event(Code::Escape, Modifiers::empty(), true);
+    assert!(c.state.dialog.is_none());
+    assert_eq!(c.dom.get_focussed_node_id(), Some(editor));
+    assert_eq!(
+        c.state.layer(app).unwrap().draft.as_deref(),
+        Some("Portland")
+    );
+    c.click("#window-files [data-action=close]");
+    for (w, h) in [(1280, 800), (390, 844)] {
+        c.dom
+            .set_viewport(Viewport::new(w, h, 1., ColorScheme::Light));
+        c.resize_desktop();
+        let pixels = render(&mut c.dom, w, h);
+        let mut fresh = parse(&view::page(&c.state), w, h);
+        assert!(pixels == render(&mut fresh, w, h));
+        let confirm = c.rect(".replace-actions [data-action=confirm-panel]");
+        assert!(confirm.x >= 0. && confirm.x + confirm.width <= w as f64);
+        assert!(confirm.y > 0. && confirm.y + confirm.height <= h as f64);
+        assert_eq!(c.state.windows.lookup(app.owner()), Some(original));
+    }
+    c.layout.as_ref().unwrap().flush()?;
+    assert!(!path.exists());
+    c.click(".replace-actions [data-action=confirm-panel]");
+    assert!(c.state.windows.active().is_none() && c.state.browsers.is_empty());
+    c.layout.as_ref().unwrap().flush()?;
+    let mut restored = crate::windows::WindowBindings::new(Mode::Both, App::Calendar);
+    LayoutSession::open(path.clone(), Default::default(), false, false)?
+        .restore(&mut restored, Area::new(1280, 800));
+    assert!(restored.lookup(app.owner()).is_none());
+    assert!(!std::fs::read_to_string(path)?.contains("Portland"));
+    c.click("[data-action='show:files']");
+    assert_ne!(c.state.windows.lookup(app.owner()).unwrap(), original);
+    assert!(c.state.layer(app).is_none() && c.state.browser(app).files.query().is_empty());
+    Ok(())
+}
+
+#[test]
 fn persisted_snap_uses_new_screen_and_an_interrupted_drag_never_replaces_it() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("session.json");
