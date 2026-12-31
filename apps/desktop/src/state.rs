@@ -112,6 +112,7 @@ pub enum CommandEffect {
     Unchanged,
     Commit,
     Reset,
+    ShowGuest(folio_wayland::WindowId),
     CloseGuest(folio_wayland::WindowId),
     Quit,
 }

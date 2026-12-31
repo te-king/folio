@@ -16,15 +16,18 @@ use wayland_protocols::xdg::{
     shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
 };
 
-#[test]
-#[ignore = "requires a private Wayland display"]
-fn embedded_modal_prompt_precedes_newer_tool_until_hint_is_cleared() -> Result<()> {
-    const CHILD: &str = "FOLIO_TEST_DIALOG_CLIENT";
-    if std::env::var_os(CHILD).is_some() {
-        return run_editor();
-    }
-    let mut c = client(Mode::Files, 390, 844);
-    let closes = track(&mut c);
+const CHILD: &str = "FOLIO_TEST_DIALOG_CLIENT";
+// The first role on the prompt's surface was discarded before mapping.
+const PROMPT: WindowId = WindowId {
+    client: 0,
+    number: 2,
+};
+const TOOL: WindowId = WindowId {
+    client: 0,
+    number: 3,
+};
+
+fn open_save_prompt(c: &mut Client) -> Result<()> {
     c.state.windows.launch(["Editor".into()], true);
     c.update();
     c.embed(&[&[
@@ -39,24 +42,29 @@ fn embedded_modal_prompt_precedes_newer_tool_until_hint_is_cleared() -> Result<(
     c.dom.resolve_at_time_origin();
     c.tap("[data-action=confirm-quit]");
 
-    // The first role on the prompt's surface was discarded before mapping.
-    let window = |number| WindowId { client: 0, number };
-    let (prompt, tool) = (window(2), window(3));
-    wait_until(&mut c, |c| {
+    wait_until(c, |c| {
         let session = c.session.as_ref().unwrap();
-        session.mapped(prompt) && session.mapped(tool)
+        session.mapped(PROMPT) && session.mapped(TOOL)
     });
-    // An unattached hint on the document changes no visible state.
-    for down in [true, false] {
-        c.key_event(Code::Enter, Modifiers::empty(), down);
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a private Wayland display"]
+fn embedded_modal_prompt_precedes_newer_tool_until_hint_is_cleared() -> Result<()> {
+    if std::env::var_os(CHILD).is_some() {
+        return run_editor();
     }
-    let display = &c.session.as_ref().unwrap().display;
-    assert!(display.wait_for_updates(std::time::Duration::from_secs(10)));
+    let mut c = client(Mode::Files, 390, 844);
+    let closes = track(&mut c);
+    open_save_prompt(&mut c)?;
+    // An unattached hint on the document changes no visible state.
+    send_enter(&mut c);
     assert!(!c.read_guest(), "unrelated hint requested a redraw");
 
     // Enter unsets, sets, then destroys the dialog object. Neither
     // toplevel repaints or disappears while the hint changes.
-    for expected in [prompt, tool, prompt, tool, FIRST] {
+    for expected in [PROMPT, TOOL, PROMPT, TOOL, FIRST] {
         assert_eq!(c.state.quit_window().unwrap().1, expected);
         assert_eq!(c.session.as_ref().unwrap().focused, Some(expected));
         assert!(
@@ -76,6 +84,108 @@ fn embedded_modal_prompt_precedes_newer_tool_until_hint_is_cleared() -> Result<(
     assert_eq!(closes.0.load(Ordering::Relaxed), 1);
     assert!(c.state.error.is_none(), "{:?}", c.state.error);
     Ok(())
+}
+
+#[test]
+#[ignore = "requires a private Wayland display"]
+fn embedded_modal_navigation_after_cancelling_quit() -> Result<()> {
+    let mut c = client(Mode::Files, 1440, 900);
+    open_save_prompt(&mut c)?;
+    c.key_event(Code::Escape, Modifiers::empty(), true);
+    assert!(c.state.dialog.is_none());
+    let document = "[data-action='guest-show:0-0']";
+    let palette = "[data-action='guest-show:0-3']";
+    c.click(palette);
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(TOOL));
+    c.click(document);
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(PROMPT));
+    assert_eq!(c.state.context, App::Guest(PROMPT));
+    assert_eq!(c.state.windows.recent().nth(1), Some(Content::Native(TOOL)));
+
+    // Only one entry for the document and its blocker. A second
+    // switch must take us away from the prompt, then back to it.
+    for expected in [TOOL, PROMPT] {
+        c.key_event(Code::Tab, Modifiers::ALT, true);
+        assert_eq!(c.dom.query_selector_all(".choice").unwrap().len(), 3);
+        c.key_event(Code::AltLeft, Modifiers::empty(), false);
+        assert_eq!(c.session.as_ref().unwrap().focused, Some(expected));
+    }
+    // Explicitly minimizing a prompt opts it out until it is restored.
+    c.click("[data-action='guest-hide:0-2']");
+    c.click(document);
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    let prompt_key = c.state.windows.lookup(Content::Native(PROMPT)).unwrap();
+    assert!(c.state.windows.shell.minimized(prompt_key));
+    c.click("[data-action='guest-show:0-2']");
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(PROMPT));
+
+    c.dom
+        .set_viewport(Viewport::new(390, 844, 1., ColorScheme::Light));
+    c.resize_desktop();
+    c.dom.resolve_at_time_origin();
+    let show = |c: &mut Client, id| {
+        let index = c
+            .state
+            .windows
+            .recent()
+            .position(|w| w == Content::Native(id))
+            .unwrap();
+        c.tap("[data-action=windows]");
+        c.tap(&format!("[data-action='window:show:{index}']"));
+    };
+    show(&mut c, TOOL);
+    show(&mut c, FIRST);
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(PROMPT));
+
+    // The first key changes only the root's unattached hint. The others
+    // clear, set and finally destroy the prompt's live dialog object.
+    send_enter(&mut c);
+    c.key_event(Code::Tab, Modifiers::ALT, true);
+    c.read_guest();
+    assert!(c.switcher.is_some());
+    c.key_event(Code::Escape, Modifiers::empty(), true);
+    send_enter(&mut c);
+    c.key_event(Code::Tab, Modifiers::ALT, true);
+    assert!(c.switcher.is_some());
+    c.read_guest();
+    assert!(
+        c.switcher.is_none(),
+        "released hint left a stale chooser open"
+    );
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(PROMPT));
+    show(&mut c, FIRST);
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+
+    // A new hint can also be waiting in the mailbox on modifier release.
+    show(&mut c, TOOL);
+    send_enter(&mut c);
+    c.key_event(Code::Tab, Modifiers::ALT, true);
+    c.key_event(Code::AltLeft, Modifiers::empty(), false);
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(TOOL));
+    show(&mut c, FIRST);
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(PROMPT));
+    send_enter(&mut c);
+    show(&mut c, FIRST);
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+
+    show(&mut c, TOOL);
+    c.enter();
+    wait_until(&mut c, |c| !c.state.windows.names.contains_key(&TOOL));
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    c.enter();
+    wait_until(&mut c, |c| c.state.windows.names.is_empty());
+    assert!(c.state.error.is_none(), "{:?}", c.state.error);
+    Ok(())
+}
+
+// Leave the resulting hint in the mailbox so tests can drive the same
+// relative orderings as input and compositor wakeups in the event loop.
+fn send_enter(c: &mut Client) {
+    for down in [true, false] {
+        c.key_event(Code::Enter, Modifiers::empty(), down);
+    }
+    let display = &c.session.as_ref().unwrap().display;
+    assert!(display.wait_for_updates(std::time::Duration::from_secs(10)));
 }
 
 #[derive(Default)]

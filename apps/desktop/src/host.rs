@@ -388,11 +388,30 @@ impl Client {
                 self.finish_command(result);
             }
         }
+        // A hint alone need not rebuild the desktop. It can still
+        // invalidate a tentative choice and return input to its owner.
+        if !refresh && focus_changed && self.check_switcher() {
+            self.apply_keyboard(false);
+            refresh = true;
+        }
         let drag = updates
             .drag
             .is_some_and(|(id, press, kind)| self.client_drag(id, press, kind));
         refresh || repaint || drag
     }
+
+    // Take one short-lived snapshot for each navigation decision. No
+    // client data or buffer ownership crosses into the shell.
+    fn navigation_targets(
+        &self,
+    ) -> impl Fn(folio_shell::WindowId) -> folio_shell::WindowId + use<> {
+        let targets = self
+            .state
+            .windows
+            .navigation_targets(|id| self.session.as_ref().is_some_and(|s| s.mapped(id)));
+        move |key| targets.get(&key).copied().unwrap_or(key)
+    }
+
     fn finish_command(&mut self, result: Result<CommandEffect>) {
         match result {
             Err(e) => self.state.error = Some(e.to_string()),
@@ -405,6 +424,14 @@ impl Client {
                 return;
             }
             Ok(CommandEffect::Commit) => self.commit_layout(),
+            Ok(CommandEffect::ShowGuest(id)) => {
+                self.read_guest();
+                if let Some(key) = self.state.windows.lookup(Content::Native(id)) {
+                    let target = self.navigation_targets();
+                    self.state.windows.shell.show(target(key));
+                    self.commit_layout();
+                }
+            }
             Ok(CommandEffect::CloseGuest(id)) => {
                 if let Some(session) = &self.session {
                     session.display.control(id).close();

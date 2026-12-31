@@ -29,14 +29,19 @@ fn shortcut(k: &BlitzKeyEvent) -> Option<NamedKey> {
 }
 
 impl Client {
-    pub(super) fn check_switcher(&mut self) {
-        // A client may open or close a window while a choice is pending.
+    pub(super) fn check_switcher(&mut self) -> bool {
+        // The destination can change even if no window opens or closes.
         if let Some(s) = &self.switcher
-            && (self.state.dialog.is_some() || !s.choice.valid(&self.state.windows.shell))
+            && (self.state.dialog.is_some()
+                || !s
+                    .choice
+                    .valid(&self.state.windows.shell, self.navigation_targets()))
         {
             self.switcher = None;
             self.draw_switcher();
+            return true;
         }
+        false
     }
 
     fn draw_switcher(&mut self) {
@@ -51,12 +56,19 @@ impl Client {
     }
 
     fn finish_switch(&mut self, commit: bool) {
+        // A final hint or unmap may already be waiting for the next
+        // frame. Draining it can also cancel this chooser.
+        if commit {
+            self.read_guest();
+        }
         let Some(s) = self.switcher.take() else {
             return;
         };
         if commit {
-            s.choice.commit(&mut self.state.windows.shell);
-            self.commit_layout();
+            let targets = self.navigation_targets();
+            if s.choice.commit(&mut self.state.windows.shell, targets) {
+                self.commit_layout();
+            }
         }
         self.draw_switcher();
         self.update();
@@ -80,7 +92,8 @@ impl Client {
                 }
                 s.choice.step(reverse);
             } else {
-                let Some(choice) = self.state.windows.shell.switcher(reverse) else {
+                let targets = self.navigation_targets();
+                let Some(choice) = self.state.windows.shell.switcher(reverse, targets) else {
                     return false;
                 };
                 if let Some(session) = &mut self.session {

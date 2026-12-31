@@ -244,6 +244,8 @@ During ordinary editing, closing the active folder chooser returns the keyboard 
 
 If your toolkit supports `xdg_wm_dialog_v1`, set the prompt’s `xdg_toplevel` parent, call `get_xdg_dialog` on the prompt and use `set_modal` while it blocks the document. For example, a modal Save prompt takes priority over a newer tool palette attached to the same document. Use `unset_modal` or destroy the dialog object when the prompt stops blocking. During quit, Folio updates the displayed prompt and keyboard target together even without a repaint. Your app must still filter input to the blocked parent. A hint grants no additional close or inspection permissions.
 
+After **Cancel quit**, an app may keep its Save prompt open. Choosing its document in the dock or the phone’s **Windows** menu brings the blocking prompt forward. Alt+Tab and Ctrl+Backquote list that prompt once for the pair. Minimize the prompt to set it aside, then choose the document to return to it. Selecting the minimized prompt restores it. A separate document or a tool palette remains independently selectable. Close and minimize still apply to the row you choose.
+
 If Save opens **Replace file?** as it closes, set the replacement’s parent to the same document. A ready replacement takes the keyboard directly. If it still needs to paint, the document receives focus in the meantime. A prompt for another document cannot take over this way, even when both documents share one Wayland connection.
 
 If you decline its close request, choose **Cancel quit** in the dock or press Escape to return to Folio. The app keeps its draft while its window and grant remain live. Quitting again requires a new review. Windows already closed will stay closed.

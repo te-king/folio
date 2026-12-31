@@ -1,6 +1,6 @@
 //! Focus relationships for native toplevels. The compositor owns xdg
 //! semantics. These links never grant inspection or action permission.
-use super::{Content, Surface, WindowBindings};
+use super::{Content, Surface, WindowBindings, WindowId};
 use folio_wayland::ParentChange;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -151,6 +151,53 @@ impl NativeFocus {
             .map(|(_, _, id)| id)
     }
 
+    // Explicit selection only follows uninterrupted modal links. A
+    // palette with a modal child is still independent of its document.
+    // Fold from leaves, visiting each eligible link once. A cycle never
+    // finishes, so none of its members can redirect a selection.
+    fn blockers(
+        &self,
+        eligible: impl Fn(Surface) -> bool,
+    ) -> impl Iterator<Item = (Surface, Surface)> {
+        #[derive(Default)]
+        struct Branch {
+            parent: Option<Surface>,
+            remaining: usize,
+            best: Option<(usize, Surface)>,
+        }
+        let mut branches = BTreeMap::<Surface, Branch>::new();
+        for &child in &self.modal {
+            if let Some(&parent) = self.parents.get(&child)
+                && eligible(child)
+            {
+                branches.entry(child).or_default().parent = Some(parent);
+                branches.entry(parent).or_default().remaining += 1;
+            }
+        }
+        let mut ready: Vec<_> = branches
+            .iter()
+            .filter_map(|(&id, branch)| (branch.remaining == 0).then_some(id))
+            .collect();
+        while let Some(id) = ready.pop() {
+            let branch = &branches[&id];
+            let Some(parent) = branch.parent else {
+                continue;
+            };
+            // All links here are modal. Depth, then creation order, is
+            // the same priority used for automatic selection.
+            let (depth, prompt) = branch.best.unwrap_or((0, id));
+            let owner = branches.get_mut(&parent).unwrap();
+            owner.best = owner.best.max(Some((depth + 1, prompt)));
+            owner.remaining -= 1;
+            if owner.remaining == 0 {
+                ready.push(parent);
+            }
+        }
+        branches
+            .into_iter()
+            .filter_map(|(id, branch)| (branch.remaining == 0).then_some((id, branch.best?.1)))
+    }
+
     pub fn preferred(
         &self,
         owner: Surface,
@@ -200,6 +247,29 @@ impl WindowBindings {
         } else {
             self.native.modal.remove(&id);
         }
+    }
+
+    /// Project native identities into the shell only for a selection.
+    /// The session retains the sole source of buffer readiness.
+    pub fn navigation_targets(
+        &self,
+        mapped: impl Fn(Surface) -> bool,
+    ) -> BTreeMap<WindowId, WindowId> {
+        if self.native.modal.is_empty() {
+            return BTreeMap::new();
+        }
+        let keys: BTreeMap<_, _> = self
+            .contents
+            .iter()
+            .filter_map(|(&key, &content)| match content {
+                Content::Native(id) => Some((id, key)),
+                _ => None,
+            })
+            .collect();
+        self.native
+            .blockers(|id| mapped(id) && !self.shell.minimized(keys[&id]))
+            .map(|(owner, prompt)| (keys[&owner], keys[&prompt]))
+            .collect()
     }
 
     fn available(&self, id: Surface) -> bool {
@@ -440,6 +510,56 @@ mod tests {
         windows.closed(SAVE, App::Files);
         windows.set_modal(SAVE, true);
         assert!(windows.native.modal.is_empty());
+    }
+
+    #[test]
+    fn navigation_follows_only_an_unbroken_live_modal_chain() {
+        let mut windows = dialogs();
+        windows.open(REPLACE, "Other document".into(), false);
+        windows.open(OTHER, "Tools".into(), false);
+        windows.set_parent(OTHER, Some(EDITOR));
+        // Two modal children compete. The nested prompt takes priority
+        // until one of its links stops being available.
+        for id in [SAVE, FOLDER, OTHER] {
+            windows.set_modal(id, true);
+        }
+        let target = |windows: &WindowBindings, owner, missing| {
+            let targets = windows.navigation_targets(|id| Some(id) != missing);
+            let key = windows.lookup(Content::Native(owner)).unwrap();
+            windows.content(*targets.get(&key).unwrap_or(&key))
+        };
+        assert_eq!(target(&windows, EDITOR, None), Content::Native(FOLDER));
+        for missing in [SAVE, FOLDER] {
+            assert_eq!(
+                target(&windows, EDITOR, Some(missing)),
+                Content::Native(OTHER)
+            );
+        }
+        windows.hide(Content::Native(SAVE));
+        assert_eq!(target(&windows, EDITOR, None), Content::Native(OTHER));
+        windows.activate(Content::Native(SAVE));
+        windows.set_parent(SAVE, Some(REPLACE));
+        assert_eq!(target(&windows, EDITOR, None), Content::Native(OTHER));
+        assert_eq!(target(&windows, REPLACE, None), Content::Native(FOLDER));
+        windows.set_modal(SAVE, false);
+        assert_eq!(target(&windows, REPLACE, None), Content::Native(REPLACE));
+        assert_eq!(target(&windows, SAVE, None), Content::Native(FOLDER));
+        let peer = Surface::first(1);
+        windows.open(peer, "Separate app".into(), false);
+        windows.set_parent(OTHER, Some(peer));
+        assert_eq!(windows.navigation_targets(|_| true).len(), 1);
+        assert_eq!(target(&windows, peer, None), Content::Native(peer));
+        windows.closed(FOLDER, App::Files);
+        assert!(windows.navigation_targets(|_| true).is_empty());
+    }
+
+    #[test]
+    fn cyclic_modal_links_cannot_redirect_navigation() {
+        let mut windows = dialogs();
+        windows.set_modal(FOLDER, true);
+        windows.set_modal(SAVE, true);
+        windows.set_parent(SAVE, Some(FOLDER));
+        assert!(windows.navigation_targets(|_| true).is_empty());
     }
 
     fn with_pending_dialog() -> WindowBindings {

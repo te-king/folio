@@ -149,16 +149,46 @@ fn switch_commit_revalidates_the_frozen_order() {
     let (mut ws, a, b) = pair();
     let c = ws.open(MIN, false);
     ws.hide(b);
-    let mut cycle = ws.switcher(false).unwrap();
+    let mut cycle = ws.switcher(false, std::convert::identity).unwrap();
     assert_eq!(cycle.candidates(), [a, b, c]);
     assert_eq!(cycle.selected(), 1);
     assert_eq!(ws.active(), Some(a));
     cycle.step(false);
     assert_eq!(cycle.selected(), 2);
     ws.close(c);
-    cycle.commit(&mut ws);
+    assert!(!cycle.commit(&mut ws, std::convert::identity));
     assert_eq!(ws.active(), Some(a));
-    ws.switcher(true).unwrap().commit(&mut ws);
+    assert!(
+        ws.switcher(true, std::convert::identity)
+            .unwrap()
+            .commit(&mut ws, std::convert::identity)
+    );
     assert_eq!(ws.active(), Some(b));
     assert!(!ws.minimized(b));
+}
+
+#[test]
+fn switcher_groups_destinations_and_rechecks_even_hidden_owners() {
+    let (mut ws, owner, other) = pair();
+    let prompt = ws.open(MIN, false);
+    let target = |id| if id == owner { prompt } else { id };
+    let choice = ws.switcher(false, target).unwrap();
+    assert_eq!(choice.candidates(), [prompt, other]);
+    assert_eq!(choice.selected(), 0);
+    assert!(choice.commit(&mut ws, target));
+    assert_eq!(ws.active(), Some(prompt));
+    let choice = ws.switcher(false, target).unwrap();
+    assert_eq!(choice.selected(), 1);
+    assert!(!choice.commit(&mut ws, std::convert::identity));
+    assert_eq!(ws.active(), Some(prompt));
+    let choice = ws.switcher(false, target).unwrap();
+    ws.close(owner);
+    assert!(!choice.commit(&mut ws, target));
+    assert_eq!(ws.active(), Some(prompt));
+
+    // A stale projection must never put a departed ID in the chooser.
+    assert!(
+        ws.switcher(false, |id| if id == other { owner } else { id })
+            .is_none()
+    );
 }
