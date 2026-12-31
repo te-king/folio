@@ -64,7 +64,7 @@ cargo test --locked -p folio-desktop --lib embedded_ -- --ignored
 
 These exercise multiple independent programs, two windows from one process, animated SHM buffers, image subsurfaces, Ctrl+wheel zoom, menu grabs and keyboard focus transfers. The desktop tests type through Blitz into a terminal running `/bin/cat` and inspect actual Vello pixels after window switches, resizing, overlap and popup creation.
 
-The `embedded_modal_` tests run a small Rust Wayland client over the private application socket. They reuse a surface, change xdg-dialog hints without repainting and verify keyboard delivery during and after quit review. They also exercise the dock, phone menu, minimization and a pending Alt+Tab choice. Run both with `cargo test --locked -p folio-desktop --lib embedded_modal_ -- --ignored`. They need no toolkit support for xdg-dialog.
+The `embedded_modal_` tests run a small Rust Wayland client over the private application socket. They reuse a surface, change xdg-dialog hints without repainting and verify keyboard delivery during and after quit review. They also exercise the dock, phone menu, a pending Alt+Tab choice and fallback focus when Files is minimized or closed. Run both with `cargo test --locked -p folio-desktop --lib embedded_modal_ -- --ignored`. They need no toolkit support for xdg-dialog.
 
 With Weston 14, `cargo test --locked -p folio-wayland --test weston_menu -- --ignored` also selects **Open Terminal** in the real popup and waits for the new toplevel. Use `cargo test --locked -p folio-desktop --lib weston_title_bar -- --ignored` to check drag transfer from a client-side header. Both checks depend on that version’s decoration or menu layout.
 

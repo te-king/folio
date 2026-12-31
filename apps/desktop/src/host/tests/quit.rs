@@ -3,6 +3,7 @@ mod modal;
 use super::*;
 use crate::state::{Dialog, Presentation, SEARCH, TICKETS};
 use anyhow::bail;
+use folio_wayland::ParentChange;
 use keyboard_types::Modifiers;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -469,8 +470,18 @@ fn quit_reviews_each_document_and_closes_its_existing_dialogs_first() -> Result<
     }
     // Reparent an older dialog below a newer one. The independent
     // document keeps its own place after the entire first family.
-    d.windows.set_parent(nested, Some(dialog));
-    d.windows.set_parent(dialog, Some(FIRST));
+    d.windows.resolve_native_focus(
+        None,
+        FocusBatch {
+            parents: [
+                (nested, ParentChange::Set(Some(dialog))),
+                (dialog, ParentChange::Set(Some(FIRST))),
+            ]
+            .into(),
+            ..Default::default()
+        },
+        |_| true,
+    );
     d.request_quit()?;
     let mut effect = d.command(d.context, "confirm-quit", "")?;
     for expected in [nested, dialog, FIRST, other] {
@@ -492,10 +503,25 @@ fn quit_prioritizes_reviewed_modal_dialogs_and_preserves_plain_sibling_order() -
     let (tools, palette, save) = (window(1), window(2), window(3));
     for id in [tools, palette, save] {
         d.guest_opened(id, "Dialog".into());
-        d.windows.set_parent(id, Some(FIRST));
     }
+    let parents = [tools, palette, save].map(|id| (id, ParentChange::Set(Some(FIRST))));
+    d.windows.resolve_native_focus(
+        None,
+        FocusBatch {
+            parents: parents.into(),
+            ..Default::default()
+        },
+        |_| true,
+    );
     d.request_quit()?;
-    d.windows.set_modal(save, true);
+    d.windows.resolve_native_focus(
+        None,
+        FocusBatch {
+            modal: [(save, true)].into(),
+            ..Default::default()
+        },
+        |_| true,
+    );
     let mut effect = d.command(d.context, "confirm-quit", "")?;
     for expected in [save, tools, palette, FIRST] {
         assert!(matches!(effect, CommandEffect::CloseGuest(id) if id == expected));
@@ -519,12 +545,15 @@ fn quit_follows_nested_prompts_and_stops_before_another_documents_new_dialog() -
         d.command(d.context, "confirm-quit", "")?,
         CommandEffect::CloseGuest(FIRST)
     ));
+    let mut batch = FocusBatch::default();
     for (id, parent) in [(dialog, FIRST), (nested, dialog), (extra, other)] {
         d.guest_opened(id, "Tools".into());
-        d.windows.set_parent(id, Some(parent));
+        batch.parents.insert(id, ParentChange::Set(Some(parent)));
     }
     // Another document's modal prompt has no claim on the reviewed owner.
-    d.windows.set_modal(extra, true);
+    batch.modal.insert(extra, true);
+    d.windows
+        .resolve_native_focus(None, batch, |id| [FIRST, extra].contains(&id));
     // Announcing a toplevel does not make it ready for keyboard input.
     for (mapped, expected) in [
         (vec![FIRST, extra], FIRST),
@@ -543,7 +572,14 @@ fn quit_follows_nested_prompts_and_stops_before_another_documents_new_dialog() -
         CommandEffect::Unchanged
     ));
     assert_eq!(d.quit_window().unwrap().1, dialog);
-    d.windows.set_parent(dialog, Some(other));
+    d.windows.resolve_native_focus(
+        None,
+        FocusBatch {
+            parents: [(dialog, ParentChange::Set(Some(other)))].into(),
+            ..Default::default()
+        },
+        |_| true,
+    );
     assert!(matches!(
         d.after_guest_updates(|_| true)?,
         CommandEffect::Unchanged

@@ -6,6 +6,7 @@ pub use folio_shell::{Area, Drag, HANDLES, Placement, Rect, Target};
 use folio_shell::{Minimum, WindowId};
 use folio_wayland::WindowId as Surface;
 pub use layout::{Launches, LayoutSession};
+pub use native::FocusBatch;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

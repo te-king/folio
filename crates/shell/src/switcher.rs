@@ -14,11 +14,8 @@ pub struct Switcher {
 impl Workspace {
     /// A client may direct several entries to the same live window.
     /// Present it once, at the most recent position in its group.
-    pub fn switcher(
-        &mut self,
-        reverse: bool,
-        target: impl Fn(WindowId) -> WindowId,
-    ) -> Option<Switcher> {
+    pub fn switcher(&mut self, reverse: bool) -> Option<Switcher> {
+        let target = self.navigation_targets();
         let order: Vec<_> = self.recent().map(|id| (id, target(id))).collect();
         let mut candidates = Vec::with_capacity(order.len());
         if order.iter().all(|(id, dest)| id == dest) {
@@ -75,14 +72,15 @@ impl Switcher {
         true
     }
 
-    pub fn valid(&self, ws: &Workspace, target: impl Fn(WindowId) -> WindowId) -> bool {
+    pub fn valid(&self, ws: &Workspace) -> bool {
+        let target = ws.navigation_targets();
         ws.recent()
             .map(|id| (id, target(id)))
             .eq(self.order.iter().copied())
     }
 
-    pub fn commit(self, ws: &mut Workspace, target: impl Fn(WindowId) -> WindowId) -> bool {
-        if !self.valid(ws, target) {
+    pub fn commit(self, ws: &mut Workspace) -> bool {
+        if !self.valid(ws) {
             return false;
         }
         ws.activate(self.candidates[self.selected]);

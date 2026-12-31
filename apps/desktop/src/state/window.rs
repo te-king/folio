@@ -112,15 +112,11 @@ impl Desktop {
         match action {
             WindowAction::Show => {
                 self.popup_focus = None;
-                // Only the host knows which clients have a current buffer.
-                if let Content::Native(id) = target {
-                    return Ok(CommandEffect::ShowGuest(id));
-                }
                 self.windows.show(target);
                 if opening {
                     self.attach_browsers()?;
                 }
-                self.context = target.app();
+                self.context = self.windows.active().unwrap().app();
             }
             WindowAction::Minimize => self.windows.hide(target),
             WindowAction::Zoom => self.windows.toggle_zoom(target),

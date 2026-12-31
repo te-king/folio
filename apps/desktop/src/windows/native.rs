@@ -1,6 +1,6 @@
 //! Focus relationships for native toplevels. The compositor owns xdg
 //! semantics. These links never grant inspection or action permission.
-use super::{Content, Surface, WindowBindings, WindowId};
+use super::{Content, Surface, WindowBindings};
 use folio_wayland::ParentChange;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,6 +27,16 @@ impl Arrival {
 pub(crate) struct DialogPriority {
     modal_links: usize,
     depth: usize,
+}
+
+/// Changes that affect navigation in a single compositor dispatch.
+/// Keep first frames and minimizations distinct even if they overlap.
+#[derive(Default)]
+pub struct FocusBatch {
+    pub parents: BTreeMap<Surface, ParentChange>,
+    pub modal: BTreeMap<Surface, bool>,
+    pub first_frames: BTreeSet<Surface>,
+    pub minimized: BTreeSet<Surface>,
 }
 
 #[derive(Default)]
@@ -151,53 +161,6 @@ impl NativeFocus {
             .map(|(_, _, id)| id)
     }
 
-    // Explicit selection only follows uninterrupted modal links. A
-    // palette with a modal child is still independent of its document.
-    // Fold from leaves, visiting each eligible link once. A cycle never
-    // finishes, so none of its members can redirect a selection.
-    fn blockers(
-        &self,
-        eligible: impl Fn(Surface) -> bool,
-    ) -> impl Iterator<Item = (Surface, Surface)> {
-        #[derive(Default)]
-        struct Branch {
-            parent: Option<Surface>,
-            remaining: usize,
-            best: Option<(usize, Surface)>,
-        }
-        let mut branches = BTreeMap::<Surface, Branch>::new();
-        for &child in &self.modal {
-            if let Some(&parent) = self.parents.get(&child)
-                && eligible(child)
-            {
-                branches.entry(child).or_default().parent = Some(parent);
-                branches.entry(parent).or_default().remaining += 1;
-            }
-        }
-        let mut ready: Vec<_> = branches
-            .iter()
-            .filter_map(|(&id, branch)| (branch.remaining == 0).then_some(id))
-            .collect();
-        while let Some(id) = ready.pop() {
-            let branch = &branches[&id];
-            let Some(parent) = branch.parent else {
-                continue;
-            };
-            // All links here are modal. Depth, then creation order, is
-            // the same priority used for automatic selection.
-            let (depth, prompt) = branch.best.unwrap_or((0, id));
-            let owner = branches.get_mut(&parent).unwrap();
-            owner.best = owner.best.max(Some((depth + 1, prompt)));
-            owner.remaining -= 1;
-            if owner.remaining == 0 {
-                ready.push(parent);
-            }
-        }
-        branches
-            .into_iter()
-            .filter_map(|(id, branch)| (branch.remaining == 0).then_some((id, branch.best?.1)))
-    }
-
     pub fn preferred(
         &self,
         owner: Surface,
@@ -234,14 +197,14 @@ impl NativeFocus {
 }
 
 impl WindowBindings {
-    pub fn set_parent(&mut self, child: Surface, parent: Option<Surface>) {
+    fn set_parent(&mut self, child: Surface, parent: Option<Surface>) {
         if self.names.contains_key(&child) {
             self.native
                 .reparent(child, parent.filter(|id| self.names.contains_key(id)));
         }
     }
 
-    pub fn set_modal(&mut self, id: Surface, modal: bool) {
+    fn set_modal(&mut self, id: Surface, modal: bool) {
         if modal && self.names.contains_key(&id) {
             self.native.modal.insert(id);
         } else {
@@ -249,14 +212,12 @@ impl WindowBindings {
         }
     }
 
-    /// Project native identities into the shell only for a selection.
-    /// The session retains the sole source of buffer readiness.
-    pub fn navigation_targets(
-        &self,
-        mapped: impl Fn(Surface) -> bool,
-    ) -> BTreeMap<WindowId, WindowId> {
+    // Only mapped, same-client modal edges cross into shell policy.
+    // The session owns readiness and the shell owns minimization.
+    fn sync_modal_parents(&mut self, mapped: impl Fn(Surface) -> bool) {
         if self.native.modal.is_empty() {
-            return BTreeMap::new();
+            self.shell.set_modal_parents([]);
+            return;
         }
         let keys: BTreeMap<_, _> = self
             .contents
@@ -266,10 +227,11 @@ impl WindowBindings {
                 _ => None,
             })
             .collect();
-        self.native
-            .blockers(|id| mapped(id) && !self.shell.minimized(keys[&id]))
-            .map(|(owner, prompt)| (keys[&owner], keys[&prompt]))
-            .collect()
+        self.shell
+            .set_modal_parents(self.native.modal.iter().filter_map(|&id| {
+                let parent = self.native.parents.get(&id)?;
+                mapped(id).then(|| (keys[&id], keys[parent]))
+            }));
     }
 
     fn available(&self, id: Surface) -> bool {
@@ -277,42 +239,53 @@ impl WindowBindings {
             .is_some_and(|key| !self.shell.minimized(key))
     }
 
-    /// Resolve once after buffer and minimize changes, before shell
-    /// teardown. A replacement may paint in this batch or a later one.
+    /// Apply all focus changes after updating buffers and before shell
+    /// teardown. Return whether visibility or selection needs a refresh.
     pub fn resolve_native_focus(
         &mut self,
         foreground: Option<Surface>,
-        changes: BTreeMap<Surface, ParentChange>,
-        first_frames: BTreeSet<Surface>,
+        batch: FocusBatch,
         mapped: impl Fn(Surface) -> bool,
     ) -> bool {
-        for (&child, &change) in &changes {
+        for (id, modal) in batch.modal {
+            self.set_modal(id, modal);
+        }
+        for (&child, &change) in &batch.parents {
             let parent = match change {
                 ParentChange::Set(parent) => parent,
                 ParentChange::Unmapped(_) => None,
             };
             self.set_parent(child, parent);
         }
+        // A hint and a minimize request may share one dispatch. Choose
+        // fallback focus using the final relationships and tile set.
+        self.sync_modal_parents(&mapped);
+        let hidden = !batch.minimized.is_empty()
+            && self.shell.hide_where(|key| {
+                matches!(self.contents[&key], Content::Native(id) if batch.minimized.contains(&id))
+            });
         let foreground = foreground.filter(|&id| self.guest() == Some(id));
         let parent = foreground.and_then(|child| {
-            if !matches!(changes.get(&child), Some(ParentChange::Unmapped(_))) || mapped(child) {
+            if !matches!(batch.parents.get(&child), Some(ParentChange::Unmapped(_)))
+                || mapped(child)
+            {
                 return None;
             }
             self.native
-                .return_target(child, &changes, |id| mapped(id) && self.available(id))
+                .return_target(child, &batch.parents, |id| mapped(id) && self.available(id))
         });
         let target = foreground.and_then(|from| {
             let owner = parent.or_else(|| mapped(from).then_some(from))?;
             self.native
-                .first_frame_target(from, owner, &first_frames, |id| self.available(id))
+                .first_frame_target(from, owner, &batch.first_frames, |id| self.available(id))
                 .or(parent)
         });
         self.native
-            .finish_batch(first_frames, foreground.zip(parent));
-        if let Some(id) = target {
-            self.activate(Content::Native(id));
-        }
-        target.is_some()
+            .finish_batch(batch.first_frames, foreground.zip(parent));
+        let activated = target
+            .and_then(|id| self.lookup(Content::Native(id)))
+            .is_some_and(|key| self.shell.navigate(key));
+        hidden || activated
     }
 }
 
@@ -369,9 +342,14 @@ mod tests {
     fn return_stops_at_the_nearest_mapped_ancestor_and_clears_the_link() {
         let mut windows = dialogs();
         let change = [(FOLDER, ParentChange::Unmapped(SAVE))].into();
-        assert!(
-            windows.resolve_native_focus(Some(FOLDER), change, BTreeSet::new(), |id| id != FOLDER)
-        );
+        assert!(windows.resolve_native_focus(
+            Some(FOLDER),
+            FocusBatch {
+                parents: change,
+                ..Default::default()
+            },
+            |id| id != FOLDER
+        ));
         assert_eq!(windows.guest(), Some(SAVE));
         assert_eq!(windows.native.depth(EDITOR, FOLDER), None);
         assert_eq!(windows.native.depth(EDITOR, SAVE), Some(1));
@@ -391,8 +369,10 @@ mod tests {
             ];
             assert!(windows.resolve_native_focus(
                 Some(child),
-                changes.into(),
-                BTreeSet::new(),
+                FocusBatch {
+                    parents: changes.into(),
+                    ..Default::default()
+                },
                 |id| id == EDITOR
             ));
             for id in [SAVE, FOLDER] {
@@ -416,8 +396,10 @@ mod tests {
         ];
         assert!(windows.resolve_native_focus(
             Some(FOLDER),
-            changes.into(),
-            BTreeSet::new(),
+            FocusBatch {
+                parents: changes.into(),
+                ..Default::default()
+            },
             |id| id == EDITOR
         ));
         assert_eq!(windows.guest(), Some(EDITOR));
@@ -441,8 +423,10 @@ mod tests {
             windows.open(Surface::first(1), "Other".into(), false);
             assert!(!windows.resolve_native_focus(
                 foreground,
-                [(FOLDER, change)].into(),
-                BTreeSet::new(),
+                FocusBatch {
+                    parents: [(FOLDER, change)].into(),
+                    ..Default::default()
+                },
                 |id| id != FOLDER || remapped
             ));
             assert_eq!(windows.guest(), Some(FOLDER));
@@ -474,7 +458,14 @@ mod tests {
         for &id in &frames {
             windows.native.arriving(id, EDITOR);
         }
-        assert!(windows.resolve_native_focus(Some(EDITOR), BTreeMap::new(), frames, |_| true));
+        assert!(windows.resolve_native_focus(
+            Some(EDITOR),
+            FocusBatch {
+                first_frames: frames,
+                ..Default::default()
+            },
+            |_| true
+        ));
         assert_eq!(windows.guest(), Some(SAVE));
 
         // The folder chooser inherits Save's priority. A hint by itself
@@ -489,12 +480,7 @@ mod tests {
             Some(SAVE)
         );
         windows.set_modal(OTHER, true);
-        assert!(!windows.resolve_native_focus(
-            Some(SAVE),
-            BTreeMap::new(),
-            BTreeSet::new(),
-            |_| true
-        ));
+        assert!(!windows.resolve_native_focus(Some(SAVE), FocusBatch::default(), |_| true));
         assert_eq!(windows.guest(), Some(SAVE));
         windows.set_modal(OTHER, false);
         windows.set_parent(SAVE, None);
@@ -523,34 +509,92 @@ mod tests {
         for id in [SAVE, FOLDER, OTHER] {
             windows.set_modal(id, true);
         }
-        let target = |windows: &WindowBindings, owner, missing| {
-            let targets = windows.navigation_targets(|id| Some(id) != missing);
-            let key = windows.lookup(Content::Native(owner)).unwrap();
-            windows.content(*targets.get(&key).unwrap_or(&key))
+        let target = |windows: &mut WindowBindings, owner, missing| {
+            windows.sync_modal_parents(|id| Some(id) != missing);
+            windows.show(Content::Native(owner));
+            windows.active().unwrap()
         };
-        assert_eq!(target(&windows, EDITOR, None), Content::Native(FOLDER));
+        assert_eq!(target(&mut windows, EDITOR, None), Content::Native(FOLDER));
         for missing in [SAVE, FOLDER] {
             assert_eq!(
-                target(&windows, EDITOR, Some(missing)),
+                target(&mut windows, EDITOR, Some(missing)),
                 Content::Native(OTHER)
             );
         }
         windows.hide(Content::Native(SAVE));
-        assert_eq!(target(&windows, EDITOR, None), Content::Native(OTHER));
+        assert_eq!(target(&mut windows, EDITOR, None), Content::Native(OTHER));
         windows.activate(Content::Native(SAVE));
         windows.set_parent(SAVE, Some(REPLACE));
-        assert_eq!(target(&windows, EDITOR, None), Content::Native(OTHER));
-        assert_eq!(target(&windows, REPLACE, None), Content::Native(FOLDER));
+        assert_eq!(target(&mut windows, EDITOR, None), Content::Native(OTHER));
+        assert_eq!(target(&mut windows, REPLACE, None), Content::Native(FOLDER));
         windows.set_modal(SAVE, false);
-        assert_eq!(target(&windows, REPLACE, None), Content::Native(REPLACE));
-        assert_eq!(target(&windows, SAVE, None), Content::Native(FOLDER));
+        assert_eq!(
+            target(&mut windows, REPLACE, None),
+            Content::Native(REPLACE)
+        );
+        assert_eq!(target(&mut windows, SAVE, None), Content::Native(FOLDER));
         let peer = Surface::first(1);
         windows.open(peer, "Separate app".into(), false);
         windows.set_parent(OTHER, Some(peer));
-        assert_eq!(windows.navigation_targets(|_| true).len(), 1);
-        assert_eq!(target(&windows, peer, None), Content::Native(peer));
+        assert_eq!(target(&mut windows, EDITOR, None), Content::Native(EDITOR));
+        assert_eq!(target(&mut windows, SAVE, None), Content::Native(FOLDER));
+        assert_eq!(target(&mut windows, peer, None), Content::Native(peer));
         windows.closed(FOLDER, App::Files);
-        assert!(windows.navigation_targets(|_| true).is_empty());
+        windows.show(Content::Native(SAVE));
+        assert_eq!(windows.guest(), Some(SAVE));
+    }
+
+    #[test]
+    fn native_minimize_uses_the_final_parent_hint_and_buffer_in_the_same_batch() {
+        for (parent, modal, mapped, expected) in [
+            (Some(EDITOR), true, true, SAVE),
+            (None, true, true, EDITOR),
+            (Some(EDITOR), false, true, EDITOR),
+            (Some(EDITOR), true, false, EDITOR),
+        ] {
+            let mut windows = dialogs();
+            windows.activate(Content::Native(EDITOR));
+            windows.open(OTHER, "Other document".into(), true);
+            windows.set_modal(SAVE, true);
+            windows.sync_modal_parents(|_| true);
+            assert!(windows.resolve_native_focus(
+                Some(OTHER),
+                FocusBatch {
+                    parents: [(SAVE, ParentChange::Set(parent))].into(),
+                    minimized: [OTHER].into(),
+                    modal: [(SAVE, modal)].into(),
+                    ..Default::default()
+                },
+                |id| id != SAVE || mapped,
+            ));
+            // A repeated request does not move focus or require a redraw.
+            assert!(!windows.resolve_native_focus(
+                Some(expected),
+                FocusBatch {
+                    minimized: [OTHER].into(),
+                    ..Default::default()
+                },
+                |id| id != SAVE || mapped,
+            ));
+            assert_eq!(windows.guest(), Some(expected));
+            assert_eq!(windows.recent().nth(1), Some(Content::Native(OTHER)));
+        }
+    }
+
+    #[test]
+    fn returning_from_a_dialog_respects_a_remaining_modal_sibling() {
+        let mut windows = dialogs();
+        windows.set_modal(SAVE, true);
+        assert!(windows.resolve_native_focus(
+            Some(FOLDER),
+            FocusBatch {
+                parents: [(FOLDER, ParentChange::Unmapped(EDITOR))].into(),
+                ..Default::default()
+            },
+            |id| id != FOLDER,
+        ));
+        assert_eq!(windows.guest(), Some(SAVE));
+        assert_eq!(windows.recent().nth(1), Some(Content::Native(FOLDER)));
     }
 
     #[test]
@@ -559,7 +603,11 @@ mod tests {
         windows.set_modal(FOLDER, true);
         windows.set_modal(SAVE, true);
         windows.set_parent(SAVE, Some(FOLDER));
-        assert!(windows.navigation_targets(|_| true).is_empty());
+        windows.sync_modal_parents(|_| true);
+        for id in [FOLDER, SAVE] {
+            windows.show(Content::Native(id));
+            assert_eq!(windows.guest(), Some(id));
+        }
     }
 
     fn with_pending_dialog() -> WindowBindings {
@@ -582,8 +630,11 @@ mod tests {
         ];
         assert!(windows.resolve_native_focus(
             Some(FOLDER),
-            changes.into(),
-            [REPLACE, OTHER].into(),
+            FocusBatch {
+                parents: changes.into(),
+                first_frames: [REPLACE, OTHER].into(),
+                ..Default::default()
+            },
             |id| id != FOLDER
         ));
         windows.closed(FOLDER, App::Files);
@@ -598,16 +649,21 @@ mod tests {
             windows.set_parent(REPLACE, Some(SAVE));
             assert!(windows.resolve_native_focus(
                 Some(FOLDER),
-                [(FOLDER, ParentChange::Unmapped(SAVE))].into(),
-                BTreeSet::new(),
+                FocusBatch {
+                    parents: [(FOLDER, ParentChange::Unmapped(SAVE))].into(),
+                    ..Default::default()
+                },
                 |id| id == EDITOR || id == SAVE,
             ));
             windows.closed(FOLDER, App::Files);
             assert_eq!(windows.guest(), Some(SAVE));
             let accepted = windows.resolve_native_focus(
                 Some(SAVE),
-                [(REPLACE, ParentChange::Set(parent))].into(),
-                [REPLACE].into(),
+                FocusBatch {
+                    parents: [(REPLACE, ParentChange::Set(parent))].into(),
+                    first_frames: [REPLACE].into(),
+                    ..Default::default()
+                },
                 |_| true,
             );
             assert_eq!(accepted, parent == Some(SAVE));
@@ -625,8 +681,10 @@ mod tests {
         ];
         assert!(windows.resolve_native_focus(
             Some(FOLDER),
-            changes.into(),
-            BTreeSet::new(),
+            FocusBatch {
+                parents: changes.into(),
+                ..Default::default()
+            },
             |id| id == EDITOR,
         ));
         windows.closed(FOLDER, App::Files);
@@ -638,8 +696,10 @@ mod tests {
             windows.activate(Content::Native(owner));
             assert!(!windows.resolve_native_focus(
                 Some(owner),
-                BTreeMap::new(),
-                [REPLACE].into(),
+                FocusBatch {
+                    first_frames: [REPLACE].into(),
+                    ..Default::default()
+                },
                 |_| true,
             ));
             assert_eq!(windows.guest(), Some(owner));
@@ -651,8 +711,10 @@ mod tests {
         let mut windows = with_pending_dialog();
         assert!(windows.resolve_native_focus(
             Some(FOLDER),
-            [(FOLDER, ParentChange::Unmapped(SAVE))].into(),
-            BTreeSet::new(),
+            FocusBatch {
+                parents: [(FOLDER, ParentChange::Unmapped(SAVE))].into(),
+                ..Default::default()
+            },
             |id| id != FOLDER && id != REPLACE,
         ));
         windows.closed(FOLDER, App::Files);
@@ -664,8 +726,11 @@ mod tests {
         ];
         assert!(!windows.resolve_native_focus(
             Some(SAVE),
-            changes.into(),
-            [REPLACE, OTHER].into(),
+            FocusBatch {
+                parents: changes.into(),
+                first_frames: [REPLACE, OTHER].into(),
+                ..Default::default()
+            },
             |_| true,
         ));
         assert_eq!(windows.guest(), Some(SAVE));
@@ -688,15 +753,25 @@ mod tests {
         ];
         assert!(windows.resolve_native_focus(
             Some(FOLDER),
-            changes.into(),
-            [REPLACE].into(),
+            FocusBatch {
+                parents: changes.into(),
+                first_frames: [REPLACE].into(),
+                ..Default::default()
+            },
             |id| id != FOLDER && id != tool,
         ));
         windows.closed(FOLDER, App::Files);
         windows.activate(Content::Native(peer));
         // This client omits set_parent. Ordinary arrivals still get the
         // same-connection fallback when their original owner is active.
-        assert!(windows.resolve_native_focus(Some(peer), BTreeMap::new(), [tool].into(), |_| true));
+        assert!(windows.resolve_native_focus(
+            Some(peer),
+            FocusBatch {
+                first_frames: [tool].into(),
+                ..Default::default()
+            },
+            |_| true
+        ));
         assert_eq!(windows.guest(), Some(tool));
     }
 
@@ -714,7 +789,14 @@ mod tests {
         windows.set_parent(child, Some(owner));
         windows.activate(Content::Builtin(App::Files));
         let first_frame = |windows: &mut WindowBindings| {
-            windows.resolve_native_focus(Some(owner), BTreeMap::new(), [child].into(), |_| true)
+            windows.resolve_native_focus(
+                Some(owner),
+                FocusBatch {
+                    first_frames: [child].into(),
+                    ..Default::default()
+                },
+                |_| true,
+            )
         };
         assert!(windows.native.awaiting_map.contains_key(&child));
         assert!(!first_frame(&mut windows));

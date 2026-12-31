@@ -1,6 +1,7 @@
 //! Window policy in logical pixels. The host owns content, input devices and storage.
 mod geometry;
 mod gesture;
+mod navigation;
 mod switcher;
 pub use geometry::{Area, Drag, HANDLES, Minimum, Placement, Rect, Snap, Target};
 pub use gesture::Gesture;
@@ -63,6 +64,7 @@ pub struct Workspace {
     // Stable tile order, independent of the current page and compact presentation.
     tiles: Vec<WindowId>,
     active: Option<WindowId>,
+    modal_parents: std::collections::BTreeMap<WindowId, WindowId>,
 }
 
 impl Workspace {
@@ -76,6 +78,7 @@ impl Workspace {
             stack: vec![],
             tiles: vec![],
             active: None,
+            modal_parents: Default::default(),
         }
     }
 
@@ -141,11 +144,9 @@ impl Workspace {
 
     /// A dock selection in tiled mode presents one window without minimizing its siblings.
     pub fn show(&mut self, id: WindowId) {
-        if !self.recent().any(|w| w == id) {
-            return;
+        if self.navigate(id) {
+            self.solo = !self.floating;
         }
-        self.solo = !self.floating;
-        self.activate(id);
     }
 
     pub fn solo(&self) -> bool {
@@ -162,10 +163,24 @@ impl Workspace {
     }
 
     pub fn hide(&mut self, id: WindowId) {
-        self.tiles.retain(|&w| w != id);
-        if self.active == Some(id) {
+        self.hide_where(|w| w == id);
+    }
+
+    /// Apply one batch before choosing a successor. Otherwise a window
+    /// about to be minimized can take a turn at the front of the stack.
+    /// Returns whether any window actually left the tile order.
+    pub fn hide_where(&mut self, hidden: impl Fn(WindowId) -> bool) -> bool {
+        let previous = self.tiles.len();
+        let mut needs_focus = false;
+        self.tiles.retain(|&id| {
+            let remove = hidden(id);
+            needs_focus |= remove && self.active == Some(id);
+            !remove
+        });
+        if needs_focus {
             self.fallback();
         }
+        self.tiles.len() != previous
     }
 
     fn front_visible(&self) -> Option<WindowId> {
@@ -173,15 +188,18 @@ impl Workspace {
     }
 
     fn fallback(&mut self) {
-        self.active = self.front_visible();
-        if let Some(id) = self.active {
-            self.activate(id);
+        if let Some(id) = self.front_visible() {
+            self.navigate(id);
+        } else {
+            self.active = None;
         }
     }
 
     pub fn close(&mut self, id: WindowId) {
         self.hide(id);
         self.stack.retain(|w| w.id != id);
+        self.modal_parents
+            .retain(|&child, parent| child != id && *parent != id);
     }
 
     pub fn minimized(&self, id: WindowId) -> bool {

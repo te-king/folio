@@ -95,6 +95,29 @@ fn embedded_modal_navigation_after_cancelling_quit() -> Result<()> {
     assert!(c.state.dialog.is_none());
     let document = "[data-action='guest-show:0-0']";
     let palette = "[data-action='guest-show:0-3']";
+    let files = "[data-action='show:files']";
+    // Quit temporarily borrowed the seat. The document is still ahead
+    // of Save in the stack when Files gives up focus.
+    assert_eq!(c.state.windows.guest(), Some(FIRST));
+    c.click(files);
+    c.click("#window-files [data-action=minimize]");
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(PROMPT));
+    assert_eq!(c.state.context, App::Guest(PROMPT));
+    assert_eq!(
+        c.state.windows.recent().nth(1),
+        Some(Content::Builtin(App::Files))
+    );
+
+    // A direct press can still reach the document. Closing Files must
+    // follow the same route as minimizing it, including in solo mode.
+    c.click("[data-action=split]");
+    c.click("#wayland-0-0");
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
+    c.click(files);
+    c.click("#window-files [data-action=close]");
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(PROMPT));
+    assert!(c.state.windows.lookup(App::Files.owner()).is_none());
+    c.click(files);
     c.click(palette);
     assert_eq!(c.session.as_ref().unwrap().focused, Some(TOOL));
     c.click(document);

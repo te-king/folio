@@ -32,10 +32,7 @@ impl Client {
     pub(super) fn check_switcher(&mut self) -> bool {
         // The destination can change even if no window opens or closes.
         if let Some(s) = &self.switcher
-            && (self.state.dialog.is_some()
-                || !s
-                    .choice
-                    .valid(&self.state.windows.shell, self.navigation_targets()))
+            && (self.state.dialog.is_some() || !s.choice.valid(&self.state.windows.shell))
         {
             self.switcher = None;
             self.draw_switcher();
@@ -64,11 +61,8 @@ impl Client {
         let Some(s) = self.switcher.take() else {
             return;
         };
-        if commit {
-            let targets = self.navigation_targets();
-            if s.choice.commit(&mut self.state.windows.shell, targets) {
-                self.commit_layout();
-            }
+        if commit && s.choice.commit(&mut self.state.windows.shell) {
+            self.commit_layout();
         }
         self.draw_switcher();
         self.update();
@@ -92,8 +86,7 @@ impl Client {
                 }
                 s.choice.step(reverse);
             } else {
-                let targets = self.navigation_targets();
-                let Some(choice) = self.state.windows.shell.switcher(reverse, targets) else {
+                let Some(choice) = self.state.windows.shell.switcher(reverse) else {
                     return false;
                 };
                 if let Some(session) = &mut self.session {

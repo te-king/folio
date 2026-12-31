@@ -5,7 +5,7 @@ mod focus;
 mod frames;
 mod rendering;
 mod switcher;
-use crate::windows::{Content, LayoutSession};
+use crate::windows::{Content, FocusBatch, LayoutSession};
 use embedded::Session;
 use folio_wayland::{Update, WindowId};
 
@@ -273,9 +273,15 @@ impl Client {
         }
         let repaint = !updates.windows.is_empty();
         let mut rebuild = false;
-        let mut first_frames = std::collections::BTreeSet::new();
+        let mut focus = FocusBatch {
+            parents: updates.parents,
+            modal: updates.modal,
+            minimized: updates.minimized,
+            ..Default::default()
+        };
         let mut closed = Vec::new();
-        let mut focus_changed = !updates.parents.is_empty() || !updates.modal.is_empty();
+        let mut focus_changed =
+            !focus.parents.is_empty() || !focus.modal.is_empty() || !focus.minimized.is_empty();
         let foreground = self
             .state
             .windows
@@ -306,7 +312,7 @@ impl Client {
                     if session.present(id, frame) {
                         focus_changed = true;
                         if mapped {
-                            first_frames.insert(id);
+                            focus.first_frames.insert(id);
                         }
                     }
                     if mapped
@@ -332,23 +338,13 @@ impl Client {
                 }
             }
         }
-        for id in updates.minimized {
-            self.state.windows.hide(Content::Native(id));
-            rebuild = true;
-        }
         if focus_changed {
-            for (id, modal) in updates.modal {
-                self.state.windows.set_modal(id, modal);
-            }
             let owner = foreground.filter(|id| {
                 self.state.dialog.is_none() && !updates.exits.contains_key(&id.client)
             });
-            rebuild |= self.state.windows.resolve_native_focus(
-                owner,
-                updates.parents,
-                first_frames,
-                |id| session.mapped(id),
-            );
+            rebuild |= self.state.windows.resolve_native_focus(owner, focus, |id| {
+                session.mapped(id) && !updates.exits.contains_key(&id.client)
+            });
         }
         for id in closed {
             self.state.guest_exited(id);
@@ -400,18 +396,6 @@ impl Client {
         refresh || repaint || drag
     }
 
-    // Take one short-lived snapshot for each navigation decision. No
-    // client data or buffer ownership crosses into the shell.
-    fn navigation_targets(
-        &self,
-    ) -> impl Fn(folio_shell::WindowId) -> folio_shell::WindowId + use<> {
-        let targets = self
-            .state
-            .windows
-            .navigation_targets(|id| self.session.as_ref().is_some_and(|s| s.mapped(id)));
-        move |key| targets.get(&key).copied().unwrap_or(key)
-    }
-
     fn finish_command(&mut self, result: Result<CommandEffect>) {
         match result {
             Err(e) => self.state.error = Some(e.to_string()),
@@ -424,14 +408,6 @@ impl Client {
                 return;
             }
             Ok(CommandEffect::Commit) => self.commit_layout(),
-            Ok(CommandEffect::ShowGuest(id)) => {
-                self.read_guest();
-                if let Some(key) = self.state.windows.lookup(Content::Native(id)) {
-                    let target = self.navigation_targets();
-                    self.state.windows.shell.show(target(key));
-                    self.commit_layout();
-                }
-            }
             Ok(CommandEffect::CloseGuest(id)) => {
                 if let Some(session) = &self.session {
                     session.display.control(id).close();
@@ -593,15 +569,6 @@ impl Document for Client {
                 }
                 return;
             }
-            // A new toplevel may have arrived between the last frame and
-            // this press. Never accept a review for a different set of clients.
-            if matches!(&self.state.dialog, Some(crate::state::Dialog::Quit(review)) if !review.waiting())
-            {
-                self.read_guest();
-                if self.state.dialog.is_none() {
-                    return;
-                }
-            }
             let owner = app.unwrap_or_else(|| {
                 if cmd == "ask"
                     && let Some(id) = self.state.windows.guest()
@@ -611,6 +578,16 @@ impl Document for Client {
                     self.state.context
                 }
             });
+            // Fix the command owner before draining client updates. A
+            // queued hint can change where a show, minimize or close
+            // lands. A new toplevel can also invalidate a quit review.
+            if !self.state.closing_clients() {
+                let reviewing = matches!(self.state.dialog, Some(crate::state::Dialog::Quit(_)));
+                self.read_guest();
+                if reviewing && self.state.dialog.is_none() {
+                    return;
+                }
+            }
             let result = if panel {
                 self.state.panel_command(owner, &cmd, &value)
             } else {

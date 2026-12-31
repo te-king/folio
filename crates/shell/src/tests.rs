@@ -149,20 +149,16 @@ fn switch_commit_revalidates_the_frozen_order() {
     let (mut ws, a, b) = pair();
     let c = ws.open(MIN, false);
     ws.hide(b);
-    let mut cycle = ws.switcher(false, std::convert::identity).unwrap();
+    let mut cycle = ws.switcher(false).unwrap();
     assert_eq!(cycle.candidates(), [a, b, c]);
     assert_eq!(cycle.selected(), 1);
     assert_eq!(ws.active(), Some(a));
     cycle.step(false);
     assert_eq!(cycle.selected(), 2);
     ws.close(c);
-    assert!(!cycle.commit(&mut ws, std::convert::identity));
+    assert!(!cycle.commit(&mut ws));
     assert_eq!(ws.active(), Some(a));
-    assert!(
-        ws.switcher(true, std::convert::identity)
-            .unwrap()
-            .commit(&mut ws, std::convert::identity)
-    );
+    assert!(ws.switcher(true).unwrap().commit(&mut ws));
     assert_eq!(ws.active(), Some(b));
     assert!(!ws.minimized(b));
 }
@@ -171,24 +167,80 @@ fn switch_commit_revalidates_the_frozen_order() {
 fn switcher_groups_destinations_and_rechecks_even_hidden_owners() {
     let (mut ws, owner, other) = pair();
     let prompt = ws.open(MIN, false);
-    let target = |id| if id == owner { prompt } else { id };
-    let choice = ws.switcher(false, target).unwrap();
+    ws.set_modal_parents([(prompt, owner)]);
+    let choice = ws.switcher(false).unwrap();
     assert_eq!(choice.candidates(), [prompt, other]);
     assert_eq!(choice.selected(), 0);
-    assert!(choice.commit(&mut ws, target));
+    assert!(choice.commit(&mut ws));
     assert_eq!(ws.active(), Some(prompt));
-    let choice = ws.switcher(false, target).unwrap();
+    let choice = ws.switcher(false).unwrap();
     assert_eq!(choice.selected(), 1);
-    assert!(!choice.commit(&mut ws, std::convert::identity));
+    ws.set_modal_parents([]);
+    assert!(!choice.commit(&mut ws));
     assert_eq!(ws.active(), Some(prompt));
-    let choice = ws.switcher(false, target).unwrap();
+    ws.set_modal_parents([(prompt, owner)]);
+    let choice = ws.switcher(false).unwrap();
     ws.close(owner);
-    assert!(!choice.commit(&mut ws, target));
+    assert!(!choice.commit(&mut ws));
     assert_eq!(ws.active(), Some(prompt));
 
     // A stale projection must never put a departed ID in the chooser.
-    assert!(
-        ws.switcher(false, |id| if id == other { owner } else { id })
-            .is_none()
+    ws.set_modal_parents([(owner, other)]);
+    assert_eq!(ws.switcher(false).unwrap().candidates(), [prompt, other]);
+    ws.set_modal_parents([(other, owner)]);
+    assert!(!ws.navigate(owner));
+    assert_eq!(ws.active(), Some(prompt));
+}
+
+#[test]
+fn fallback_promotes_only_the_final_prompt_and_preserves_window_state() {
+    for close in [false, true] {
+        let (mut ws, document, other) = pair();
+        let save = ws.open(MIN, false);
+        let folder = ws.open(MIN, false);
+        ws.set_modal_parents([(save, document), (folder, save)]);
+        ws.show(other);
+        assert_eq!(ws.shown(), [other]);
+        if close {
+            ws.close(other);
+        } else {
+            ws.hide(other);
+        }
+        assert_eq!(ws.keyboard(true, false, false), Keyboard::Window(folder));
+        assert_eq!(ws.shown(), [folder]);
+        assert_eq!(
+            ws.recent().nth(1),
+            Some(if close { document } else { other })
+        );
+        // Minimizing the active leaf can't immediately restore it.
+        ws.hide(folder);
+        assert_eq!(ws.active(), Some(save));
+        ws.close(save);
+        assert_eq!(ws.active(), Some(document));
+        ws.tile_all();
+        assert_eq!(ws.active(), Some(document));
+    }
+}
+
+#[test]
+fn batched_minimization_never_promotes_a_departing_sibling() {
+    let (mut ws, document, other) = pair();
+    let older = ws.open(MIN, false);
+    let newer = ws.open(MIN, false);
+    ws.set_modal_parents([(older, document), (newer, document)]);
+    ws.activate(other);
+    ws.hide_where(|id| [other, newer].contains(&id));
+    assert_eq!(ws.active(), Some(older));
+    assert_eq!(
+        ws.recent().collect::<Vec<_>>(),
+        [older, other, document, newer]
     );
+    // Restoring the group re-enables the newer prompt, even though
+    // the older sibling is closer to the front of the stack.
+    ws.tile_all();
+    ws.show(document);
+    assert_eq!(ws.active(), Some(newer));
+    ws.close(newer);
+    ws.show(document);
+    assert_eq!(ws.active(), Some(older));
 }
