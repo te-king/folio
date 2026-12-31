@@ -1196,6 +1196,7 @@ dependencies = [
  "folio-html",
  "folio-interaction",
  "folio-layout",
+ "folio-notes",
  "folio-panels",
  "folio-plugins",
  "folio-renderer",
@@ -1272,6 +1273,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "folio-notes"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "folio-app",
+ "folio-ui",
+ "maud",
+]
+
+[[package]]
 name = "folio-ollama"
 version = "0.2.0"
 dependencies = [
@@ -1345,6 +1356,7 @@ dependencies = [
 name = "folio-ui"
 version = "0.2.0"
 dependencies = [
+ "anyhow",
  "maud",
 ]
 

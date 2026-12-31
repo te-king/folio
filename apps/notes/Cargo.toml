@@ -1,0 +1,11 @@
+[package]
+name = "folio-notes"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+folio-app = { path = "../../crates/app" }
+folio-ui = { path = "../../crates/ui" }
+maud.workspace = true
+anyhow.workspace = true

@@ -4,6 +4,7 @@ Use Linux and the Rust toolchain specified in `rust-toolchain.toml`. Run these f
 
 ```sh
 cargo fmt --all -- --check
+sh scripts/check-boundaries.sh
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
 cargo test --locked -p folio-ollama loopback_protocol -- --ignored

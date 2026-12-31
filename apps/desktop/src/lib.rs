@@ -1,29 +1,44 @@
 //! One document for the desktop. Only trusted Rust templates produce DOM.
+mod applications;
 mod host;
-
 mod state;
 mod view;
 mod windows;
 use anyhow::{Result, ensure};
-use clap::{Parser, ValueEnum};
+use applications::App;
+use clap::Parser;
 use folio_calendar::Date;
 use folio_files::storage::Source;
-mod applications;
-use applications::App;
 use std::{ffi::OsString, fs, path::PathBuf};
 
-#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     Calendar,
     Files,
     Both,
+    Session(folio_app::AppId),
+}
+impl std::str::FromStr for Mode {
+    type Err = String;
+    fn from_str(key: &str) -> Result<Self, String> {
+        match key {
+            "calendar" => Ok(Self::Calendar),
+            "files" => Ok(Self::Files),
+            "both" => Ok(Self::Both),
+            _ => applications::APPS
+                .iter()
+                .find(|(d, h)| d.id.0 == key && h.create.is_some())
+                .map(|(d, _)| Self::Session(d.id))
+                .ok_or_else(|| format!("Unknown application {key}")),
+        }
+    }
 }
 
 #[derive(Parser)]
 #[command(version, about = "Folio desktop • native HTML and CSS on Blitz")]
 struct Options {
-    /// Open one window or the paired desktop.
-    #[arg(long, value_enum)]
+    /// Open calendar, files, both, or a registered session app such as notes.
+    #[arg(long)]
     app: Option<Mode>,
     /// Start with overlapping windows instead of responsive tiles.
     #[arg(long)]

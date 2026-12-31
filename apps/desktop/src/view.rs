@@ -295,6 +295,10 @@ fn guest_header(id: folio_wayland::WindowId, title: &str, expanded: bool) -> Mar
 fn dock(s: &Desktop) -> Markup {
     let active = s.windows.active();
     let area = s.windows.shell.area();
+    let apps = crate::applications::APPS.iter().filter_map(|(desc, h)| {
+        let app = App::Builtin(folio_app::InstanceId::primary(desc.id));
+        (h.create.is_none() || s.sessions.contains_key(&app)).then_some((app, desc))
+    });
     let additional = s
         .windows
         .recent()
@@ -304,9 +308,8 @@ fn dock(s: &Desktop) -> Markup {
         button.ask data-action="ask" {(mark()) "Ask Folio" (dark("down"))}
         i.divider{}
         div.tasks.with-guest[additional>0]{
-            @for (index,(desc,_)) in crate::applications::APPS.iter().enumerate(){
+            @for (index,(app,desc)) in apps.enumerate(){
                 @if index==1{button.task aria-label="Tile windows" data-action="split"{(dark("split"))}}
-                @let app=App::Builtin(folio_app::InstanceId::primary(desc.id));
                 button.task.selected[active==Some(Content::Builtin(app))] aria-label=(desc.title) data-action=(format!("show:{}",app.key())) {(dark(desc.icon))}
             }
             @for &app in s.browsers.keys().filter(|app|app.extra_slot().is_some()) {

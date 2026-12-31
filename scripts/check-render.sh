@@ -23,6 +23,9 @@ if cmp -s "$out/desktop.png" "$out/floating.png"; then
     echo 'Cascading windows did not change the desktop' >&2
     exit 1
 fi
+render notes --app notes
+grep -q "Write your first note" "$out/notes.html"
+render notes-narrow --app notes --size 390x844
 render calendar --app calendar
 render focus --app calendar --panel examples/focus.html
 render narrow --app calendar --panel examples/focus.html --size 390x844

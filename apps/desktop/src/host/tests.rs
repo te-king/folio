@@ -685,3 +685,22 @@ fn cascade_can_raise_and_reopen_a_fifth_independent_window() {
 mod interaction;
 mod navigation;
 mod rendering;
+
+#[test]
+fn registered_session_app_uses_the_shared_editor_and_escapes_input() {
+    let mut c = client("notes".parse().unwrap(), 1280, 800);
+    c.click(".notes .primary");
+    c.click("#editor");
+    c.send(UiEventData::Paste("A <script> & B".into()));
+    c.enter();
+    assert!(c.dom.query_selector("script").unwrap().is_none());
+    c.click(".notes .note");
+    let Some(crate::state::Dialog::Session(_, form)) = &c.state.dialog else {
+        panic!("Expected note editor")
+    };
+    assert_eq!(form.initial, "A <script> & B");
+    c.click("[data-action=cancel]");
+    c.click("#window-notes [data-action=close]");
+    c.click("[data-action='show:notes']");
+    assert!(c.dom.query_selector(".notes .note").unwrap().is_some());
+}
