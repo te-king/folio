@@ -4,13 +4,28 @@ use super::{Content, Surface, WindowBindings};
 use folio_wayland::ParentChange;
 use std::collections::{BTreeMap, BTreeSet};
 
+// A newly announced window can follow a disappearing dialog back to
+// its parent. Only explicit descendants can claim that handoff.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Arrival {
+    Foreground(Surface),
+    Replacement(Surface),
+}
+
+impl Arrival {
+    fn owner(self) -> Surface {
+        match self {
+            Self::Foreground(id) | Self::Replacement(id) => id,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct NativeFocus {
     parents: BTreeMap<Surface, Surface>,
     // An xdg-toplevel may announce its parent after creation but before
-    // attaching a buffer. Only the original foreground window can yield
-    // focus on first map. A restored window already has a placement.
-    awaiting_map: BTreeMap<Surface, Surface>,
+    // attaching a buffer. A restored window already has a placement.
+    awaiting_map: BTreeMap<Surface, Arrival>,
 }
 
 impl NativeFocus {
@@ -26,17 +41,29 @@ impl NativeFocus {
         self.parents.remove(&id);
         self.parents.retain(|_, parent| *parent != id);
         self.awaiting_map.remove(&id);
-        self.awaiting_map.retain(|_, owner| *owner != id);
+        self.awaiting_map.retain(|_, arrival| arrival.owner() != id);
     }
 
     pub fn arriving(&mut self, id: Surface, owner: Surface) {
         if id.client == owner.client {
-            self.awaiting_map.insert(id, owner);
+            self.awaiting_map.insert(id, Arrival::Foreground(owner));
         }
     }
 
-    pub fn first_map(&mut self, id: Surface) -> Option<Surface> {
-        self.awaiting_map.remove(&id)
+    // First frames consume their chance to activate even under a modal or
+    // after a switch. Carry only the departing dialog's remaining requests
+    // forward, and require proof of ancestry when they eventually paint.
+    fn finish_batch(&mut self, frames: BTreeSet<Surface>, handoff: Option<(Surface, Surface)>) {
+        for id in frames {
+            self.awaiting_map.remove(&id);
+        }
+        if let Some((from, parent)) = handoff {
+            for arrival in self.awaiting_map.values_mut() {
+                if arrival.owner() == from {
+                    *arrival = Arrival::Replacement(parent);
+                }
+            }
+        }
     }
 
     // A batch can include a dialog that appears and disappears before
@@ -89,25 +116,56 @@ impl NativeFocus {
         (root == owner).then_some(depth)
     }
 
-    /// Prefer the deepest explicit descendant. Unparented arrivals are a
-    /// fallback for clients that omit set_parent. A different document's
-    /// child can never take focus by arriving later on the same connection.
+    // Prefer the deepest explicit descendant. Only ordinary arrivals
+    // and quit prompts can use a newly arrived root as a fallback.
+    fn select(
+        &self,
+        owner: Surface,
+        candidates: impl Iterator<Item = Surface>,
+        fallback: impl Fn(Surface, Surface) -> bool,
+    ) -> Option<Surface> {
+        candidates
+            .filter(|&id| id != owner)
+            .filter_map(|id| {
+                let (root, depth) = self.path(owner, id)?;
+                (root == owner || fallback(id, root)).then_some((root == owner, depth, id))
+            })
+            .max()
+            .map(|(_, _, id)| id)
+    }
+
     pub fn preferred(
         &self,
         owner: Surface,
         arrivals: &BTreeSet<Surface>,
         eligible: impl Fn(Surface) -> bool,
     ) -> Option<Surface> {
-        arrivals
-            .iter()
-            .copied()
-            .filter(|&id| id != owner && eligible(id))
-            .filter_map(|id| {
-                let (root, depth) = self.path(owner, id)?;
-                (root == owner || arrivals.contains(&root)).then_some((root == owner, depth, id))
-            })
-            .max()
-            .map(|(_, _, id)| id)
+        self.select(
+            owner,
+            arrivals.iter().copied().filter(|&id| eligible(id)),
+            |_, root| arrivals.contains(&root),
+        )
+    }
+
+    fn first_frame_target(
+        &self,
+        foreground: Surface,
+        owner: Surface,
+        frames: &BTreeSet<Surface>,
+        eligible: impl Fn(Surface) -> bool,
+    ) -> Option<Surface> {
+        let candidates = frames.iter().copied().filter(|id| {
+            self.awaiting_map
+                .get(id)
+                .is_some_and(|a| a.owner() == foreground)
+                && eligible(*id)
+        });
+        // A detached replacement must not confer the ordinary same-client
+        // fallback on its own children.
+        let ordinary = |id| self.awaiting_map.get(&id) == Some(&Arrival::Foreground(owner));
+        self.select(owner, candidates, |id, root| {
+            frames.contains(&root) && ordinary(id) && ordinary(root)
+        })
     }
 }
 
@@ -124,13 +182,13 @@ impl WindowBindings {
             .is_some_and(|key| !self.shell.minimized(key))
     }
 
-    /// Resolve before shell teardown, after all buffers and minimizations.
-    /// Include final links of departing windows for this walk only. Both
-    /// parent and child may vanish together in either ID order.
-    pub fn update_parents(
+    /// Resolve once after buffer and minimize changes, before shell
+    /// teardown. A replacement may paint in this batch or a later one.
+    pub fn resolve_native_focus(
         &mut self,
-        changes: BTreeMap<Surface, ParentChange>,
         foreground: Option<Surface>,
+        changes: BTreeMap<Surface, ParentChange>,
+        first_frames: BTreeSet<Surface>,
         mapped: impl Fn(Surface) -> bool,
     ) -> bool {
         for (&child, &change) in &changes {
@@ -140,40 +198,26 @@ impl WindowBindings {
             };
             self.set_parent(child, parent);
         }
-        let Some(child) = foreground.filter(|id| {
-            matches!(changes.get(id), Some(ParentChange::Unmapped(_)))
-                && self.guest() == foreground
-                && !mapped(*id)
-        }) else {
-            return false;
-        };
-        let Some(parent) = self
-            .native
-            .return_target(child, &changes, |id| mapped(id) && self.available(id))
-        else {
-            return false;
-        };
-        self.activate(Content::Native(parent));
-        true
-    }
-
-    pub fn activate_arrival(
-        &mut self,
-        foreground: Option<Surface>,
-        arrivals: &BTreeSet<Surface>,
-    ) -> bool {
-        let Some(owner) = foreground.filter(|_| !arrivals.is_empty() && self.guest() == foreground)
-        else {
-            return false;
-        };
-        let Some(id) = self
-            .native
-            .preferred(owner, arrivals, |id| self.available(id))
-        else {
-            return false;
-        };
-        self.activate(Content::Native(id));
-        true
+        let foreground = foreground.filter(|&id| self.guest() == Some(id));
+        let parent = foreground.and_then(|child| {
+            if !matches!(changes.get(&child), Some(ParentChange::Unmapped(_))) || mapped(child) {
+                return None;
+            }
+            self.native
+                .return_target(child, &changes, |id| mapped(id) && self.available(id))
+        });
+        let target = foreground.and_then(|from| {
+            let owner = parent.or_else(|| mapped(from).then_some(from))?;
+            self.native
+                .first_frame_target(from, owner, &first_frames, |id| self.available(id))
+                .or(parent)
+        });
+        self.native
+            .finish_batch(first_frames, foreground.zip(parent));
+        if let Some(id) = target {
+            self.activate(Content::Native(id));
+        }
+        target.is_some()
     }
 }
 
@@ -229,7 +273,9 @@ mod tests {
     fn return_stops_at_the_nearest_mapped_ancestor_and_clears_the_link() {
         let mut windows = dialogs();
         let change = [(FOLDER, ParentChange::Unmapped(SAVE))].into();
-        assert!(windows.update_parents(change, Some(FOLDER), |id| id != FOLDER));
+        assert!(
+            windows.resolve_native_focus(Some(FOLDER), change, BTreeSet::new(), |id| id != FOLDER)
+        );
         assert_eq!(windows.guest(), Some(SAVE));
         assert_eq!(windows.native.depth(EDITOR, FOLDER), None);
         assert_eq!(windows.native.depth(EDITOR, SAVE), Some(1));
@@ -247,7 +293,12 @@ mod tests {
                 (child, ParentChange::Unmapped(parent)),
                 (parent, ParentChange::Unmapped(EDITOR)),
             ];
-            assert!(windows.update_parents(changes.into(), Some(child), |id| id == EDITOR));
+            assert!(windows.resolve_native_focus(
+                Some(child),
+                changes.into(),
+                BTreeSet::new(),
+                |id| id == EDITOR
+            ));
             for id in [SAVE, FOLDER] {
                 windows.closed(id, App::Files);
             }
@@ -267,7 +318,12 @@ mod tests {
             (FOLDER, ParentChange::Unmapped(transient)),
             (transient, ParentChange::Unmapped(EDITOR)),
         ];
-        assert!(windows.update_parents(changes.into(), Some(FOLDER), |id| id == EDITOR));
+        assert!(windows.resolve_native_focus(
+            Some(FOLDER),
+            changes.into(),
+            BTreeSet::new(),
+            |id| id == EDITOR
+        ));
         assert_eq!(windows.guest(), Some(EDITOR));
         assert!(!windows.names.contains_key(&transient));
         assert_eq!(windows.native.depth(EDITOR, transient), None);
@@ -287,16 +343,164 @@ mod tests {
         ] {
             let mut windows = dialogs();
             windows.open(Surface::first(1), "Other".into(), false);
-            assert!(
-                !windows.update_parents([(FOLDER, change)].into(), foreground, |id| {
-                    id != FOLDER || remapped
-                })
-            );
+            assert!(!windows.resolve_native_focus(
+                foreground,
+                [(FOLDER, change)].into(),
+                BTreeSet::new(),
+                |id| id != FOLDER || remapped
+            ));
             assert_eq!(windows.guest(), Some(FOLDER));
             assert_eq!(windows.native.depth(EDITOR, FOLDER), None);
             windows.closed(FOLDER, App::Files);
             assert_eq!(windows.active(), Some(Content::Builtin(App::Files)));
         }
+    }
+
+    const REPLACE: Surface = Surface {
+        client: 0,
+        number: 3,
+    };
+    const OTHER: Surface = Surface {
+        client: 0,
+        number: 4,
+    };
+
+    fn with_pending_dialog() -> WindowBindings {
+        let mut windows = dialogs();
+        windows.open(REPLACE, "Replace file?".into(), false);
+        windows.native.arriving(REPLACE, FOLDER);
+        windows
+    }
+
+    #[test]
+    fn ready_replacement_bypasses_its_parent_in_the_focus_history() {
+        let mut windows = with_pending_dialog();
+        windows.open(OTHER, "Other tools".into(), false);
+        windows.native.arriving(OTHER, FOLDER);
+        // Both arrive on the same connection. Only one belongs to Save.
+        let changes = [
+            (FOLDER, ParentChange::Unmapped(SAVE)),
+            (REPLACE, ParentChange::Set(Some(SAVE))),
+            (OTHER, ParentChange::Set(Some(EDITOR))),
+        ];
+        assert!(windows.resolve_native_focus(
+            Some(FOLDER),
+            changes.into(),
+            [REPLACE, OTHER].into(),
+            |id| id != FOLDER
+        ));
+        windows.closed(FOLDER, App::Files);
+        assert_eq!(windows.guest(), Some(REPLACE));
+        assert_eq!(windows.recent().nth(1), Some(Content::Builtin(App::Files)));
+    }
+
+    #[test]
+    fn delayed_replacement_requires_a_live_link_when_it_paints() {
+        for parent in [Some(SAVE), Some(EDITOR), None] {
+            let mut windows = with_pending_dialog();
+            windows.set_parent(REPLACE, Some(SAVE));
+            assert!(windows.resolve_native_focus(
+                Some(FOLDER),
+                [(FOLDER, ParentChange::Unmapped(SAVE))].into(),
+                BTreeSet::new(),
+                |id| id == EDITOR || id == SAVE,
+            ));
+            windows.closed(FOLDER, App::Files);
+            assert_eq!(windows.guest(), Some(SAVE));
+            let accepted = windows.resolve_native_focus(
+                Some(SAVE),
+                [(REPLACE, ParentChange::Set(parent))].into(),
+                [REPLACE].into(),
+                |_| true,
+            );
+            assert_eq!(accepted, parent == Some(SAVE));
+            assert_eq!(windows.guest(), Some(if accepted { REPLACE } else { SAVE }));
+            assert!(windows.native.awaiting_map.is_empty());
+        }
+    }
+
+    #[test]
+    fn delayed_replacement_cannot_cross_a_switch_or_reactivate_on_remap() {
+        let mut windows = with_pending_dialog();
+        let changes = [
+            (FOLDER, ParentChange::Unmapped(SAVE)),
+            (SAVE, ParentChange::Unmapped(EDITOR)),
+        ];
+        assert!(windows.resolve_native_focus(
+            Some(FOLDER),
+            changes.into(),
+            BTreeSet::new(),
+            |id| id == EDITOR,
+        ));
+        windows.closed(FOLDER, App::Files);
+        windows.closed(SAVE, App::Files);
+        assert_eq!(windows.guest(), Some(EDITOR));
+        windows.open(OTHER, "Other document".into(), true);
+        windows.set_parent(REPLACE, Some(EDITOR));
+        for owner in [OTHER, EDITOR] {
+            windows.activate(Content::Native(owner));
+            assert!(!windows.resolve_native_focus(
+                Some(owner),
+                BTreeMap::new(),
+                [REPLACE].into(),
+                |_| true,
+            ));
+            assert_eq!(windows.guest(), Some(owner));
+        }
+    }
+
+    #[test]
+    fn a_detached_replacement_cannot_admit_its_child_via_the_peer_fallback() {
+        let mut windows = with_pending_dialog();
+        assert!(windows.resolve_native_focus(
+            Some(FOLDER),
+            [(FOLDER, ParentChange::Unmapped(SAVE))].into(),
+            BTreeSet::new(),
+            |id| id != FOLDER && id != REPLACE,
+        ));
+        windows.closed(FOLDER, App::Files);
+        windows.open(OTHER, "Tool".into(), false);
+        windows.native.arriving(OTHER, SAVE);
+        let changes = [
+            (REPLACE, ParentChange::Set(None)),
+            (OTHER, ParentChange::Set(Some(REPLACE))),
+        ];
+        assert!(!windows.resolve_native_focus(
+            Some(SAVE),
+            changes.into(),
+            [REPLACE, OTHER].into(),
+            |_| true,
+        ));
+        assert_eq!(windows.guest(), Some(SAVE));
+    }
+
+    #[test]
+    fn a_handoff_preserves_another_clients_pending_first_frame() {
+        let mut windows = with_pending_dialog();
+        let peer = Surface::first(1);
+        let tool = Surface {
+            client: 1,
+            number: 1,
+        };
+        windows.open(peer, "Other editor".into(), false);
+        windows.open(tool, "Tool".into(), false);
+        windows.native.arriving(tool, peer);
+        let changes = [
+            (FOLDER, ParentChange::Unmapped(SAVE)),
+            (REPLACE, ParentChange::Set(Some(SAVE))),
+        ];
+        assert!(windows.resolve_native_focus(
+            Some(FOLDER),
+            changes.into(),
+            [REPLACE].into(),
+            |id| id != FOLDER && id != tool,
+        ));
+        windows.closed(FOLDER, App::Files);
+        windows.activate(Content::Native(peer));
+        // This client omits set_parent. Ordinary arrivals still get the
+        // same-connection fallback when their original owner is active.
+        assert!(windows.resolve_native_focus(Some(peer), BTreeMap::new(), [tool].into(), |_| true));
+        assert_eq!(windows.guest(), Some(tool));
     }
 
     #[test]
@@ -312,17 +516,20 @@ mod tests {
         windows.native.arriving(child, owner);
         windows.set_parent(child, Some(owner));
         windows.activate(Content::Builtin(App::Files));
-        let candidates = BTreeSet::from([child]);
-        let original = windows.native.first_map(child);
-        assert_eq!(original, Some(owner));
-        assert!(!windows.activate_arrival(original, &candidates));
-        assert_eq!(windows.native.first_map(child), None);
+        let first_frame = |windows: &mut WindowBindings| {
+            windows.resolve_native_focus(Some(owner), BTreeMap::new(), [child].into(), |_| true)
+        };
+        assert!(windows.native.awaiting_map.contains_key(&child));
+        assert!(!first_frame(&mut windows));
+        assert!(windows.native.awaiting_map.is_empty());
         windows.activate(Content::Native(owner));
+        windows.native.arriving(child, owner);
         windows.hide(Content::Native(child));
-        assert!(!windows.activate_arrival(original, &candidates));
+        assert!(!first_frame(&mut windows));
+        windows.native.arriving(child, owner);
         windows.closed(child, App::Files);
         windows.set_parent(child, Some(owner));
         assert_eq!(windows.native.depth(owner, child), None);
-        assert!(!windows.activate_arrival(original, &candidates));
+        assert!(!first_frame(&mut windows));
     }
 }

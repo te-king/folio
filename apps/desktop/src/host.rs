@@ -273,7 +273,7 @@ impl Client {
         }
         let repaint = !updates.windows.is_empty();
         let mut rebuild = false;
-        let mut arrivals = std::collections::BTreeSet::new();
+        let mut first_frames = std::collections::BTreeSet::new();
         let mut closed = Vec::new();
         let mut focus_changed = !updates.parents.is_empty();
         let foreground = self
@@ -305,11 +305,8 @@ impl Client {
                     let mapped = frame.is_some();
                     if session.present(id, frame) {
                         focus_changed = true;
-                        if mapped
-                            && let Some(owner) = self.state.windows.native.first_map(id)
-                            && foreground == Some(owner)
-                        {
-                            arrivals.insert(id);
+                        if mapped {
+                            first_frames.insert(id);
                         }
                     }
                     if mapped
@@ -339,14 +336,16 @@ impl Client {
             self.state.windows.hide(Content::Native(id));
             rebuild = true;
         }
-        if !updates.parents.is_empty() {
+        if focus_changed {
             let owner = foreground.filter(|id| {
                 self.state.dialog.is_none() && !updates.exits.contains_key(&id.client)
             });
-            rebuild |= self
-                .state
-                .windows
-                .update_parents(updates.parents, owner, |id| session.mapped(id));
+            rebuild |= self.state.windows.resolve_native_focus(
+                owner,
+                updates.parents,
+                first_frames,
+                |id| session.mapped(id),
+            );
         }
         for id in closed {
             self.state.guest_exited(id);
@@ -367,10 +366,6 @@ impl Client {
             if let Err(reason) = result {
                 self.state.error = Some(reason);
             }
-            rebuild = true;
-        }
-        if self.state.dialog.is_none() && self.state.windows.activate_arrival(foreground, &arrivals)
-        {
             rebuild = true;
         }
         if rebuild {

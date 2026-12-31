@@ -242,6 +242,8 @@ If an app opens a save dialog, respond directly in that app. For multi-document 
 
 During ordinary editing, closing the active folder chooser returns the keyboard to Save. If Save was minimized or closed at the same time, focus returns to the document. Switching to a different window first keeps the keyboard there. Explicitly clearing the parent before closing a dialog leaves focus to the usual recent-window order.
 
+If Save opens **Replace file?** as it closes, set the replacement’s parent to the same document. A ready replacement takes the keyboard directly. If it still needs to paint, the document receives focus in the meantime. A prompt for another document cannot take over this way, even when both documents share one Wayland connection.
+
 If you decline its close request, choose **Cancel quit** in the dock or press Escape to return to Folio. The app keeps its draft while its window and grant remain live. Quitting again requires a new review. Windows already closed will stay closed.
 
 Cancelling Ask, choosing a preset, closing the target or losing the current inspection retires the request. Folio drops queued work and closes the active connection to Ollama. You can ask again immediately. A reply already in the desktop queue must still match the request and inspection before review. The local server may continue computing after the connection closes.

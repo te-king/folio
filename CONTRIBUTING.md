@@ -74,7 +74,9 @@ WGPU_BACKEND=vulkan LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- \
     cargo test --locked -p folio-desktop --test host_quit -- --ignored
 ```
 
-The GTK tests exercise two documents with competing dialogs, nested prompts, parent changes and two clients that decline their first close request. Run them with the same private runtime directory.
+Run `cargo test --locked -p folio-desktop --lib windows::native` to check different first-frame and close orderings without GTK.
+
+The GTK tests exercise two documents with competing dialogs, nested prompts, parent changes and two clients that decline their first close request. The replacement test sends Enter to the new prompt and checks which document receives focus when it closes. Run the GTK tests with the same private runtime directory.
 
 ```sh
 dbus-run-session -- cargo test --locked -p folio-desktop --lib interaction_quit_ -- --ignored --test-threads=1

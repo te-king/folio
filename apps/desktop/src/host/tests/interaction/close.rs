@@ -104,18 +104,32 @@ fn interaction_native_close_can_be_declined_and_retried() -> Result<()> {
     Ok(())
 }
 
+fn dialog_client(width: u32, height: u32, include_files: bool, setup: &str) -> Result<Client> {
+    let script = format!(
+        r#"import gi
+gi.require_version("Gtk","3.0")
+from gi.repository import Gtk, Gdk
+def window(title, parent=None):
+    w = Gtk.Window(title=title, transient_for=parent)
+    w.set_default_size(360, 210)
+    w.add(Gtk.Button(label=title))
+    return w
+editor = window("Editor")
+{setup}
+Gtk.main()"#
+    );
+    let mut c = client(Mode::Files, width, height);
+    c.state.windows.launch(["Editor".into()], include_files);
+    c.update();
+    c.embed(&[&["/usr/bin/python3".into(), "-c".into(), script.into()]])?;
+    c.session.as_ref().unwrap().snapshot()?;
+    Ok(c)
+}
+
 #[test]
 #[ignore = "requires GTK3 and PyGObject"]
 fn interaction_native_dialog_tracks_its_document_and_live_parent_changes() -> Result<()> {
-    let script = r#"import gi
-gi.require_version("Gtk","3.0")
-from gi.repository import Gtk, Gdk
-def window(name, parent=None):
-    w = Gtk.Window(title=name, transient_for=parent)
-    w.set_default_size(360, 210)
-    w.add(Gtk.Button(label=name))
-    return w
-editor = window("Editor")
+    let setup = r#"
 other = window("Other document")
 background = window("Other tools", other)
 dialog = window("Save", editor)
@@ -142,12 +156,8 @@ other.connect("key-press-event", acknowledge)
 nested.get_child().connect("clicked", change_parent)
 editor.show_all()
 other.show_all()
-Gtk.main()"#;
-    let mut c = client(Mode::Files, 390, 844);
-    c.state.windows.launch(["Editor".into()], false);
-    c.update();
-    c.embed(&[&["/usr/bin/python3".into(), "-c".into(), script.into()]])?;
-    c.session.as_ref().unwrap().snapshot()?;
+"#;
+    let mut c = dialog_client(390, 844, false, setup)?;
     let window = |number| WindowId { client: 0, number };
     let (other, background, dialog, nested) = (window(1), window(2), window(3), window(4));
     let mapped = |c: &mut Client, id| {
@@ -213,27 +223,15 @@ Gtk.main()"#;
 #[test]
 #[ignore = "requires GTK3 and PyGObject"]
 fn interaction_native_dialog_skips_minimized_ancestors_and_respects_a_switch() -> Result<()> {
-    let script = r#"import gi
-gi.require_version("Gtk","3.0")
-from gi.repository import Gtk
-def window(title, parent=None):
-    w = Gtk.Window(title=title, transient_for=parent)
-    w.set_default_size(360, 210)
-    w.add(Gtk.Button(label=title))
-    return w
-editor = window("Editor")
+    let setup = r#"
 save = window("Save", editor)
 folder = window("Choose folder", save)
 editor.get_child().connect("clicked", lambda _: save.show_all())
 save.get_child().connect("clicked", lambda _: folder.show_all())
 folder.get_child().connect("clicked", lambda _: folder.destroy())
 editor.show_all()
-Gtk.main()"#;
-    let mut c = client(Mode::Files, 1280, 800);
-    c.state.windows.launch(["Editor".into()], true);
-    c.update();
-    c.embed(&[&["/usr/bin/python3".into(), "-c".into(), script.into()]])?;
-    c.session.as_ref().unwrap().snapshot()?;
+"#;
+    let mut c = dialog_client(1280, 800, true, setup)?;
     let save = WindowId {
         client: 0,
         number: 1,
@@ -275,5 +273,56 @@ Gtk.main()"#;
     wait_until(&mut c, |c| !c.state.windows.names.contains_key(&save));
     assert_eq!(c.state.windows.active(), Some(App::Files.owner()));
     assert!(c.session.as_ref().unwrap().focused.is_none());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires GTK3 and PyGObject"]
+fn interaction_native_dialog_replacement_keeps_input_with_its_document() -> Result<()> {
+    let setup = r#"
+other = window("Other document")
+save = window("Save", editor)
+overwrite = window("Replace file?", editor)
+background = window("Other tools", other)
+def replace(button):
+    overwrite.show_all()
+    background.show_all()
+    save.destroy()
+def confirm(window, event):
+    if event.keyval == Gdk.KEY_Return:
+        overwrite.destroy()
+    return True
+editor.get_child().connect("clicked", lambda _: save.show_all())
+save.get_child().connect("clicked", replace)
+overwrite.connect("key-press-event", confirm)
+editor.show_all()
+other.show_all()
+"#;
+    let mut c = dialog_client(390, 844, false, setup)?;
+    let window = |number| WindowId { client: 0, number };
+    let (other, save, overwrite, background) = (window(1), window(2), window(3), window(4));
+    wait_until(&mut c, |c| c.session.as_ref().unwrap().mapped(other));
+    c.state.activate_owner(App::Guest(FIRST));
+    c.update();
+    c.dom.resolve_at_time_origin();
+    c.click("#wayland-0-0");
+    wait_until(&mut c, |c| {
+        c.session.as_ref().unwrap().focused == Some(save)
+    });
+    c.dom.resolve_at_time_origin();
+    c.click("#wayland-0-2");
+    wait_until(&mut c, |c| {
+        let session = c.session.as_ref().unwrap();
+        !c.state.windows.names.contains_key(&save)
+            && session.mapped(overwrite)
+            && session.mapped(background)
+    });
+    assert_eq!(c.state.windows.native.depth(FIRST, overwrite), Some(1));
+    assert_eq!(c.state.windows.native.depth(other, background), Some(1));
+    assert_eq!(c.state.windows.guest(), Some(overwrite));
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(overwrite));
+    c.enter();
+    wait_until(&mut c, |c| !c.state.windows.names.contains_key(&overwrite));
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
     Ok(())
 }
