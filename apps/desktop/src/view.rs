@@ -13,7 +13,7 @@ use crate::{
 use folio_calendar::{Group, View};
 use folio_files::model::{Location, Place, View as FileView};
 use folio_shell::{Frame, Layout, WindowId};
-use maud::{DOCTYPE, Markup, PreEscaped, html};
+use maud::{DOCTYPE, Markup, PreEscaped, Render, html};
 use std::borrow::Cow;
 
 /// The live host retains this description between updates. Exports serialize
@@ -50,11 +50,11 @@ pub enum Section {
     Files(files::BrowserView),
 }
 
-impl Section {
-    pub fn html(&self) -> Markup {
+impl Render for Section {
+    fn render_to(&self, buffer: &mut String) {
         match self {
-            Section::Calendar(calendar) => calendar.clone(),
-            Section::Files(files) => files.html(),
+            Section::Calendar(calendar) => calendar.render_to(buffer),
+            Section::Files(files) => files.render_to(buffer),
         }
     }
 }
@@ -87,7 +87,7 @@ impl Scene {
             body{
                 div id="workspace" {
                     main id="windows" class=(self.layout) {
-                        @for window in &self.windows { (window.html()) }
+                        @for window in &self.windows { (window) }
                     }
                 }
                 @for (id,part) in &self.regions {div id=(id){(part)}}
@@ -222,8 +222,10 @@ impl Window {
         }
         .element()
     }
+}
 
-    pub fn html(&self) -> Markup {
+impl Render for Window {
+    fn render(&self) -> Markup {
         let style = frame_style(self.frame.bounds, self.frame.z);
         let title = &self.title;
         let (app, action) = match self.surface {
@@ -242,13 +244,13 @@ impl Window {
                         folio-surface aria-label=(title){
                             @if let Some(query)=&body.query{(query)}
                             div.surface-body{
-                                (body.section.html())
-                                @if let Some(panel)=&self.panel && panel.presentation==Presentation::Inline{(panel.html())}
+                                (body.section)
+                                @if let Some(panel)=&self.panel && panel.presentation==Presentation::Inline{(panel)}
                             }
                         }
                     }
                 }
-                @if let Some(panel)=&self.panel && panel.presentation!=Presentation::Inline{(panel.html())}
+                @if let Some(panel)=&self.panel && panel.presentation!=Presentation::Inline{(panel)}
             }
         }
     }

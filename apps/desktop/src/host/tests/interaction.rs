@@ -29,7 +29,7 @@ fn inspect_client(program: &str, args: &[&str], plugin: &str) -> Result<Client> 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut c = client(Mode::Calendar, 1280, 800);
     c.state.windows.launch(["Client".into()], false);
-    c.state.registrations = Registrations::parse(vec![format!("1={plugin}")], None, 1)?;
+    c.state.registrations = Registrations::new(vec![format!("1={plugin}").parse()?], None, 1)?;
     c.update();
     let mut command = vec![root.join(program).into_os_string()];
     command.extend(args.iter().map(std::ffi::OsString::from));
@@ -290,7 +290,7 @@ fn interaction_accessibility_refuses_ambiguous_windows() -> Result<()> {
     let mut c = client(Mode::Calendar, 1280, 800);
     c.state.windows.launch(["Two windows".into()], false);
     c.state.registrations =
-        Registrations::parse(vec![format!("1={}", adapter.display())], None, 1)?;
+        Registrations::new(vec![format!("1={}", adapter.display()).parse()?], None, 1)?;
     c.update();
     let script = r#"import gi
 gi.require_version("Gtk","3.0")
@@ -323,7 +323,7 @@ fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
     use folio_interaction::Value;
     let mut c = client(Mode::Calendar, 1400, 1050);
     c.state.windows.launch(["Print Studio".into()], false);
-    c.state.registrations = Registrations::parse(vec!["1=app".into()], None, 1)?;
+    c.state.registrations = Registrations::new(vec!["1=app".parse()?], None, 1)?;
     c.update();
     let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/print-studio");
     c.embed_ready(&[&[program.into()]])?;

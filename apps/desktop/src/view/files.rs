@@ -15,8 +15,8 @@ pub struct Item {
     details: Option<(String, String)>,
 }
 
-impl Item {
-    pub fn html(&self) -> Markup {
+impl Render for Item {
+    fn render(&self) -> Markup {
         html! {
             button.item.faded[self.dim].picked[self.picked] data-action=(cmd(self.id)) title=(self.name){
                 div.art{
@@ -37,17 +37,19 @@ pub struct BrowserView {
     empty: Option<&'static str>,
 }
 
-impl BrowserView {
-    pub fn html(&self) -> Markup {
+impl Render for BrowserView {
+    fn render(&self) -> Markup {
         html! {section.browser{
             div class=(self.class){
-                @for item in &self.items { (item.html()) }
+                @for item in &self.items { (item) }
                 @if let Some(text)=self.empty{p{(text)}}
             }
             (self.footer)
         }}
     }
+}
 
+impl BrowserView {
     /// Keep the scroll container for thumbnail, selection and highlight
     /// changes. A new page or listing starts at the top.
     pub fn same_page(&self, other: &Self) -> bool {

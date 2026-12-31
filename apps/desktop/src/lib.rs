@@ -46,11 +46,7 @@ impl App {
             "files" => Some(Self::Files),
             "local" => Some(Self::Local),
             key if key.starts_with("guest-") => {
-                let (client, number) = key.strip_prefix("guest-")?.split_once('-')?;
-                Some(Self::Guest(folio_wayland::WindowId {
-                    client: client.parse().ok()?,
-                    number: number.parse().ok()?,
-                }))
+                Some(Self::Guest(key.strip_prefix("guest-")?.parse().ok()?))
             }
             _ => {
                 let n = key.strip_prefix("files-")?.parse().ok()?;
@@ -132,10 +128,10 @@ struct Options {
     client_ids: Vec<String>,
     /// Opt in a launch by 1-based index. Use N=app or N=./trusted-executable.
     #[arg(long = "plugin", value_name = "N=PROVIDER")]
-    plugins: Vec<String>,
+    plugins: Vec<state::interaction::PluginSpec>,
     /// Inspect the selected launch on startup and show its app controls.
     #[arg(long, value_name = "N", conflicts_with = "panel")]
-    inspect: Option<usize>,
+    inspect: Option<std::num::NonZeroUsize>,
     /// Launch a Wayland app. Repeat --embed for another app. Put Folio options first.
     #[arg(long, num_args=1.., allow_hyphen_values=true, conflicts_with="html",value_name="COMMAND")]
     embed: Vec<OsString>,
@@ -166,7 +162,7 @@ pub fn run(default: Mode) -> Result<()> {
     let clients = commands(&options.embed)?;
     let launches = windows::Launches::new(&clients, &options.client_ids)?;
     let registrations =
-        state::interaction::Registrations::parse(options.plugins, options.inspect, clients.len())?;
+        state::interaction::Registrations::new(options.plugins, options.inspect, clients.len())?;
     let embedding = !clients.is_empty();
     let standalone = options.panel.is_some()
         && options.panel_placement == state::Presentation::Window
@@ -312,6 +308,17 @@ fn name(app: App) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_syntax_is_checked_by_clap() {
+        for spec in ["0=app", "app", "1=", "bad=./tool"] {
+            assert!(Options::try_parse_from(["folio", "--plugin", spec]).is_err());
+        }
+        assert!(Options::try_parse_from(["folio", "--inspect", "0"]).is_err());
+        assert!(
+            Options::try_parse_from(["folio", "--plugin", "2=./x=y", "--plugin", "1=app"]).is_ok()
+        );
+    }
 
     #[test]
     fn repeated_embed_preserves_argv_and_rejects_empty_groups() {

@@ -228,13 +228,28 @@ impl WindowBindings {
     }
 
     pub fn id(&self, key: &str) -> Option<Surface> {
-        self.names.keys().copied().find(|id| id.to_string() == key)
+        let id = key.parse::<Surface>().ok()?;
+        // Commands accept only the exact spelling emitted by trusted templates.
+        (self.names.contains_key(&id) && id.to_string() == key).then_some(id)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn guest_commands_require_a_canonical_live_id() {
+        let mut w = WindowBindings::new(Mode::Calendar, App::Calendar);
+        let id = Surface::first(0);
+        w.launch(["Terminal".into()], true);
+        assert_eq!(w.id("0-0"), Some(id));
+        for key in ["0-1", "00-0", "0-00", "+0-0", "0-+0", "guest-0-0"] {
+            assert_eq!(w.id(key), None);
+        }
+        w.closed(id, App::Calendar);
+        assert_eq!(w.id("0-0"), None);
+    }
+
     #[test]
     fn independently_minimize_zoom_close_and_restore() {
         let mut w = WindowBindings::new(Mode::Calendar, App::Calendar);

@@ -7,12 +7,37 @@ use binding::RevisionSource;
 pub use binding::{Binding, Edit, RefreshNotice};
 use folio_interaction::{Connection, Reply, Request, Snapshot, Values};
 use std::{
+    num::NonZeroUsize,
     os::unix::net::UnixStream,
     path::PathBuf,
     time::{Duration, Instant},
 };
 
-pub enum Endpoint {
+#[derive(Clone)]
+pub struct PluginSpec {
+    launch: NonZeroUsize,
+    endpoint: Endpoint,
+}
+
+impl std::str::FromStr for PluginSpec {
+    type Err = anyhow::Error;
+
+    fn from_str(entry: &str) -> Result<Self> {
+        let (index, source) = entry
+            .split_once('=')
+            .context("Use --plugin N=app or N=./path")?;
+        let launch = index.parse().context("Expected a 1-based launch number")?;
+        let endpoint = match source {
+            "app" => Endpoint::App,
+            "" => bail!("Expected app or an explicit plugin path"),
+            path => Endpoint::Sidecar(path.into()),
+        };
+        Ok(Self { launch, endpoint })
+    }
+}
+
+#[derive(Clone)]
+enum Endpoint {
     App,
     Sidecar(PathBuf),
 }
@@ -22,39 +47,42 @@ pub struct Registrations {
     pub inspect: Option<App>,
 }
 impl Registrations {
-    pub fn parse(options: Vec<String>, inspect: Option<usize>, count: usize) -> Result<Self> {
+    pub fn new(
+        options: Vec<PluginSpec>,
+        inspect: Option<NonZeroUsize>,
+        count: usize,
+    ) -> Result<Self> {
         let mut endpoints = BTreeMap::new();
-        for entry in options {
-            let (index, source) = entry
-                .split_once('=')
-                .context("Use --plugin N=app or N=./path")?;
-            let number: usize = index.parse()?;
+        for PluginSpec {
+            launch,
+            mut endpoint,
+        } in options
+        {
+            let index = launch.get() - 1;
             ensure!(
-                (1..=count).contains(&number),
+                index < count,
                 "Plugin target must be a 1-based --embed number"
             );
-            let endpoint = if source == "app" {
-                Endpoint::App
-            } else {
-                let path = PathBuf::from(source);
+            if let Endpoint::Sidecar(path) = &mut endpoint {
                 ensure!(
                     path.components().count() > 1 && path.is_file(),
                     "Use an explicit path to a trusted plugin"
                 );
-                Endpoint::Sidecar(path.canonicalize()?)
-            };
+                *path = path.canonicalize()?;
+            }
             ensure!(
-                endpoints.insert(number - 1, endpoint).is_none(),
-                "Duplicate plugin for launch {number}"
+                endpoints.insert(index, endpoint).is_none(),
+                "Duplicate plugin for launch {launch}"
             );
         }
         let inspect = inspect
             .map(|n| {
+                let index = n.get() - 1;
                 ensure!(
-                    n > 0 && endpoints.contains_key(&(n - 1)),
+                    endpoints.contains_key(&index),
                     "--inspect needs a matching --plugin"
                 );
-                Ok(App::Guest(folio_wayland::WindowId::first(n - 1)))
+                Ok(App::Guest(folio_wayland::WindowId::first(index)))
             })
             .transpose()?;
         Ok(Self { endpoints, inspect })
@@ -343,12 +371,13 @@ mod tests {
 
     #[test]
     fn explicit_per_launch_registration_only() -> Result<()> {
-        for source in ["0=app", "3=app", "app", "1=", "1=unknown"] {
-            assert!(Registrations::parse(vec![source.into()], None, 2).is_err());
+        for source in ["3=app", "1=unknown", "1=./nonexistent-plugin"] {
+            assert!(Registrations::new(vec![source.parse()?], None, 2).is_err());
         }
-        assert!(Registrations::parse(vec!["1=app".into(), "1=app".into()], None, 2).is_err());
-        assert!(Registrations::parse(vec!["2=app".into()], Some(1), 2).is_err());
-        let regs = Registrations::parse(vec!["2=app".into()], Some(2), 2)?;
+        let spec: PluginSpec = "2=app".parse()?;
+        assert!(Registrations::new(vec![spec.clone(), spec.clone()], None, 2).is_err());
+        assert!(Registrations::new(vec![spec.clone()], NonZeroUsize::new(1), 2).is_err());
+        let regs = Registrations::new(vec![spec], NonZeroUsize::new(2), 2)?;
         let channels = regs.channels()?;
         assert_eq!(regs.inspect, Some(App::Guest(WindowId::first(1))));
         assert_eq!(channels.guests.keys().copied().collect::<Vec<_>>(), vec![1]);

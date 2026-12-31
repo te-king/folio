@@ -70,6 +70,18 @@ impl std::fmt::Display for WindowId {
     }
 }
 
+impl std::str::FromStr for WindowId {
+    type Err = anyhow::Error;
+
+    fn from_str(value: &str) -> Result<Self> {
+        let (client, number) = value.split_once('-').context("Expected client-number")?;
+        Ok(Self {
+            client: client.parse()?,
+            number: number.parse()?,
+        })
+    }
+}
+
 /// Identity of the initiating button press across the host/compositor boundary.
 /// A delayed client request cannot take over a subsequent drag.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -392,6 +404,22 @@ impl Drop for ManagedProcess {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn window_ids_round_trip_and_reject_malformed_components() {
+        for id in [
+            WindowId::first(0),
+            WindowId {
+                client: usize::MAX,
+                number: u32::MAX,
+            },
+        ] {
+            assert_eq!(id.to_string().parse::<WindowId>().unwrap(), id);
+        }
+        for key in ["", "0", "-1", "1-", "1-2-3", "a-1", "2-4294967296"] {
+            assert!(key.parse::<WindowId>().is_err(), "{key}");
+        }
+    }
 
     #[test]
     fn parent_and_modal_changes_coalesce_independently_of_each_other_and_buffers() {

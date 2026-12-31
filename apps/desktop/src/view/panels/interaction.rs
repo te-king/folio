@@ -21,7 +21,10 @@ impl Widget {
         let a = s.action(key).ok()?;
         Some(Self::Invoke(a.name.clone(), a.label.clone()))
     }
-    pub fn html(&self) -> Markup {
+}
+
+impl Render for Widget {
+    fn render(&self) -> Markup {
         match self {
             Self::Invoke(key, label) => html! {
                 button.invoke data-action=(format!("invoke:{key}")){(label) (dark("next"))}

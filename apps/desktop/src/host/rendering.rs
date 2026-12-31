@@ -3,7 +3,7 @@
 use super::{BaseDocument, Client, NodeId, attach, view};
 use blitz_dom::{LocalName, QualName};
 use blitz_html::DocumentHtmlParser;
-use maud::Markup;
+use maud::{Markup, Render};
 
 fn child(dom: &BaseDocument, root: NodeId, selector: &str) -> NodeId {
     dom.query_selector_in(root, selector)
@@ -12,9 +12,13 @@ fn child(dom: &BaseDocument, root: NodeId, selector: &str) -> NodeId {
 }
 
 fn append(dom: &mut BaseDocument, parent: NodeId, html: &Markup) -> NodeId {
-    let mut m = dom.mutate();
-    DocumentHtmlParser::parse_inner_html_into_mutator(&mut m, parent, &html.0);
-    m.last_child_id(parent).expect("single-root fragment")
+    #[cfg(debug_assertions)]
+    let before = dom.get_node(parent).unwrap().children.len();
+    DocumentHtmlParser::parse_inner_html_into_mutator(&mut dom.mutate(), parent, &html.0);
+    let children = &dom.get_node(parent).unwrap().children;
+    #[cfg(debug_assertions)]
+    debug_assert_eq!(children.len(), before + 1, "expected one root per fragment");
+    *children.last().expect("single-root fragment")
 }
 
 // Walk left to right. Earlier siblings are already in their final positions.
@@ -87,7 +91,7 @@ fn patch_window(
         }
         (None, Some(panel)) => {
             let body = mount(dom, panel.presentation);
-            append(dom, body, &panel.html());
+            append(dom, body, &panel.render());
             changed = true;
         }
         (Some(before), Some(after)) if before == after => {}
@@ -95,7 +99,7 @@ fn patch_window(
             let panel = child(dom, root, ".panel");
             dom.mutate().remove_and_drop_node(panel);
             let body = mount(dom, after.presentation);
-            append(dom, body, &after.html());
+            append(dom, body, &after.render());
             changed = true;
         }
         (Some(before), Some(after)) => {
@@ -106,9 +110,7 @@ fn patch_window(
             if before.title != after.title {
                 attr(dom, panel, "aria-label", &after.title);
             }
-            patch_children(dom, panel, &before.blocks, &after.blocks, |block| {
-                block.html()
-            });
+            patch_children(dom, panel, &before.blocks, &after.blocks);
             changed = true;
         }
     }
@@ -145,7 +147,7 @@ fn patch_app(
         (view::Section::Files(a), view::Section::Files(b)) if a.same_page(b) => {
             if a.items != b.items {
                 let collection = child(dom, root, ".collection");
-                patch_children(dom, collection, &a.items, &b.items, |item| item.html());
+                patch_children(dom, collection, &a.items, &b.items);
                 changed = true;
             }
         }
@@ -153,7 +155,7 @@ fn patch_app(
             let body = child(dom, root, ".surface-body");
             let section = child(dom, body, "section");
             dom.mutate().remove_and_drop_node(section);
-            let section = append(dom, body, &new.section.html());
+            let section = append(dom, body, &new.section.render());
             place(dom, body, 0, section);
             changed = true;
         }
@@ -164,12 +166,11 @@ fn patch_app(
 /// Match each occurrence once. Multiple expressions can legitimately
 /// produce identical output, and keep doing so as their values change.
 /// Keep a form intact even when another block moves in front of it.
-fn patch_children<T: PartialEq>(
+fn patch_children<T: PartialEq + Render>(
     dom: &mut BaseDocument,
     parent: NodeId,
     old: &[T],
     new: &[T],
-    html: impl Fn(&T) -> Markup,
 ) {
     let nodes = dom.get_node(parent).unwrap().children.clone();
     debug_assert_eq!(nodes.len(), old.len());
@@ -191,7 +192,7 @@ fn patch_children<T: PartialEq>(
         }
     }
     for (i, (node, item)) in retained.into_iter().zip(new).enumerate() {
-        let node = node.unwrap_or_else(|| append(dom, parent, &html(item)));
+        let node = node.unwrap_or_else(|| append(dom, parent, &item.render()));
         place(dom, parent, i, node);
     }
 }
@@ -243,7 +244,7 @@ impl Client {
                 changed |= patch_window(dom, node, old, window);
                 node
             } else {
-                let node = append(dom, main, &window.html());
+                let node = append(dom, main, &window.render());
                 if let view::Surface::Native(id) = window.surface
                     && let Some(session) = &self.session
                 {

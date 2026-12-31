@@ -123,10 +123,10 @@ pub enum PanelBlock {
     },
 }
 
-impl PanelBlock {
-    pub fn html(&self) -> Markup {
+impl Render for PanelBlock {
+    fn render(&self) -> Markup {
         match self {
-            Self::Widget(widget) => widget.html(),
+            Self::Widget(widget) => widget.render(),
             Self::Context(context, facts) => html! {div.provider{
                 strong{(context)}
                 @for fact in facts{small{(fact)}}
@@ -248,10 +248,13 @@ impl PanelView {
             Presentation::Window => "panel standalone".into(),
         }
     }
-    pub fn html(&self) -> Markup {
+}
+
+impl Render for PanelView {
+    fn render(&self) -> Markup {
         let class = self.class();
         html! {aside class=(class) data-panel="true" id=(format!("panel-{}",self.app.key())) data-app=(self.app.key()) data-action="activate" aria-label=(self.title){
-            @for block in &self.blocks { (block.html()) }
+            @for block in &self.blocks { (block) }
         }}
     }
 }
