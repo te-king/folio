@@ -10,7 +10,7 @@ const LIVE_ATSPI: &str = concat!(
 
 fn wait_for_provider(c: &mut Client) {
     let start = Instant::now();
-    while matches!(c.state.dialog, Some(Dialog::Waiting(..))) {
+    while c.state.generating() || matches!(c.state.dialog, Some(Dialog::Waiting(..))) {
         c.read_guest();
         if c.state.poll() {
             c.update();
@@ -425,6 +425,90 @@ fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
 }
 
 #[test]
+#[ignore = "requires GTK3, PyGObject and a local loopback listener"]
+fn interaction_model_refines_print_preview_before_applying() -> Result<()> {
+    use crate::state::model_server::{Server, respond};
+    let mut c = inspect_client("examples/print-studio", &[], "app")?;
+    let owner = App::Guest(FIRST);
+    let server = Server::start(&mut c.state, 3)?;
+    let original = c.state.layer(owner).unwrap().source.clone();
+    c.click("[data-action='increase:copies']");
+    c.click(".ask");
+    c.send(UiEventData::Paste("Show all controls".into()));
+    c.enter();
+    let (all, request) = server.request()?;
+    respond(all, &original)?;
+    wait_for_provider(&mut c);
+
+    c.dom
+        .set_viewport(Viewport::new(320, 600, 1., ColorScheme::Light));
+    c.resize_desktop();
+    c.dom.resolve_at_time_origin();
+    let visible = |c: &Client, selector: &str| {
+        let modal = c.rect(".modal");
+        let target = c.rect(selector);
+        assert!(
+            target.y >= modal.y && target.y + target.height <= modal.y + modal.height,
+            "{selector} {target:?} outside {modal:?}"
+        );
+    };
+    visible(&c, "[data-action=refine-preview]");
+    c.tap("[data-action=refine-preview]");
+    visible(&c, "#editor");
+    visible(&c, "[data-action=generate]");
+    c.send(UiEventData::Paste("Show only the sections".into()));
+    c.enter();
+    let (first, _) = server.request()?;
+    let suggestion = r#"<aside aria-label="Booklet"><ol data-bind="sections"></ol></aside>"#;
+    respond(first, suggestion)?;
+    wait_for_provider(&mut c);
+    let impact = |c: &Client| {
+        let node = c.dom.query_selector(".draft-impact").unwrap().unwrap();
+        c.dom.get_node(node).unwrap().text_content()
+    };
+    assert_eq!(impact(&c), "Discard edits to copies");
+
+    c.dom
+        .set_viewport(Viewport::new(390, 844, 1., ColorScheme::Light));
+    c.resize_desktop();
+    c.dom.resolve_at_time_origin();
+    c.tap("[data-action=refine-preview]");
+    assert_eq!(
+        c.dom.get_focussed_node_id(),
+        c.dom.get_element_by_id("editor")
+    );
+    c.send(UiEventData::Paste("Add copies too".into()));
+    c.tap("[data-action=generate]");
+    let (second, follow_up) = server.request()?;
+    assert!(request["system"].as_str().unwrap().contains("sections"));
+    assert_eq!(follow_up["system"], request["system"]);
+    assert_eq!(
+        follow_up["prompt"],
+        format!("Current panel definition: {suggestion}\nRequest: Add copies too")
+    );
+    assert!(
+        c.dom
+            .query_selector("[data-action=accept]")
+            .unwrap()
+            .is_none()
+    );
+    let revised = r#"<aside aria-label="Booklet"><ol data-bind="sections"></ol><input data-bind="copies"></aside>"#;
+    respond(second, revised)?;
+    wait_for_provider(&mut c);
+    assert_eq!(impact(&c), "Keep edits to copies");
+    assert_eq!(c.state.layer(owner).unwrap().source, original);
+    c.tap("[data-action=accept]");
+    let installed = c.state.layer(owner).unwrap();
+    assert_eq!(installed.source, revised);
+    assert_eq!(installed.values.get("copies"), Some(13));
+    assert_eq!(
+        c.state.binding(owner).unwrap().snapshot.values()["copies"],
+        folio_interaction::Value::Integer(12)
+    );
+    Ok(())
+}
+
+#[test]
 #[ignore = "requires GTK3 and PyGObject"]
 fn interaction_press_cannot_approve_a_replacement_proof() -> Result<()> {
     let mut c = inspect_client("examples/print-studio", &[], "app")?;
@@ -706,11 +790,11 @@ fn interaction_native_selection_invalidates_generation_and_allows_retry() -> Res
         }
         let impact = c.rect(".draft-impact");
         assert!(impact.height > 0. && impact.y + impact.height <= preview.y);
-        c.click("[data-action=toggle-source]");
+        c.click("[data-action=view-source]");
         assert!(c.rect(".modal pre").height > 0.);
         assert!(c.rect(".draft-impact").height > 0.);
         assert!(c.rect(".modal > small").height > 0.);
-        c.click("[data-action=toggle-source]");
+        c.click("[data-action=view-layout]");
         assert_eq!(proposed(&c), edits);
         let notice = c.rect(".modal > small");
         let apply = c.rect("[data-action=accept]");

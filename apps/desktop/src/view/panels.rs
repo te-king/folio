@@ -457,6 +457,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         Dialog::Event(_)=>{"Event details"}
                         Dialog::File(_)=>{"Quick look"}
                         Dialog::Names(_)=>{"Review photo names"}
+                        Dialog::Review(review) if review.refining()=>{"Refine suggestion"}
                         Dialog::Review(_)=>{"Review suggestion"}
                     }
                 }
@@ -580,7 +581,9 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                 }
                 Dialog::Review(review)=>{
                     @let change=&review.replacement;
-                    p{(if change.panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}
+                    @if !review.refining() {
+                        p{(if change.panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}
+                    }
                     @if review.has_inspection() {
                         @if change.keeps_access() {
                             small{"Folio will keep access to the inspected controls. App changes still need approval."}
@@ -589,10 +592,10 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         }
                     }
                     @let layout=review.preview();
-                    @if change.panel.is_some() {
+                    @if change.panel.is_some() && !review.refining() {
                         div.review-mode {
                             strong{(if layout.is_some() {"Layout preview"} else {"HTML source"})}
-                            button id="review-toggle" data-action="toggle-source" {
+                            button id="review-toggle" data-action=(if layout.is_some() {"view-source"} else {"view-layout"}) {
                                 (if layout.is_some() {"View HTML"} else {"View layout"})
                             }
                         }
@@ -605,7 +608,26 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                             pre.review-source{(change.source)}
                         }
                     }
-                    button.primary data-action="accept"{"Apply"}
+                    @if review.refining() {
+                        @if s.generating() {
+                            p{"Updating preview…"}
+                        } @else {
+                            input id="editor" data-enter="generate" aria-label="Changes to this suggestion" placeholder="What would you change?";
+                        }
+                    }
+                    div.actions.review-actions {
+                        @if review.refining() {
+                            button data-action="view-layout"{(if s.generating() {"Stop and go back"} else {"Back"})}
+                            @if !s.generating() {
+                                button.primary data-action="generate"{"Update preview"}
+                            }
+                        } @else {
+                            @if change.panel.is_some() && s.model_enabled() {
+                                button data-action="refine-preview"{"Refine"}
+                            }
+                            button.primary data-action="accept"{"Apply"}
+                        }
+                    }
                 }
             }
         }

@@ -35,7 +35,7 @@ pub enum Action {
     ReviewNames,
     ApplyNames,
     UndoNames,
-    ToggleSource,
+    ShowReview(generation::ReviewPage),
     Accept,
     Preset(&'static str),
     Dismiss,
@@ -137,7 +137,9 @@ impl Action {
             ["decrease", name] => Adjust((*name).into(), false),
             ["generate"] => Generate,
             ["activate"] => Activate,
-            ["toggle-source"] => ToggleSource,
+            ["view-source"] => ShowReview(generation::ReviewPage::Source),
+            ["view-layout"] => ShowReview(generation::ReviewPage::Layout),
+            ["refine-preview"] => ShowReview(generation::ReviewPage::Refine),
             ["accept"] => Accept,
             ["dismiss"] => Dismiss,
             ["dismiss-update"] => DismissUpdate,
@@ -228,10 +230,7 @@ impl Dialog {
                 Self::Event(_) => matches!(command, Calendar(CalendarAction::Remove)),
                 Self::File(..) | Self::Closed => false,
                 Self::Names(..) => matches!(command, ApplyNames),
-                Self::Review(review) => {
-                    matches!(command, Accept)
-                        || (review.replacement.panel.is_some() && matches!(command, ToggleSource))
-                }
+                Self::Review(review) => review.allows(command),
             }
     }
 }

@@ -730,7 +730,7 @@ fn reviewing_dismissal_explains_access_without_releasing_it_on_cancel() -> Resul
     let page = crate::view::page(&d);
     assert!(page.contains("Dismiss the current panel?"));
     assert!(!page.contains("View HTML"));
-    d.command(owner, "toggle-source", "")?;
+    d.command(owner, "view-source", "")?;
     assert_eq!(crate::view::page(&d), page);
     assert!(page.contains("Folio will give up access to the inspected controls."));
     d.command(owner, "cancel", "")?;
@@ -746,15 +746,74 @@ fn reviewing_dismissal_explains_access_without_releasing_it_on_cancel() -> Resul
 }
 
 #[test]
+fn refinement_rechecks_the_inspection_before_sending() -> Result<()> {
+    let (mut d, owner, plugin) = inspected()?;
+    d.command(owner, "ask", "")?;
+    d.begin_generation("Only show the cell")?
+        .complete(Ok(COMPACT.into()));
+    next(&mut d)?;
+    d.command(owner, "refine-preview", "")?;
+    let notice = queued_change(&d, &plugin, "first")?;
+    assert!(d.begin_generation("Edit the heading").is_err());
+    assert!(d.dialog.is_none() && !d.generating());
+    d.receive(notice)?;
+    exchange(&mut d, &plugin, live("second", 34)?)?;
+    assert_ne!(d.layer(owner).unwrap().source, COMPACT);
+    Ok(())
+}
+
+#[test]
+fn refinement_uses_preview_source_but_only_apply_can_release_grants() -> Result<()> {
+    let (mut d, owner, _plugin) = inspected()?;
+    d.panel_command(owner, "increase:a1", "")?;
+    d.command(owner, "ask", "")?;
+    let local = "<aside aria-label='Notes'><p>Ready</p></aside>";
+    d.begin_generation("Just say Ready")?
+        .complete(Ok(local.into()));
+    next(&mut d)?;
+    assert!(d.begin_generation("Skip the review").is_err());
+    d.command(owner, "view-source", "")?;
+    d.command(owner, "refine-preview", "")?;
+    for invalid in ["REFUSE", "<aside><input data-bind='b9'></aside>"] {
+        let change = d.begin_generation("Include b9")?;
+        change.complete(Ok(invalid.into()));
+        assert!(next(&mut d).is_err());
+        assert!(
+            matches!(&d.dialog, Some(Dialog::Review(r)) if r.refining() && r.replacement.source == local)
+        );
+    }
+    // A completed reply can already be in the desktop inbox when Back
+    // wins the race with the next UI poll.
+    d.begin_generation("Dismiss")?
+        .complete(Ok("<aside hidden></aside>".into()));
+    d.command(owner, "view-layout", "")?;
+    d.command(owner, "refine-preview", "")?;
+    let retry = d.begin_generation("Include the cell")?;
+    assert_eq!(
+        retry.request.prompt,
+        format!("Current panel definition: {local}\nRequest: Include the cell")
+    );
+    assert!(!d.poll());
+    assert!(d.generating());
+    retry.complete(Ok(COMPACT.into()));
+    next(&mut d)?;
+    assert!(matches!(&d.dialog, Some(Dialog::Review(r)) if r.replacement.drafts.kept == ["a1"]));
+    d.command(owner, "accept", "")?;
+    assert!(d.binding(owner).is_some());
+    assert_eq!(d.layer(owner).unwrap().values.get("a1"), Some(11));
+    Ok(())
+}
+
+#[test]
 fn model_review_source_switch_rechecks_the_inspection() -> Result<()> {
     let (mut d, owner, socket) = inspected()?;
     d.command(owner, "ask", "")?;
     d.begin_generation("Only show the cell")?
         .complete(Ok(COMPACT.into()));
     next(&mut d)?;
-    d.command(owner, "toggle-source", "")?;
+    d.command(owner, "view-source", "")?;
     let notice = queued_change(&d, &socket, "first")?;
-    assert!(d.command(owner, "toggle-source", "").is_err());
+    assert!(d.command(owner, "view-layout", "").is_err());
     assert!(d.dialog.is_none());
     assert!(d.command(owner, "accept", "").is_err());
     d.receive(notice)?;

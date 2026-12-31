@@ -10,6 +10,8 @@ mod calendar;
 mod files;
 mod generation;
 #[cfg(test)]
+pub(crate) mod model_server;
+#[cfg(test)]
 use crate::Mode;
 use crate::{
     App,
@@ -332,10 +334,13 @@ impl Desktop {
             return Ok(CommandEffect::Unchanged);
         }
         self.ensure_instance(app)?;
-        if let Some(dialog) = &self.dialog
-            && (self.context != app || !dialog.allows(&action))
-        {
-            return Ok(CommandEffect::Unchanged);
+        match &self.dialog {
+            Some(dialog) if self.context != app || !dialog.allows(&action) => {
+                return Ok(CommandEffect::Unchanged);
+            }
+            // A delayed submit cannot start a turn after its editor closes.
+            None if matches!(action, A::Generate) => bail!("Open Ask Folio first"),
+            _ => {}
         }
         if matches!(
             action,
@@ -451,17 +456,11 @@ impl Desktop {
                 self.windows.shell.dismiss_startup_focus();
                 self.dialog = Some(Dialog::Ask);
             }
-            A::ToggleSource => {
-                self.toggle_review_source(app)?;
+            A::ShowReview(page) => {
+                self.show_review(app, page)?;
                 return Ok(CommandEffect::Unchanged);
             }
             A::Generate => {
-                // A delayed submit from a canceled editor must not start
-                // another request against whichever window now has focus.
-                ensure!(
-                    matches!(self.dialog, Some(Dialog::Ask)),
-                    "Open Ask Folio first"
-                );
                 self.request(value)?;
                 return Ok(CommandEffect::Unchanged);
             }
@@ -705,13 +704,13 @@ mod tests {
             d.begin_generation("Change steps and defaults")?
                 .complete(Ok(next.clone()));
             assert!(d.poll());
-            for _ in 0..2 {
+            for page in ["view-source", "view-layout"] {
                 let Some(Dialog::Review(review)) = &d.dialog else {
                     bail!("Expected review")
                 };
                 assert_eq!(review.replacement.drafts.kept, ["price"]);
                 assert_eq!(review.replacement.drafts.reset, ["guests"]);
-                d.command(app, "toggle-source", "")?;
+                d.command(app, page, "")?;
             }
             assert_eq!(d.layer(app).unwrap().values.get("guests"), Some(390));
             d.command(app, action, "")?;

@@ -31,6 +31,8 @@ For the first example, **Layout preview** shows the `gaps` highlight, the count 
 
 The preview shows the order of controls, declared defaults and formulas. It does not load live rows, fill in existing drafts or evaluate expressions. Use **View HTML** to check the exact fragment and **View layout** to return. **Page Up** and **Page Down** scroll long proposals. **Tab** moves between the dialog controls and **Enter** activates the focused button. Choose **Apply** to accept or **Esc** to cancel.
 
+With local generation enabled, choose **Refine** on the first suggestion and enter “Keep the highlights and hide the list”. **Update preview** or **Enter** requests another complete fragment using the proposed HTML. **Back** returns to the previous suggestion. **Stop and go back** cancels a pending revision. A refusal or invalid reply leaves the suggestion available for another attempt. A successful update replaces that suggestion. **Esc** discards the whole review. A dismissal has no layout to refine.
+
 ### What happens to unsaved edits
 
 The review lists affected field names in both views. A form keeps its draft when the same field returns. A compatible numeric value survives even if the fragment declares a different default. When a new range or step excludes an edited value, Folio shows **Reset to default**. Removing the field or dismissing the panel discards its draft. Replacing a photo naming plan clears its exclusions, even when the prefix survives.

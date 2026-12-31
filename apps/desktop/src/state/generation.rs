@@ -12,9 +12,11 @@ pub(super) struct Pending {
     target: ReviewTarget,
 }
 
-enum ReviewPage {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReviewPage {
     Layout,
     Source,
+    Refine,
 }
 
 pub struct Review {
@@ -26,8 +28,25 @@ pub struct Review {
 impl Review {
     pub fn preview(&self) -> Option<&Panel> {
         match self.page {
-            ReviewPage::Layout => self.replacement.panel.as_ref(),
+            ReviewPage::Layout | ReviewPage::Refine => self.replacement.panel.as_ref(),
             ReviewPage::Source => None,
+        }
+    }
+
+    pub fn refining(&self) -> bool {
+        self.page == ReviewPage::Refine
+    }
+
+    pub(super) fn allows(&self, action: &Action) -> bool {
+        match action {
+            Action::Accept => !self.refining(),
+            Action::Generate => self.refining(),
+            Action::ShowReview(page) => {
+                self.replacement.panel.is_some()
+                    && self.page != *page
+                    && (!self.refining() || *page == ReviewPage::Layout)
+            }
+            _ => false,
         }
     }
 
@@ -66,9 +85,24 @@ impl Desktop {
     pub(crate) fn begin_generation(&mut self, prompt: &str) -> Result<Generation> {
         ensure!(!self.generating(), "Waiting for a response");
         let owner = self.context;
-        let target = ReviewTarget::capture(self, owner)?;
+        // A refinement edits the proposed definition. Authority and draft
+        // migration still belong to the installed panel until Apply.
+        let (target, source) = match &self.dialog {
+            Some(Dialog::Review(review)) => {
+                ensure!(review.refining(), "Choose Refine first");
+                if let Err(error) = review.target.check(self, owner) {
+                    self.cancel();
+                    return Err(error);
+                }
+                (review.target, Some(review.replacement.source.as_str()))
+            }
+            _ => (
+                ReviewTarget::capture(self, owner)?,
+                self.layer(owner).map(|l| l.source.as_str()),
+            ),
+        };
         let scope = self.panel_scope(owner);
-        let request = scope.request(prompt, self.layer(owner).map(|l| l.source.as_str()))?;
+        let request = scope.request(prompt, source)?;
         self.revision += 1;
         let id = self.revision;
         self.pending = Some(Pending { id, target, scope });
@@ -136,22 +170,21 @@ impl Desktop {
         Ok(true)
     }
 
-    // Both review commands must retire a stale proposal even when a plugin
+    // All review commands must retire a stale proposal even when a plugin
     // notice is queued but the desktop has not yet processed it.
     fn take_review(&mut self, app: App) -> Result<Review> {
         let Some(Dialog::Review(review)) = self.dialog.take() else {
             bail!("Review the suggestion first")
         };
+        // Leaving the editor also invalidates any reply already queued.
+        self.cancel_generation();
         review.target.check(self, app)?;
         Ok(review)
     }
 
-    pub(super) fn toggle_review_source(&mut self, app: App) -> Result<()> {
+    pub(super) fn show_review(&mut self, app: App, page: ReviewPage) -> Result<()> {
         let mut review = self.take_review(app)?;
-        review.page = match review.page {
-            ReviewPage::Layout => ReviewPage::Source,
-            ReviewPage::Source => ReviewPage::Layout,
-        };
+        review.page = page;
         self.dialog = Some(Dialog::Review(review));
         Ok(())
     }

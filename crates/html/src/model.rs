@@ -47,7 +47,8 @@ impl PanelScope {
         }
     }
 
-    /// Use the accepted source definition, never a rendering of the panel.
+    /// Use the source of the installed panel or a validated preview.
+    /// Rendered values and the host's draft state stay private.
     pub fn request(&self, request: &str, current: Option<&str>) -> Result<ModelRequest> {
         ensure!(
             !request.trim().is_empty() && request.len() <= 1024,

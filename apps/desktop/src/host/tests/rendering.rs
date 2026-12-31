@@ -470,10 +470,10 @@ fn model_review_is_inert_and_does_not_replace_an_editor_or_its_draft() -> Result
     let expected = render(&mut c.dom, 390, 844);
     let mut export = parse(&view::page(&c.state), 390, 844);
     assert!(expected == render(&mut export, 390, 844));
-    c.click("[data-action=toggle-source]");
+    c.click("[data-action=view-source]");
     assert!(c.rect(".modal pre").height > 0.);
     assert!(c.dom.query_selector(".panel-preview").unwrap().is_none());
-    c.click("[data-action=toggle-source]");
+    c.click("[data-action=view-layout]");
     assert!(c.rect(".panel-preview").height > 0.);
     c.click(".modal [data-action=cancel]");
     assert_eq!(c.node("#files-query"), field);

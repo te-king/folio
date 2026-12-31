@@ -1,73 +1,7 @@
 //! Hold the server response until a desktop action retires the request.
 //! Wait for observable socket events rather than guessing worker timings.
 use super::*;
-use serde_json::{Value, json};
-use std::{
-    io::{BufRead, BufReader, ErrorKind, Read},
-    net::{TcpListener, TcpStream},
-};
-
-const TIMEOUT: Duration = Duration::from_secs(3);
-
-struct Server(mpsc::Receiver<TcpStream>);
-
-impl Server {
-    fn start(desktop: &mut Desktop, requests: usize) -> Result<Self> {
-        let listener = TcpListener::bind("127.0.0.1:0")?;
-        desktop.model = Some(generation::Worker::on_port(
-            "local-test".into(),
-            listener.local_addr()?.port(),
-        )?);
-        let (tx, rx) = mpsc::sync_channel(1);
-        std::thread::spawn(move || {
-            for stream in listener.incoming().take(requests) {
-                if tx.send(stream.unwrap()).is_err() {
-                    break;
-                }
-            }
-        });
-        Ok(Self(rx))
-    }
-
-    fn request(&self) -> Result<(TcpStream, Value)> {
-        let stream = self.0.recv_timeout(TIMEOUT)?;
-        stream.set_read_timeout(Some(TIMEOUT))?;
-        stream.set_write_timeout(Some(TIMEOUT))?;
-        let mut reader = BufReader::new(&stream);
-        let mut line = String::new();
-        loop {
-            line.clear();
-            ensure!(reader.read_line(&mut line)? != 0, "Missing request body");
-            if line.trim().is_empty() {
-                break;
-            }
-        }
-        let payload = serde_json::Deserializer::from_reader(reader)
-            .into_iter::<Value>()
-            .next()
-            .context("Missing request")??;
-        assert_eq!(payload["model"], "local-test");
-        Ok((stream, payload))
-    }
-}
-
-fn closed(mut stream: TcpStream) -> Result<()> {
-    match stream.read(&mut [0]) {
-        Ok(0) => Ok(()),
-        Err(e) if e.kind() == ErrorKind::ConnectionReset => Ok(()),
-        result => bail!("The canceled request was still connected: {result:?}"),
-    }
-}
-
-fn respond(mut stream: TcpStream, html: &str) -> Result<()> {
-    let body = json!({"done":true,"response":html}).to_string();
-    write!(
-        stream,
-        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\n\r\n{body}",
-        body.len()
-    )?;
-    Ok(())
-}
+use crate::state::model_server::{Server, TIMEOUT, closed, respond};
 
 fn ask(d: &mut Desktop, owner: App) -> Result<()> {
     d.command(owner, "ask", "")?;
@@ -191,5 +125,40 @@ fn interaction_model_repeated_cancellation_never_delivers_a_stale_error() -> Res
     next(&mut d)?;
     assert!(matches!(d.dialog, Some(Dialog::Review(_))));
     assert!(!d.poll() && d.error.is_none());
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires a local loopback listener"]
+fn interaction_model_back_restores_review_and_change_retires_refinement() -> Result<()> {
+    let (mut d, owner, plugin) = inspected()?;
+    let server = Server::start(&mut d, 3)?;
+    ask(&mut d, owner)?;
+    let (first, _) = server.request()?;
+    respond(first, COMPACT)?;
+    next(&mut d)?;
+
+    d.command(owner, "refine-preview", "")?;
+    d.command(owner, "generate", "Change the heading")?;
+    let (second, _) = server.request()?;
+    d.command(owner, "accept", "")?;
+    assert!(d.generating());
+    assert_ne!(d.layer(owner).unwrap().source, COMPACT);
+    d.command(owner, "view-layout", "")?;
+    closed(second)?;
+    assert!(!d.generating());
+    assert!(
+        matches!(&d.dialog, Some(Dialog::Review(r)) if !r.refining() && r.replacement.source == COMPACT)
+    );
+
+    d.command(owner, "refine-preview", "")?;
+    d.command(owner, "generate", "Add a total")?;
+    let (retry, _) = server.request()?;
+    notify(&mut d, &plugin, "first")?;
+    closed(retry)?;
+    assert!(d.dialog.is_none() && !d.generating());
+    exchange(&mut d, &plugin, live("second", 34)?)?;
+    assert!(d.command(owner, "accept", "").is_err());
+    assert_eq!(d.layer(owner).unwrap().values.get("a1"), Some(34));
     Ok(())
 }

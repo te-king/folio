@@ -149,6 +149,8 @@ Edit [examples/focus.html](examples/focus.html) and rerun the command above. For
 
 With an installed local Ollama model, add `--model MODEL_NAME`. Ask Folio proposes a complete HTML fragment. Folio validates the fragment and shows a read-only layout preview. The review lists any edits the new layout will keep, discard or reset. Choose **View HTML** to inspect the source. Only **Apply** replaces or dismisses the current panel. The prompt, app instructions and previous panel definition go to loopback. File contents, calendar entries and live input values stay in the host. Data typed into a prompt is part of the prompt.
 
+Choose **Refine** to ask for changes before applying a layout. **Update preview** uses the suggestion you are looking at. Your installed panel, drafts and app access stay in place until you choose **Apply**. **Back** returns to the suggestion and **Stop and go back** interrupts a pending revision.
+
 Choose **Cancel** to close the request and ask again. If the inspected app reports a change, Folio cancels the old request and refreshes its controls. A late reply cannot replace the new suggestion.
 
 ## Export or test
