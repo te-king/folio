@@ -136,6 +136,8 @@ For a provider in another language, the exchange after inspection looks like thi
 3. Folio cancels stale reviews and resets drafts and undo while retaining the validated layout and keyboard focus. A confirmed write still awaits its receipt and is never retried automatically. A changed selection or updated row membership is allowed within the same collection definitions.
 4. Dismissing a panel stops further refreshes. One last revision-only notice may arrive and is ignored. A late refresh cannot reopen a panel. A disconnect, malformed frame, duplicate notice or wrong revision revokes the channel. The app keeps running. Reopen it to reconnect.
 
+If the selection changes while you hold a panel button down, releasing it cannot apply that press to the refreshed selection. Check the new selection and press again. The same rule protects a replacement review that appears under the pointer.
+
 After a successful live refresh, the panel lists the keys of edits whose values were lost, including any reset local calculator inputs. A draft that matches the incoming value needs no warning. The panel also reports expired undo. The notice contains no values, labels or row IDs. Dismissing it leaves the subscription and any newer edits intact.
 
 Live updates require a host that understands this extension. Providers using the original request/reply protocol can omit `live` and continue using explicit inspection.

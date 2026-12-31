@@ -3,11 +3,13 @@ mod application;
 mod embedded;
 mod focus;
 mod frames;
+mod input;
 mod rendering;
 mod switcher;
 use crate::windows::{Content, FocusBatch, LayoutSession};
 use embedded::Session;
 use folio_wayland::{Update, WindowId};
+use input::Intent;
 
 use crate::{
     App, icons,
@@ -18,14 +20,11 @@ use anyhow::Result;
 use anyrender::{ImageRenderer, PaintScene};
 use anyrender_vello::VelloWindowRenderer;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
-use blitz_dom::{
-    BaseDocument, DocGuard, DocGuardMut, Document, DocumentConfig, EventDriver, EventHandler,
-    NodeId,
-};
+use blitz_dom::{BaseDocument, DocGuard, DocGuardMut, Document, DocumentConfig, NodeId};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_shell::{BlitzApplication, BlitzShellProxy, WindowConfig, create_default_event_loop};
 use blitz_traits::{
-    events::{DomEvent, DomEventData, EventState, UiEvent},
+    events::UiEvent,
     net::DataUriNetProvider,
     shell::{ColorScheme, Viewport},
 };
@@ -144,76 +143,6 @@ fn render(doc: &mut BaseDocument, w: u32, h: u32) -> Vec<u8> {
     );
     pixels
 }
-struct Intent {
-    app: Option<App>,
-    cmd: String,
-    value: String,
-    panel: bool,
-}
-struct Input<'a>(&'a mut Option<Intent>);
-impl EventHandler for Input<'_> {
-    fn handle_event(
-        &mut self,
-        chain: &[NodeId],
-        event: &mut DomEvent,
-        doc: &mut dyn Document,
-        state: &mut EventState,
-    ) {
-        let dom = doc.inner();
-        let attr = |name: &str| {
-            chain.iter().find_map(|&id| {
-                dom.get_node(id)?
-                    .element_data()?
-                    .attr(blitz_dom::LocalName::from(name))
-            })
-        };
-        let cmd = match &event.data {
-            DomEventData::Input(_) if attr("data-field").is_some() => Some("edit"),
-            DomEventData::Click(_) => {
-                attr("data-action").or_else(|| attr("data-app").map(|_| "activate"))
-            }
-            DomEventData::KeyDown(k) if k.key == Key::Named(NamedKey::Escape) => Some("cancel"),
-            DomEventData::KeyDown(k)
-                if k.key == Key::Named(NamedKey::Enter)
-                    && !k.is_composing
-                    && !k.is_auto_repeating =>
-            {
-                attr("data-enter").or_else(|| {
-                    let (node, button) = focus::focused_button(&dom)?;
-                    if !chain.contains(&node) {
-                        return None;
-                    }
-                    button.attr(blitz_dom::LocalName::from("data-action"))
-                })
-            }
-            DomEventData::Submit(_) => {
-                state.prevent_default();
-                None
-            }
-            _ => None,
-        };
-        if let Some(cmd) = cmd {
-            let app = attr("data-app").and_then(App::from_key);
-            let field = attr("data-field").unwrap_or("editor");
-            let value = dom
-                .get_element_by_id(field)
-                .and_then(|id| dom.get_node(id)?.element_data()?.text_input_data())
-                .map(|e| e.editor.text().to_string())
-                .unwrap_or_default();
-            if !matches!(cmd, "activate" | "edit") {
-                state.prevent_default();
-            }
-            state.request_redraw();
-            *self.0 = Some(Intent {
-                app,
-                cmd: cmd.to_string(),
-                value,
-                panel: attr("data-panel").is_some(),
-            });
-        }
-    }
-}
-
 struct Client {
     // Close interaction sockets before the compositor waits for its children.
     state: Desktop,
@@ -221,6 +150,7 @@ struct Client {
     dom: HtmlDocument,
     previous: view::Scene,
     grab: Option<frames::Grab>,
+    press: Option<input::Press>,
     frame_dirty: bool,
     layout_deferred: bool,
     switcher: Option<switcher::Switcher>,
@@ -243,6 +173,7 @@ impl Client {
             state,
             previous,
             grab: None,
+            press: None,
             frame_dirty: false,
             layout_deferred: false,
             switcher: None,
@@ -507,11 +438,12 @@ impl Document for Client {
     }
     fn handle_ui_event(&mut self, event: UiEvent) {
         use blitz_traits::events::UiEventData::*;
+        let click = input::Click::begin(&mut self.press, &event.data);
         let keyboard = matches!(
             event.data,
             KeyDown(_) | KeyUp(_) | Ime(_) | Paste(_) | AppleStandardKeybinding(_)
         );
-        if !self.focused && keyboard {
+        if !self.focused && (keyboard || matches!(event.data, PointerDown(_))) {
             return;
         }
         if matches!(event.data, PointerDown(_) | WindowBlur | KeyDown(_)) {
@@ -585,35 +517,23 @@ impl Document for Client {
         if self.traverse(&event.data) {
             return;
         }
-        let mut action = None;
-        EventDriver::new(&mut self.dom, Input(&mut action)).handle_ui_event(event);
         if let Some(Intent {
-            app,
+            owner,
             cmd,
             value,
             panel,
-        }) = action
+        }) = self.html_input(event, click)
         {
             if cmd == "edit" {
-                if let Some(app) = app
-                    && self.state.dialog.is_none()
-                    && self.state.windows.active() == Some(self.state.panel_target(app))
+                if self.state.dialog.is_none()
+                    && self.state.windows.active() == Some(self.state.panel_target(owner))
                 {
-                    self.previous.record_edit(app, &value);
-                    self.state.edit(app, value);
+                    self.previous.record_edit(owner, &value);
+                    self.state.edit(owner, value);
                     self.update();
                 }
                 return;
             }
-            let owner = app.unwrap_or_else(|| {
-                if cmd == "ask"
-                    && let Some(id) = self.state.windows.guest()
-                {
-                    App::Guest(id)
-                } else {
-                    self.state.context
-                }
-            });
             // Fix the command owner before draining client updates. A
             // queued hint can change where a show, minimize or close
             // lands. A new toplevel can also invalidate a quit review.

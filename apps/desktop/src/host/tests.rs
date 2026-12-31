@@ -37,11 +37,7 @@ impl Client {
             r.width >= 44. && r.height >= 44.,
             "Small target {selector} {r:?}"
         );
-        let mut p = Self::pointer(
-            (r.x + r.width / 2.) as f32,
-            (r.y + r.height / 2.) as f32,
-            MouseEventButton::Main,
-        );
+        let mut p = self.pointer_at(selector, MouseEventButton::Main);
         p.id = BlitzPointerId::finger(1);
         p.buttons = MouseEventButtons::Primary;
         self.send(UiEventData::PointerMove(p.clone()));
@@ -51,16 +47,23 @@ impl Client {
         self.send(UiEventData::PointerUp(p.clone()));
         self.send(UiEventData::PointerLeave(p));
     }
-    fn click_button(&mut self, selector: &str, button: MouseEventButton) {
+    fn pointer_at(&self, selector: &str, button: MouseEventButton) -> BlitzPointerEvent {
         let r = self.rect(selector);
         assert!(r.width > 0. && r.height > 0., "No bounds for {selector}");
         let (x, y) = ((r.x + r.width / 2.) as f32, (r.y + r.height / 2.) as f32);
-        let mut e = Self::pointer(x, y, button);
+        Self::pointer(x, y, button)
+    }
+    fn press_control(&mut self, selector: &str, button: MouseEventButton) -> BlitzPointerEvent {
+        let mut e = self.pointer_at(selector, button);
         self.send(UiEventData::PointerMove(e.clone()));
         e.buttons = MouseEventButtons::Primary;
         self.send(UiEventData::PointerDown(e.clone()));
         e.buttons = MouseEventButtons::None;
-        self.send(UiEventData::PointerUp(e));
+        e
+    }
+    fn click_button(&mut self, selector: &str, button: MouseEventButton) {
+        let release = self.press_control(selector, button);
+        self.send(UiEventData::PointerUp(release));
     }
     fn pointer(x: f32, y: f32, button: MouseEventButton) -> BlitzPointerEvent {
         BlitzPointerEvent {
@@ -141,6 +144,89 @@ impl Client {
         }));
     }
 }
+#[test]
+fn html_press_requires_a_matching_pointer_and_control() {
+    use MouseEventButton::Main;
+    use UiEventData::*;
+    let mut c = client(Mode::Calendar, 1280, 800);
+    let month = "[data-action=month]";
+    let release = c.pointer_at(month, Main);
+    c.send(PointerUp(release.clone()));
+    assert_eq!(c.state.calendar.view, View::Week);
+    let day = c.press_control("[data-action=day]", Main);
+    c.send(PointerUp(release));
+    c.send(PointerUp(day));
+    assert_eq!(c.state.calendar.view, View::Week);
+
+    let release = c.press_control(month, Main);
+    let mut other = release.clone();
+    other.id = BlitzPointerId::finger(2);
+    c.send(PointerUp(other.clone()));
+    c.send(PointerCancel(other));
+    assert_eq!(c.state.calendar.view, View::Week);
+    c.send(PointerUp(release));
+    assert_eq!(c.state.calendar.view, View::Month);
+}
+
+#[test]
+fn html_press_ends_on_cancel_leave_or_blur() {
+    use UiEventData::*;
+    let mut c = client(Mode::Calendar, 390, 844);
+    let menu = "[data-action=windows]";
+    for cancel in [PointerCancel, PointerLeave, |_| WindowBlur] {
+        let mut touch = c.pointer_at(menu, MouseEventButton::Main);
+        touch.id = BlitzPointerId::finger(1);
+        touch.buttons = MouseEventButtons::Primary;
+        c.send(PointerDown(touch.clone()));
+        c.send(cancel(touch.clone()));
+        if !c.focused {
+            c.send(WindowFocus);
+        }
+        touch.buttons = MouseEventButtons::None;
+        c.send(PointerUp(touch));
+        assert!(c.state.dialog.is_none());
+    }
+    c.tap(menu);
+    assert!(matches!(
+        c.state.dialog,
+        Some(crate::state::Dialog::Windows(_))
+    ));
+}
+
+#[test]
+fn html_press_cannot_cancel_a_reopened_dialog() {
+    let mut c = client(Mode::Calendar, 1280, 800);
+    c.click(".ask");
+    let cancel = ".modal [data-action=cancel]";
+    let release = c.press_control(cancel, MouseEventButton::Main);
+    c.key_event(Code::Escape, keyboard_types::Modifiers::empty(), true);
+    assert!(c.state.dialog.is_none());
+    let ask = c.dom.query_selector(".ask").unwrap().unwrap();
+    c.dom.set_focus_to(ask);
+    c.enter();
+    c.send(UiEventData::PointerUp(release));
+    assert!(matches!(c.state.dialog, Some(crate::state::Dialog::Ask)));
+    c.click(cancel);
+    assert!(c.state.dialog.is_none());
+}
+
+#[test]
+fn html_press_belongs_to_the_button_across_an_unrelated_update() {
+    let mut c = client(Mode::Calendar, 1280, 800);
+    let button = "[data-action=month]";
+    let mut release = c.press_control("[data-action=month] span", MouseEventButton::Main);
+    c.state.error = Some("Unrelated notice".into());
+    c.update();
+    c.dom.resolve_at_time_origin();
+    // Release in the padding, outside the label but inside the same button.
+    let x = c.rect(button).x as f32 + 5.;
+    release.coords.client_x = x;
+    release.coords.page_x = x;
+    release.coords.screen_x = x;
+    c.send(UiEventData::PointerUp(release));
+    assert_eq!(c.state.calendar.view, View::Month);
+}
+
 #[test]
 fn calendar_clicks_and_draft() {
     let mut c = client(Mode::Calendar, 1280, 800);

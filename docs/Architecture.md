@@ -115,6 +115,10 @@ The shell resolves one keyboard destination. Host blur suspends delivery. A moda
 
 Ask Folio targets the selected window. Opening or cancelling Ask preserves that window and its placement. A client exit invalidates its request, closes associated panels and leaves any open review with a window-closed message.
 
+[HTML input](../apps/desktop/src/host/input.rs) resolves the owning app and actionable ancestor on both press and release. Blitz can generate a click at the release location alone. Folio requires the same primary pointer, mounted control and owner. A label and icon inside one button share that control. Blitz clears its pressed node on removal, so reusing a node ID cannot revive a press. Cancellation, leaving the document, losing focus or starting another press ends the gesture. The host consumes each matching release before routing it, even when a native surface or frame handles it.
+
+A panel or dialog press also records the host request ID of the displayed inspection. A live refresh can keep a button mounted while changing what it acts on. In that case the user must press again. This check retains no values or provider tokens. The interaction layer still checks the worker’s latest observation before accepting changes. Keyboard activation follows the focused control independently.
+
 The host maps pointer input through the inverse paint transform. Smithay hit-tests front to back, including client input regions. Hover and keyboard focus are independent. Folio dialogs take priority over client input.
 
 The seat owns delivery of keys, buttons and their releases. Switching windows or withdrawing the toplevel buffer ends held input and clears grab serials. A window can remain selected through a fast remap, but the seat accepts input only while it has a buffer. A key for another window or a release with no matching press is discarded. Within one window a grabbed menu can borrow keyboard focus. If the pressed menu or subsurface leaves the input tree, its pointer grab ends even when the toplevel stays active.

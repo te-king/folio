@@ -143,6 +143,12 @@ impl Desktop {
     pub fn binding(&self, app: App) -> Option<&Binding> {
         self.layer(app)?.binding.as_ref()
     }
+    /// Identity of the controls on screen. Only current_inspection can
+    /// authorize an operation against the worker's latest observation.
+    pub(crate) fn displayed_inspection(&self, app: App) -> Option<u64> {
+        self.binding(app).map(|binding| binding.issued_by)
+    }
+
     /// Check both the UI state and the worker's latest observation. A
     /// queued notification must already prevent edits and confirmation.
     pub(super) fn current_inspection(&self, app: App) -> Result<Option<u64>> {

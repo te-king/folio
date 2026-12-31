@@ -424,12 +424,74 @@ fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
     Ok(())
 }
 
-fn native_change(
-    c: &mut Client,
-    keys: &[(u32, bool)],
-    field: &str,
-    expected: folio_interaction::Value,
-) {
+#[test]
+#[ignore = "requires GTK3 and PyGObject"]
+fn interaction_press_cannot_approve_a_replacement_proof() -> Result<()> {
+    let mut c = inspect_client("examples/print-studio", &[], "app")?;
+    let owner = App::Guest(FIRST);
+    let proof = "[data-action='invoke:proof']";
+    let confirm = "[data-action=confirm-change]";
+    c.click(proof);
+    wait_for_provider(&mut c);
+    let release = c.press_control(confirm, MouseEventButton::Main);
+    // Cancel with the keyboard and prepare an identical second proposal
+    // without releasing the mouse. Its review occupies the same pixels.
+    c.key_event(Code::Escape, keyboard_types::Modifiers::empty(), true);
+    assert!(c.state.dialog.is_none());
+    let button = c.dom.query_selector(proof).unwrap().unwrap();
+    c.dom.set_focus_to(button);
+    c.enter();
+    wait_for_provider(&mut c);
+    assert!(matches!(c.state.dialog, Some(Dialog::Proposal(_))));
+    c.send(UiEventData::PointerUp(release));
+    assert!(
+        matches!(c.state.dialog, Some(Dialog::Proposal(_))),
+        "old release approved a different proposal"
+    );
+    c.click(confirm);
+    wait_for_provider(&mut c);
+    assert_eq!(
+        c.state.binding(owner).unwrap().snapshot.collections[1]
+            .items
+            .len(),
+        1
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires GTK3 and PyGObject"]
+fn interaction_press_expires_on_live_refresh_of_a_retained_control() -> Result<()> {
+    use folio_interaction::Value;
+    let mut c = inspect_client("examples/print-studio", &[], "app")?;
+    let owner = App::Guest(FIRST);
+    let copies = "[data-action='increase:copies']";
+    let button = c.dom.query_selector(copies).unwrap().unwrap();
+    c.click("#wayland-0-0");
+    // Queue GTK's Cover change, but don't drain the subscription until
+    // after pressing the still-visible control for the old selection.
+    let old = send_native_keys(&c, &COVER);
+    let release = c.press_control(copies, MouseEventButton::Main);
+    wait_for_change(
+        &mut c,
+        &old,
+        "sections",
+        Value::Selection(vec!["pages".into()]),
+    );
+    c.dom.resolve_at_time_origin();
+    assert_eq!(c.dom.query_selector(copies).unwrap(), Some(button));
+    assert!(c.dom.get_mousedown_node_id().is_some());
+    c.send(UiEventData::PointerUp(release));
+    assert_eq!(c.state.layer(owner).unwrap().values.get("copies"), Some(12));
+    c.click(copies);
+    assert_eq!(c.state.layer(owner).unwrap().values.get("copies"), Some(13));
+    Ok(())
+}
+
+// Alt+C activates GTK's Cover mnemonic through the native Wayland seat.
+const COVER: [(u32, bool); 4] = [(56, true), (46, true), (46, false), (56, false)];
+
+fn send_native_keys(c: &Client, keys: &[(u32, bool)]) -> String {
     let app = App::Guest(FIRST);
     let snapshot = &c.state.binding(app).unwrap().snapshot;
     assert!(snapshot.live);
@@ -439,6 +501,11 @@ fn native_change(
     for &(code, down) in keys {
         control.input(folio_wayland::Input::Key { code, down });
     }
+    old
+}
+
+fn wait_for_change(c: &mut Client, old: &str, field: &str, expected: folio_interaction::Value) {
+    let app = App::Guest(FIRST);
     let start = Instant::now();
     loop {
         c.read_guest();
@@ -459,6 +526,16 @@ fn native_change(
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(c.state.dialog.is_none());
+}
+
+fn native_change(
+    c: &mut Client,
+    keys: &[(u32, bool)],
+    field: &str,
+    expected: folio_interaction::Value,
+) {
+    let old = send_native_keys(c, keys);
+    wait_for_change(c, &old, field, expected);
     assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
 }
 
@@ -474,12 +551,10 @@ fn interaction_native_selection_updates_without_moving_focus() -> Result<()> {
         c.dom.get_hover_node_id().is_none(),
         "Wayland took the pointer but the panel is still hovered"
     );
-    // Alt+C activates GTK's Cover mnemonic through the native Wayland seat.
-    let cover = [(56, true), (46, true), (46, false), (56, false)];
     for expected in [vec!["pages"], vec!["cover", "pages"]] {
         native_change(
             &mut c,
-            &cover,
+            &COVER,
             "sections",
             Value::Selection(expected.into_iter().map(String::from).collect()),
         );
@@ -558,15 +633,11 @@ fn interaction_native_selection_invalidates_generation_and_allows_retry() -> Res
     let mut c = inspect_client("examples/print-studio", &[], "app")?;
     let owner = App::Guest(FIRST);
     c.click("#wayland-0-0");
-    let previous = c.state.binding(owner).unwrap().snapshot.revision.clone();
     c.state.command(owner, "ask", "")?;
     let old = c.state.begin_generation("Only show the sections")?;
     // Queue a real native selection change on the focused seat just before
     // the next frame gives the modal keyboard focus.
-    let control = c.session.as_ref().unwrap().display.control(FIRST);
-    for (code, down) in [(56, true), (46, true), (46, false), (56, false)] {
-        control.input(folio_wayland::Input::Key { code, down });
-    }
+    let previous = send_native_keys(&c, &COVER);
     c.update();
     let deadline = Instant::now() + Duration::from_secs(6);
     while c.state.binding(owner).unwrap().snapshot.revision == previous {
