@@ -1,13 +1,19 @@
 //! CSS owns the slot. The connection and latest image outlive individual DOM
 //! nodes, so switching windows never restarts the client.
+use super::frames::Press;
 use anyhow::Result;
 use anyrender::{PaintScene, Scene};
 use blitz_dom::{BaseDocument, BoundingRect, Widget};
-use blitz_traits::events::{BlitzPointerEvent, MouseEventButton, PointerCoords, UiEventData};
+use blitz_traits::events::{MouseEventButton, PointerCoords, UiEventData};
 use folio_wayland::{Compositor, Frame, Input, Launch, PressId, Size, WindowId};
 use kurbo::{Affine, Rect, RoundedRect};
 use peniko::{Blob, Fill, ImageAlphaType, ImageBrush, ImageData, ImageFormat};
-use std::{cell::RefCell, collections::BTreeMap, ffi::OsString, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    ffi::OsString,
+    rc::Rc,
+};
 use winit::platform::scancode::PhysicalKeyExtScancode;
 
 fn element(id: WindowId) -> String {
@@ -133,8 +139,7 @@ pub(super) struct Session {
     pub display: Compositor,
     slots: BTreeMap<WindowId, Rc<RefCell<Slot>>>,
     hovering: Option<WindowId>,
-    buttons: Vec<u32>,
-    primary: Option<(PressId, BlitzPointerEvent)>,
+    buttons: BTreeMap<u32, (PressId, Press)>,
     pub focused: Option<WindowId>,
 }
 
@@ -166,8 +171,7 @@ impl Session {
             display,
             slots: BTreeMap::new(),
             hovering: None,
-            buttons: vec![],
-            primary: None,
+            buttons: BTreeMap::new(),
             focused: None,
         };
         for (i, launch) in launches.iter().enumerate() {
@@ -276,14 +280,29 @@ impl Session {
             self.send(id, Input::Leave);
         }
     }
+    /// The guest has one Wayland pointer. Once captured, another touch
+    /// cannot move it, release its buttons or cancel the gesture.
+    pub fn other_pointer(&self, event: &UiEventData) -> bool {
+        use UiEventData::*;
+        let Some((_, press)) = self.buttons.values().next() else {
+            return false;
+        };
+        matches!(event, PointerDown(p) | PointerMove(p) | PointerUp(p)
+            | PointerCancel(p) | PointerLeave(p) if p.id != press.pointer)
+    }
+    pub fn cancel_presses(&mut self, cancelled: &BTreeSet<PressId>) {
+        self.buttons
+            .retain(|_, (press, _)| !cancelled.contains(press));
+    }
     /// Hand the implicit client grab to the frame manager. Balance the
     /// original press now, since the shell will own the physical release.
-    pub fn take_press(&mut self, id: WindowId, token: PressId) -> Option<BlitzPointerEvent> {
-        if self.focused != Some(id) || self.buttons != [0x110] || self.primary.as_ref()?.0 != token
+    pub fn take_press(&mut self, id: WindowId, token: PressId) -> Option<Press> {
+        if self.focused != Some(id)
+            || self.buttons.len() != 1
+            || self.buttons.get(&0x110)?.0 != token
         {
             return None;
         }
-        self.buttons.clear();
         self.send(
             id,
             Input::Button {
@@ -291,14 +310,12 @@ impl Session {
                 down: false,
             },
         );
-        self.primary.take().map(|(_, p)| p)
+        self.buttons.remove(&0x110).map(|(_, p)| p)
     }
     pub fn blur(&mut self) {
-        self.primary = None;
+        self.buttons.clear();
         if let Some(id) = self.focused.take() {
-            for code in std::mem::take(&mut self.buttons) {
-                self.send(id, Input::Button { code, down: false });
-            }
+            // The seat balances all held input when focus ends.
             self.send(id, Input::Focus(false));
         }
     }
@@ -386,24 +403,22 @@ impl Session {
                     if self.focused != Some(id) {
                         return false;
                     }
-                    if self.buttons.contains(&code) {
-                        return true;
+                    if let Entry::Vacant(entry) = self.buttons.entry(code)
+                        && let Some(token) = self
+                            .display
+                            .control(id)
+                            .input_with_token(Input::Button { code, down })
+                    {
+                        entry.insert((token, p.into()));
                     }
-                    self.buttons.push(code);
-                } else if let Some(i) = self.buttons.iter().position(|&button| button == code) {
-                    self.buttons.swap_remove(i);
                 } else {
-                    return false;
-                }
-                let press = self
-                    .display
-                    .control(id)
-                    .input_with_token(Input::Button { code, down });
-                if code == 0x110 {
-                    self.primary = press.map(|token| (token, p.clone()));
-                }
-                if !down && self.buttons.is_empty() {
-                    self.motion(dom, p.coords);
+                    if self.buttons.remove(&code).is_none() {
+                        return false;
+                    }
+                    self.send(id, Input::Button { code, down });
+                    if self.buttons.is_empty() {
+                        self.motion(dom, p.coords);
+                    }
                 }
                 true
             }

@@ -302,6 +302,9 @@ impl Client {
             .guest()
             .filter(|_| self.state.dialog.is_none() && self.focused_popup().is_none());
         let session = self.session.as_mut().unwrap();
+        if !updates.cancelled_presses.is_empty() {
+            session.cancel_presses(&updates.cancelled_presses);
+        }
         let repaint = !updates.windows.is_empty();
         let mut rebuild = !updates.exits.is_empty();
         let mut focus = FocusBatch {
@@ -514,7 +517,13 @@ impl Document for Client {
         if matches!(event.data, PointerDown(_) | WindowBlur | KeyDown(_)) {
             self.remember_editor();
         }
-        if self.switch_event(&event.data) || self.frame_event(&event.data) {
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.other_pointer(&event.data))
+            || self.switch_event(&event.data)
+            || self.frame_event(&event.data)
+        {
             return;
         }
         if let KeyDown(k) = &event.data

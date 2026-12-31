@@ -105,6 +105,9 @@ impl Window {
     fn root(&self) -> Option<&WlSurface> {
         self.top.as_ref().map(|t| t.wl_surface())
     }
+    fn mapped(&self) -> bool {
+        self.root().is_some_and(|root| self.tree.mapped(root))
+    }
     fn owns(&self, s: &WlSurface) -> bool {
         self.root().is_some_and(|r| belongs_to(s.clone(), r)) || self.popups.find(s).is_some()
     }
@@ -153,8 +156,8 @@ struct Server {
     start: Instant,
     focused: Option<WindowId>,
     hovering: Option<WindowId>,
-    buttons: Vec<u32>,
-    primary: Option<(Serial, PressId)>,
+    buttons: BTreeMap<u32, PressId>,
+    primary: Option<Serial>,
     serials: VecDeque<Serial>,
     stop: bool,
 }
@@ -239,7 +242,7 @@ pub(super) fn run(
         start: Instant::now(),
         focused: None,
         hovering: None,
-        buttons: vec![],
+        buttons: BTreeMap::new(),
         primary: None,
         serials: VecDeque::new(),
         stop: false,
@@ -288,7 +291,6 @@ pub(super) fn run(
             display.flush_clients()?;
             break;
         }
-        server.sync_keyboard();
         let mut advanced = false;
         let now = server.time();
         let due = Instant::now() >= frame_at;
@@ -306,6 +308,7 @@ pub(super) fn run(
                 advanced = true;
             }
         }
+        server.sync_input();
         mailbox.publish(std::mem::take(&mut server.pending));
         if server.peers.values().all(|p| p.process.is_none()) {
             return Ok(());
@@ -414,6 +417,13 @@ impl Server {
     }
 
     fn unmap_toplevel(&mut self, id: WindowId) {
+        // Activation can survive a rapid remap. The input sequence cannot.
+        if self.focused == Some(id) {
+            self.release_input();
+        }
+        if self.hovering == Some(id) {
+            self.leave();
+        }
         let top = self.windows[&id].top.as_ref().unwrap();
         let parent = if let Some(surface) = top.parent() {
             Self::set_parent(top, None);
@@ -488,6 +498,7 @@ impl Server {
             Request::Close(id) => {
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.close();
+                    self.sync_input();
                 }
             }
             Request::Shutdown => self.stop = true,

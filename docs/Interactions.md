@@ -242,6 +242,8 @@ If an app opens a save dialog, respond directly in that app. For multi-document 
 
 A native window can take time to draw or withdraw its buffer without closing. Folio keeps the window in the dock and switcher. When you close or minimize another window, Folio prefers one that can already take input. If you select a waiting window yourself, you can still use Tab in the dock or a Folio popup. Switching away before the frame arrives keeps your new selection.
 
+If the app withdraws its window while you hold a key or drag, Folio ends that input even if the app immediately redraws the window. Release and press again to start a new gesture. During a drag inside a native app, a second finger cannot move or release the first finger’s pointer.
+
 During ordinary editing, closing the active folder chooser returns the keyboard to Save. If Save was minimized or closed at the same time, focus returns to the document. Switching to a different window first keeps the keyboard there. Explicitly clearing the parent before closing a dialog leaves focus to the usual recent-window order.
 
 If your toolkit supports `xdg_wm_dialog_v1`, set the prompt’s `xdg_toplevel` parent, call `get_xdg_dialog` on the prompt and use `set_modal` while it blocks the document. For example, a modal Save prompt takes priority over a newer tool palette attached to the same document. Use `unset_modal` or destroy the dialog object when the prompt stops blocking. During quit, Folio updates the displayed prompt and keyboard target together even without a repaint. Your app must still filter input to the blocked parent. A hint grants no additional close or inspection permissions.

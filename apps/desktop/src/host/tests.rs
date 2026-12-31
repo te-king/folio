@@ -722,4 +722,5 @@ mod interaction;
 mod navigation;
 mod quit;
 mod rendering;
+mod wayland;
 mod window_menu;

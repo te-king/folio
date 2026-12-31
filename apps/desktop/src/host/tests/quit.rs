@@ -1,5 +1,3 @@
-mod modal;
-
 use super::*;
 use crate::state::{Dialog, Presentation, SEARCH, TICKETS};
 use anyhow::bail;
@@ -8,13 +6,13 @@ use keyboard_types::Modifiers;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Default)]
-struct CloseRequests(AtomicUsize);
+pub(super) struct CloseRequests(pub(super) AtomicUsize);
 impl blitz_traits::shell::ShellProvider for CloseRequests {
     fn request_window_close(&self) {
         self.0.fetch_add(1, Ordering::Relaxed);
     }
 }
-fn track(c: &mut Client) -> Arc<CloseRequests> {
+pub(super) fn track(c: &mut Client) -> Arc<CloseRequests> {
     let requests = Arc::new(CloseRequests::default());
     c.dom.set_shell_provider(requests.clone());
     requests

@@ -132,6 +132,10 @@ impl Tree {
         );
     }
 
+    /// A subsurface may still own a buffer after its parent disappears.
+    pub fn presented(&self, surface: &WlSurface) -> bool {
+        self.order.iter().rev().any(|(s, _)| s == surface)
+    }
     pub fn hit(&self, x: f64, y: f64) -> Option<(WlSurface, Point<f64, Logical>)> {
         self.order.iter().rev().find_map(|(surface, pos)| {
             let (ox, oy) = *pos;

@@ -1,14 +1,17 @@
-//! Exercise actual xdg-dialog requests, including changes with no commit.
+//! A private Wayland client for input, window lifecycle and xdg-dialog tests.
 //! Run the client in a child process so it receives the same private
 //! WAYLAND_SOCKET as an installed application.
-use super::*;
-use std::os::fd::AsFd;
+mod input;
+
+use super::{quit::track, *};
+use keyboard_types::Modifiers;
+use std::{os::fd::AsFd, sync::atomic::Ordering};
 use wayland_client::{
     Connection, Dispatch, QueueHandle, WEnum, delegate_noop,
     globals::{GlobalListContents, registry_queue_init},
     protocol::{
-        wl_buffer, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm, wl_shm_pool,
-        wl_surface,
+        wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm,
+        wl_shm_pool, wl_surface,
     },
 };
 use wayland_protocols::xdg::{
@@ -16,7 +19,7 @@ use wayland_protocols::xdg::{
     shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base},
 };
 
-const CHILD: &str = "FOLIO_TEST_DIALOG_CLIENT";
+const CHILD: &str = "FOLIO_TEST_WAYLAND_CLIENT";
 // The first role on the prompt's surface was discarded before mapping.
 const PROMPT: WindowId = WindowId {
     client: 0,
@@ -227,6 +230,7 @@ struct Editor {
     mapped: Vec<wl_surface::WlSurface>,
     focus: Option<wl_surface::WlSurface>,
     pressed: Option<wl_surface::WlSurface>,
+    input: input::Trace,
 }
 
 #[test]
@@ -312,6 +316,7 @@ impl Editor {
 }
 
 enum Scenario {
+    Reattach,
     Save,
     Remap,
 }
@@ -326,6 +331,9 @@ fn run_editor(scenario: Scenario) -> Result<()> {
     let shm: wl_shm::WlShm = globals.bind(qh, 1..=1, ())?;
     let seat: wl_seat::WlSeat = globals.bind(qh, 1..=1, ())?;
     let _keyboard = seat.get_keyboard(qh, ());
+    if let Scenario::Reattach = scenario {
+        seat.get_pointer(qh, ());
+    }
     let file = tempfile::tempfile()?;
     file.set_len(4)?;
     let pool = shm.create_pool(file.as_fd(), 4, qh, ());
@@ -339,6 +347,9 @@ fn run_editor(scenario: Scenario) -> Result<()> {
     let editor_surface = compositor.create_surface(qh, ());
     let (_, document) = role(&editor_surface);
     editor_surface.commit();
+    if let Scenario::Reattach = scenario {
+        return input::reattach(editor, queue, &editor_surface, &document, &seat);
+    }
     if let Scenario::Remap = scenario {
         let other = compositor.create_surface(qh, ());
         let _role = role(&other);
@@ -434,6 +445,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Editor {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        state.input.key(&event);
         use wl_keyboard::Event;
         match event {
             Event::Enter { surface, .. } => state.focus = Some(surface),

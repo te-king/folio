@@ -72,7 +72,7 @@ impl std::fmt::Display for WindowId {
 
 /// Identity of the initiating button press across the host/compositor boundary.
 /// A delayed client request cannot take over a subsequent drag.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PressId(u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -124,6 +124,9 @@ pub struct Changes {
     /// parentage and buffers. False also covers dialog object destruction.
     pub modal: BTreeMap<WindowId, bool>,
     pub minimized: BTreeSet<WindowId>,
+    /// Presses that the seat rejected or ended before physical release.
+    /// A later frame can replace an unmap, but cannot revive its grabs.
+    pub cancelled_presses: BTreeSet<PressId>,
     pub drag: Option<(WindowId, PressId, WindowDrag)>,
     pub exits: BTreeMap<usize, Result<(), String>>,
 }
@@ -134,6 +137,7 @@ impl Changes {
             && self.modal.is_empty()
             && self.exits.is_empty()
             && self.minimized.is_empty()
+            && self.cancelled_presses.is_empty()
             && self.drag.is_none()
     }
 }
@@ -159,8 +163,14 @@ impl Mailbox {
                 current.modal.extend(batch.modal);
                 current.minimized.extend(batch.minimized);
                 current.exits.extend(batch.exits);
+                current.cancelled_presses.extend(batch.cancelled_presses);
                 current.drag = batch.drag.or(current.drag);
             }
+            // The request may have arrived in this dispatch or in an
+            // earlier one that the host hasn't read yet.
+            current.drag = current
+                .drag
+                .filter(|(_, press, _)| !current.cancelled_presses.contains(press));
         }
         self.ready.notify_all();
         (self.wake)();
@@ -178,18 +188,12 @@ impl Control {
     pub fn input(&self, event: Input) {
         self.input_with_token(event);
     }
-    /// Returns the token for a primary press, used by xdg-shell drag requests.
+    /// Identify each button press across delayed drag requests and cancellations.
     pub fn input_with_token(&self, event: Input) -> Option<PressId> {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let press = matches!(
-            event,
-            Input::Button {
-                code: 0x110,
-                down: true
-            }
-        )
-        .then(|| PressId(NEXT.fetch_add(1, Ordering::Relaxed)));
+        let press = matches!(event, Input::Button { down: true, .. })
+            .then(|| PressId(NEXT.fetch_add(1, Ordering::Relaxed)));
         self.0.send(Request::Input(self.1, event, press)).ok()?;
         press
     }
@@ -439,6 +443,34 @@ mod tests {
         assert_eq!(batch.parents[&child], ParentChange::Unmapped(owner));
         assert!(!batch.modal[&child]);
         assert!(matches!(batch.windows[&child], Update::Closed));
+    }
+
+    #[test]
+    fn cancellation_survives_coalescing_and_only_retires_the_matching_drag() {
+        let mailbox = Mailbox {
+            latest: Mutex::default(),
+            ready: Condvar::new(),
+            wake: Box::new(|| {}),
+        };
+        let window = WindowId::first(0);
+        let drag = |press| (window, PressId(press), WindowDrag::Move);
+        mailbox.publish(Changes {
+            drag: Some(drag(1)),
+            ..Changes::default()
+        });
+        mailbox.publish(Changes {
+            cancelled_presses: [PressId(1)].into(),
+            ..Changes::default()
+        });
+        assert!(mailbox.latest.lock().unwrap().drag.is_none());
+        mailbox.publish(Changes {
+            drag: Some(drag(3)),
+            cancelled_presses: [PressId(2)].into(),
+            ..Changes::default()
+        });
+        let batch = mailbox.latest.lock().unwrap();
+        assert_eq!(batch.drag, Some(drag(3)));
+        assert_eq!(batch.cancelled_presses, [PressId(1), PressId(2)].into());
     }
 
     #[test]

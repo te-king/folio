@@ -115,9 +115,13 @@ The shell resolves one keyboard destination. Host blur suspends delivery. A moda
 
 Ask Folio targets the selected window. Opening or cancelling Ask preserves that window and its placement. A client exit invalidates its request, closes associated panels and leaves any open review with a window-closed message.
 
-The host maps pointer input through the inverse paint transform. Smithay hit-tests front to back, including client input regions. Hover and keyboard focus are independent. Pointer drags retain the pressed target. A focus transfer releases held keys and buttons, clears grab serials and updates xdg activation. Key events tagged for a different owner are discarded. Folio dialogs take priority over client input.
+The host maps pointer input through the inverse paint transform. Smithay hit-tests front to back, including client input regions. Hover and keyboard focus are independent. Folio dialogs take priority over client input.
 
-A client can initiate a drag from its own decorations with `xdg_toplevel.move` or `resize`. Smithay checks the seat, target, focus and implicit grab serial for the held primary button. A press token lets the host reject a delayed request after release or a subsequent press. On transfer the host releases the client button and takes over the gesture with the original pointer coordinates.
+The seat owns delivery of keys, buttons and their releases. Switching windows or withdrawing the toplevel buffer ends held input and clears grab serials. A window can remain selected through a fast remap, but the seat accepts input only while it has a buffer. A key for another window or a release with no matching press is discarded. Within one window a grabbed menu can borrow keyboard focus. If the pressed menu or subsurface leaves the input tree, its pointer grab ends even when the toplevel stays active.
+
+The desktop presents a single Wayland pointer. A capture belongs to the initiating pointer until its last button is released or cancelled. Each button press gets a distinct token. The seat reports rejected and cancelled tokens independently of frames. The mailbox retains cancellations across repaints and drops matching drag requests. The desktop clears only the corresponding presses, so a newer click on the same button survives a delayed cancellation.
+
+A client can initiate a drag from its own decorations with `xdg_toplevel.move` or `resize`. Smithay checks the seat, target, focus and implicit grab serial for the held primary button. The host matches the request to the original pointer and starting coordinates by press token. On transfer the host releases the client button and takes over the gesture with the original pointer coordinates.
 
 `popup.rs` tracks parent chains and stacks up to 32 popups per window. The positioner uses the parent’s window geometry. Reposition tokens and reactive size changes are handled through xdg-shell. Hit testing and painting use the same committed offsets. A popup grab needs the focused client, the shared seat, a recent input serial and the current grab parent. The top grabbed menu takes keyboard focus. Dismissal proceeds from child to parent.
 

@@ -3,15 +3,30 @@
 use super::*;
 
 impl Server {
-    pub(super) fn sync_keyboard(&mut self) {
+    pub(super) fn sync_input(&mut self) {
+        // A menu or subsurface can leave the input tree without its
+        // toplevel losing focus. Preserve a grab on a still-visible
+        // parent, including the press that just opened a menu.
+        let owner = if self.buttons.is_empty() {
+            self.hovering
+        } else {
+            self.focused
+        };
+        if let Some(id) = owner
+            && let Some(window) = self.windows.get(&id)
+            && (window.tree.dirty || self.pending.windows.contains_key(&id))
+            && let Some(surface) = self.seat.get_pointer().unwrap().current_focus()
+            && !window.tree.presented(&surface)
+        {
+            self.cancel_buttons();
+            self.leave();
+        }
+
         let target = self
             .focused
             .and_then(|id| self.windows.get(&id))
-            .and_then(|w| {
-                w.popups
-                    .keyboard(&w.tree)
-                    .or_else(|| w.root().filter(|r| w.tree.mapped(r)).cloned())
-            });
+            .filter(|w| w.mapped())
+            .and_then(|w| w.popups.keyboard(&w.tree).or_else(|| w.root().cloned()));
         let keyboard = self.seat.get_keyboard().unwrap();
         if keyboard.current_focus() != target {
             keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
@@ -28,10 +43,8 @@ impl Server {
         pointer.motion(self, None, &event);
         pointer.frame(self);
     }
-    pub(super) fn focus(&mut self, next: Option<WindowId>) {
-        if self.focused == next {
-            return;
-        }
+    pub(super) fn release_input(&mut self) {
+        self.serials.clear();
         let time = self.time();
         let keyboard = self.seat.get_keyboard().unwrap();
         for key in keyboard.pressed_keys() {
@@ -44,8 +57,18 @@ impl Server {
                 |_, _, _| FilterResult::Forward,
             );
         }
+        self.cancel_buttons();
+    }
+
+    fn cancel_buttons(&mut self) {
+        if self.buttons.is_empty() {
+            return;
+        }
+        self.primary = None;
         let pointer = self.seat.get_pointer().unwrap();
-        for code in std::mem::take(&mut self.buttons) {
+        let time = self.time();
+        for (code, token) in std::mem::take(&mut self.buttons) {
+            self.pending.cancelled_presses.insert(token);
             pointer.button(
                 self,
                 &ButtonEvent {
@@ -57,21 +80,25 @@ impl Server {
             );
             pointer.frame(self);
         }
+    }
+    pub(super) fn focus(&mut self, next: Option<WindowId>) {
+        if self.focused == next {
+            return;
+        }
+        self.release_input();
         if let Some(old) = self.focused.take()
             && let Some(w) = self.windows.get_mut(&old)
         {
             w.popups.dismiss(&mut w.tree);
             w.configure(false);
         }
-        self.serials.clear();
-        self.primary = None;
         self.focused = next;
         if let Some(id) = next
             && let Some(w) = self.windows.get(&id)
         {
             w.configure(true);
         }
-        self.sync_keyboard();
+        self.sync_input();
     }
 
     fn remember(&mut self, serial: Serial) {
@@ -88,11 +115,11 @@ impl Server {
         kind: WindowDrag,
     ) {
         let pointer = self.seat.get_pointer().unwrap();
-        if let Some((pressed, token)) = self.primary
-            && pressed == serial
+        if self.primary == Some(serial)
             && pointer.has_grab(serial)
             && self.seat.owns(&seat)
-            && self.buttons == [0x110]
+            && self.buttons.len() == 1
+            && let Some(&token) = self.buttons.get(&0x110)
             && let Some(id) = self.toplevel_id(&top)
             && self.focused == Some(id)
             && self.hovering == Some(id)
@@ -104,14 +131,33 @@ impl Server {
         }
     }
 
+    fn accepts_press(&mut self, id: WindowId, code: u32) -> bool {
+        if self.focused != Some(id) || self.hovering != Some(id) || self.buttons.contains_key(&code)
+        {
+            return false;
+        }
+        let target = self.seat.get_pointer().unwrap().current_focus();
+        let window = self.windows.get_mut(&id).unwrap();
+        if window.popups.outside_grab(target.as_ref()) {
+            window.popups.dismiss(&mut window.tree);
+            self.sync_input();
+            return false;
+        }
+        target.is_some()
+    }
+
     pub(super) fn input(&mut self, id: WindowId, event: Input, press: Option<PressId>) {
-        if !self.windows.get(&id).is_some_and(|w| w.visible) {
+        if !self
+            .windows
+            .get(&id)
+            .is_some_and(|w| w.visible && (matches!(event, Input::Focus(_)) || w.mapped()))
+        {
+            self.pending.cancelled_presses.extend(press);
             return;
         }
         let serial = SERIAL_COUNTER.next_serial();
         let time = self.time();
         let pointer = self.seat.get_pointer().unwrap();
-        let keyboard = self.seat.get_keyboard().unwrap();
         let focused = self.focused == Some(id);
         match event {
             Input::Focus(true) => self.focus(Some(id)),
@@ -119,9 +165,10 @@ impl Server {
             Input::Key { code, down } if focused => {
                 let w = self.windows.get_mut(&id).unwrap();
                 if code == 1 && down && w.popups.dismiss_top(&mut w.tree) {
-                    self.sync_keyboard();
+                    self.sync_input();
                     return;
                 }
+                let keyboard = self.seat.get_keyboard().unwrap();
                 let key = (code + 8).into();
                 if !down && !keyboard.pressed_keys().contains(&key) {
                     return;
@@ -158,25 +205,18 @@ impl Server {
                 pointer.frame(self);
             }
             Input::Leave if self.hovering == Some(id) => self.leave(),
-            Input::Button { code, down } if focused => {
-                if down {
-                    if self.hovering != Some(id) || self.buttons.contains(&code) {
+            Input::Button { code, down } => {
+                if let Some(token) = press {
+                    if !self.accepts_press(id, code) {
+                        self.pending.cancelled_presses.insert(token);
                         return;
                     }
-                    let w = self.windows.get_mut(&id).unwrap();
-                    if w.popups.outside_grab(pointer.current_focus().as_ref()) {
-                        w.popups.dismiss(&mut w.tree);
-                        self.sync_keyboard();
-                        return;
-                    }
-                    self.buttons.push(code);
-                } else if let Some(i) = self.buttons.iter().position(|&b| b == code) {
-                    self.buttons.swap_remove(i);
-                } else {
+                    self.buttons.insert(code, token);
+                } else if !focused || self.buttons.remove(&code).is_none() {
                     return;
                 }
                 if code == 0x110 {
-                    self.primary = press.map(|token| (serial, token));
+                    self.primary = down.then_some(serial);
                 }
                 self.remember(serial);
                 pointer.button(
