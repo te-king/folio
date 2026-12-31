@@ -1,6 +1,6 @@
 //! Decode only visible thumbnails. The live client uses a bounded worker queue.
 //! One-shot rendering has no event loop and resolves previews synchronously.
-use crate::storage::Source;
+use crate::{Execution, storage::Source};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
     collections::HashMap,
@@ -44,9 +44,8 @@ struct Worker {
     send: SyncSender<Request>,
     recv: Receiver<(Request, Option<Arc<str>>)>,
 }
-#[derive(Default)]
 pub struct Previews {
-    worker: Option<Worker>,
+    execution: Execution<Worker>,
     generation: u64,
     cache: HashMap<PathBuf, Option<Arc<str>>>,
     pending: std::collections::HashSet<PathBuf>,
@@ -59,10 +58,22 @@ impl Previews {
         self.cache.clear();
         self.pending.clear();
     }
-    pub fn start(&mut self, source: Source, redraw: Box<dyn Fn() + Send>) {
+    fn new(execution: Execution<Worker>) -> Self {
+        Self {
+            execution,
+            generation: 0,
+            cache: HashMap::new(),
+            pending: Default::default(),
+        }
+    }
+
+    pub fn inline(source: Source) -> Self {
+        Self::new(Execution::Inline(source))
+    }
+
+    pub fn background(source: Source, redraw: impl Fn() + Send + 'static) -> Self {
         let (send, jobs) = mpsc::sync_channel::<Request>(16);
         let (results, recv) = mpsc::channel();
-        self.pending.clear();
         std::thread::spawn(move || {
             for (generation, path) in jobs {
                 let thumb = decode(&source, &path);
@@ -72,11 +83,11 @@ impl Previews {
                 redraw()
             }
         });
-        self.worker = Some(Worker { send, recv });
+        Self::new(Execution::Background(Worker { send, recv }))
     }
-    pub fn prepare(&mut self, source: &Source, visible: &[&Path]) {
+    pub fn prepare(&mut self, visible: &[&Path]) {
         self.cache.retain(|k, _| visible.contains(&k.as_path()));
-        if let Some(worker) = &self.worker {
+        if let Execution::Background(worker) = &self.execution {
             for ((generation, path), thumb) in worker.recv.try_iter() {
                 if generation != self.generation {
                     continue;
@@ -91,12 +102,15 @@ impl Previews {
             if self.cache.contains_key(path) || self.pending.contains(path) {
                 continue;
             }
-            if let Some(worker) = &self.worker {
-                if worker.send.try_send((self.generation, path.into())).is_ok() {
-                    self.pending.insert(path.into());
+            match &self.execution {
+                Execution::Background(worker) => {
+                    if worker.send.try_send((self.generation, path.into())).is_ok() {
+                        self.pending.insert(path.into());
+                    }
                 }
-            } else {
-                self.cache.insert(path.into(), decode(source, path));
+                Execution::Inline(source) => {
+                    self.cache.insert(path.into(), decode(source, path));
+                }
             }
         }
     }

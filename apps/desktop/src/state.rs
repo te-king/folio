@@ -109,6 +109,36 @@ pub enum Message {
     Files(folio_shell::WindowId, files::Update),
     Model(u64, App, Result<String>),
 }
+
+/// Enqueue before waking the event loop. Workers that depend on delivery
+/// can stop as soon as the desktop receiver goes away.
+#[derive(Clone)]
+struct DesktopSender {
+    tx: mpsc::Sender<Message>,
+    wake: Arc<AtomicWaker>,
+}
+
+impl DesktopSender {
+    fn channel() -> (Self, mpsc::Receiver<Message>) {
+        let (tx, rx) = mpsc::channel();
+        (
+            Self {
+                tx,
+                wake: Arc::new(AtomicWaker::new()),
+            },
+            rx,
+        )
+    }
+
+    fn send(&self, message: Message) -> bool {
+        if self.tx.send(message).is_err() {
+            return false;
+        }
+        self.wake.wake();
+        true
+    }
+}
+
 /// Host work after dispatch. Only committed shell decisions need persistence.
 pub enum CommandEffect {
     Unchanged,
@@ -137,8 +167,7 @@ pub struct Desktop {
     model: Option<generation::Worker>,
     pending: Option<generation::Pending>,
     revision: u64,
-    pub wake: Arc<AtomicWaker>,
-    tx: mpsc::Sender<Message>,
+    sender: DesktopSender,
     rx: mpsc::Receiver<Message>,
 }
 impl Desktop {
@@ -169,8 +198,7 @@ impl Desktop {
         model: Option<String>,
         live: bool,
     ) -> Result<Self> {
-        let (tx, rx) = mpsc::channel();
-        let wake = Arc::new(AtomicWaker::new());
+        let (sender, rx) = DesktopSender::channel();
         let mut state = Self {
             registrations: Default::default(),
             plugins: BTreeMap::new(),
@@ -189,13 +217,16 @@ impl Desktop {
             model: model.map(generation::Worker::start).transpose()?,
             pending: None,
             revision: 0,
-            wake,
-            tx,
+            sender,
             rx,
         };
         state.attach_browsers()?;
         Ok(state)
     }
+    pub fn waker(&self) -> &Arc<AtomicWaker> {
+        &self.sender.wake
+    }
+
     pub fn browser(&self, app: App) -> &FilesController {
         &self.browsers[&app]
     }
@@ -571,6 +602,36 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn desktop_sender_wakes_only_for_delivered_messages() {
+        use std::{
+            sync::atomic::{AtomicUsize, Ordering},
+            task::{Wake, Waker},
+        };
+        #[derive(Default)]
+        struct Counter(AtomicUsize);
+        impl Wake for Counter {
+            fn wake(self: Arc<Self>) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        let count = Arc::new(Counter::default());
+        let waker = Waker::from(count.clone());
+        let (sender, rx) = DesktopSender::channel();
+        sender.wake.register(&waker);
+        let message = || Message::Model(1, App::Calendar, Ok(String::new()));
+        assert!(sender.clone().send(message()));
+        assert_eq!(count.0.load(Ordering::Relaxed), 1);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Message::Model(1, App::Calendar, _))
+        ));
+        drop(rx);
+        sender.wake.register(&waker);
+        assert!(!sender.send(message()));
+        assert_eq!(count.0.load(Ordering::Relaxed), 1);
+    }
+
     #[test]
     fn preview_work_follows_presentation_and_quick_look() {
         let mut s = demo();

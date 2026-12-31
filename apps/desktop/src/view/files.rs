@@ -103,7 +103,7 @@ pub(super) fn view(desktop: &Desktop, app: App) -> BrowserView {
                 div.scale{i style=(format!("left:{}%",f.zoom*23)){}}
                 button data-action="larger" aria-label="Larger icons"{"+"}
             }
-            @if matches!(f.source,folio_files::storage::Source::Disk(_)){
+            @if !f.demo(){
                 button data-action="refresh"{"Refresh"}
             }
         }

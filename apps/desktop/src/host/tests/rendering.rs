@@ -142,12 +142,10 @@ fn arriving_thumbnails_keep_list_offset_and_unrelated_rows() {
     .unwrap();
     state.browsers.get_mut(&App::Files).unwrap().files.view = folio_files::model::View::List;
     let (tx, rx) = std::sync::mpsc::channel();
-    state.browsers.get_mut(&App::Files).unwrap().previews.start(
-        Source::Demo,
-        Box::new(move || {
+    state.browsers.get_mut(&App::Files).unwrap().previews =
+        folio_files::previews::Previews::background(Source::Demo, move || {
             let _ = tx.send(());
-        }),
-    );
+        });
     let count = state
         .browser(App::Files)
         .files

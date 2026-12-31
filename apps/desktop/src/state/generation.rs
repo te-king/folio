@@ -59,14 +59,12 @@ pub(crate) struct Generation {
     pub(super) id: u64,
     pub request: ModelRequest,
     owner: App,
-    tx: mpsc::Sender<Message>,
-    wake: Arc<AtomicWaker>,
+    sender: DesktopSender,
 }
 
 impl Generation {
     pub fn complete(self, reply: Result<String>) {
-        let _ = self.tx.send(Message::Model(self.id, self.owner, reply));
-        self.wake.wake();
+        self.sender.send(Message::Model(self.id, self.owner, reply));
     }
 }
 
@@ -110,8 +108,7 @@ impl Desktop {
             id,
             owner,
             request,
-            tx: self.tx.clone(),
-            wake: self.wake.clone(),
+            sender: self.sender.clone(),
         })
     }
 

@@ -154,7 +154,7 @@ pub struct Browser {
     demo_names: crate::rename::DemoNames,
     query_revision: u64,
     snapshot: u64,
-    pub source: Source,
+    source: Source,
     pub location: Location,
     entries: Vec<Entry>,
     matches: OnceCell<Matches>,
@@ -193,7 +193,7 @@ impl Browser {
         let mut app = Self::empty(source);
         let root = app.source.entries(Path::new(""))?;
         app.install(Location::home(), Travel::Refresh, root);
-        if matches!(app.source, Source::Demo) {
+        if app.demo() {
             let path = PathBuf::from("Studio/Spring launch");
             let entries = app.source.entries(&path)?;
             app.install(Location::Dir(path), Travel::Visit, entries);
@@ -201,6 +201,9 @@ impl Browser {
             app.selection = Some(4);
         }
         Ok(app)
+    }
+    pub fn demo(&self) -> bool {
+        matches!(self.source, Source::Demo)
     }
     pub fn loaded(&self) -> bool {
         self.snapshot != 0

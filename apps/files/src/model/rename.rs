@@ -1,9 +1,6 @@
 //! A proposal is tied to an exact listing and filter. Providers never accept
 //! paths from panels. The only mutation available is a demo display-name map.
-use crate::{
-    model::{Browser, EntryId, Feed, Location, MAX_ROWS},
-    storage::Source,
-};
+use crate::model::{Browser, EntryId, Feed, Location, MAX_ROWS};
 use anyhow::{Context, Result, ensure};
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -88,9 +85,6 @@ impl Browser {
             total: feed.count,
         })
     }
-    pub fn demo(&self) -> bool {
-        matches!(self.source, Source::Demo)
-    }
     pub fn apply_names(&mut self, plan: &RenamePlan) -> Result<()> {
         ensure!(self.demo(), "This folder is read-only");
         ensure!(plan.changes() > 0, "Choose at least one image");
@@ -153,6 +147,7 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::Source;
     #[test]
     fn preview_is_reversible_and_checked_at_commit() -> Result<()> {
         let mut b = Browser::new(Source::Demo)?;

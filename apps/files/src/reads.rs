@@ -2,6 +2,7 @@
 //! completion, keep only the newest waiting request. This bounds both work
 //! and the number of complete directory listings waiting on the event loop.
 use crate::{
+    Execution,
     model::{EntryId, Navigation},
     storage::{Entry, Source},
 };
@@ -31,9 +32,9 @@ pub struct Completion {
     data: Data,
 }
 
-impl Job {
-    fn run(self, source: &Source) -> Completion {
-        let data = match self.read {
+impl Read {
+    fn run(self, source: &Source) -> Data {
+        match self {
             Read::Folder(nav) => {
                 let entries = source.entries(&nav.path);
                 Data::Folder(nav, entries)
@@ -45,68 +46,100 @@ impl Job {
                     .and_then(|b| String::from_utf8(b).ok());
                 Data::Text(id, text)
             }
-        };
-        Completion {
-            serial: self.serial,
-            data,
         }
     }
 }
 
-#[derive(Default)]
-pub struct Reads {
-    worker: Option<SyncSender<Job>>,
+pub struct Reads(Execution<Worker>);
+
+struct Worker {
+    tx: SyncSender<Job>,
     serial: u64,
     running: Option<u64>,
     waiting: Option<Job>,
 }
+
 impl Reads {
-    pub fn start(&mut self, source: Source, send: Box<dyn Fn(Completion) -> bool + Send>) {
+    pub fn inline(source: Source) -> Self {
+        Self(Execution::Inline(source))
+    }
+
+    pub fn background(source: Source, send: impl Fn(Completion) -> bool + Send + 'static) -> Self {
         let (tx, jobs) = mpsc::sync_channel::<Job>(1);
         std::thread::spawn(move || {
             for job in jobs {
-                if !send(job.run(&source)) {
+                if !send(Completion {
+                    serial: job.serial,
+                    data: job.read.run(&source),
+                }) {
                     break;
                 }
             }
         });
-        self.worker = Some(tx);
+        Self(Execution::Background(Worker {
+            tx,
+            serial: 0,
+            running: None,
+            waiting: None,
+        }))
     }
+
     pub fn busy(&self) -> bool {
-        self.running == Some(self.serial) || self.waiting.is_some()
+        matches!(&self.0, Execution::Background(w) if w.running == Some(w.serial) || w.waiting.is_some())
     }
+
     pub fn cancel(&mut self) {
+        if let Execution::Background(w) = &mut self.0 {
+            w.cancel();
+        }
+    }
+
+    pub fn submit(&mut self, read: Read) -> Result<Option<Data>> {
+        match &mut self.0 {
+            Execution::Inline(source) => Ok(Some(read.run(source))),
+            Execution::Background(w) => {
+                w.submit(read)?;
+                Ok(None)
+            }
+        }
+    }
+
+    pub fn complete(&mut self, result: Completion) -> Result<Option<Data>> {
+        match &mut self.0 {
+            Execution::Inline(_) => Ok(None),
+            Execution::Background(w) => w.complete(result),
+        }
+    }
+}
+
+impl Worker {
+    fn cancel(&mut self) {
         self.serial += 1;
         self.waiting = None;
     }
-    pub fn submit(&mut self, source: &Source, read: Read) -> Result<Option<Data>> {
+
+    fn submit(&mut self, read: Read) -> Result<()> {
         self.cancel();
         let job = Job {
             serial: self.serial,
             read,
         };
-        if self.worker.is_none() {
-            // Demo, snapshots and one-frame mode have no worker.
-            return Ok(Some(job.run(source).data));
-        }
         if self.running.is_some() {
             self.waiting = Some(job);
         } else {
             self.dispatch(job)?;
         }
-        Ok(None)
+        Ok(())
     }
     fn dispatch(&mut self, job: Job) -> Result<()> {
         let id = job.serial;
-        self.worker
-            .as_ref()
-            .expect("connected worker")
+        self.tx
             .try_send(job)
             .map_err(|_| anyhow!("Files worker unavailable"))?;
         self.running = Some(id);
         Ok(())
     }
-    pub fn complete(&mut self, result: Completion) -> Result<Option<Data>> {
+    fn complete(&mut self, result: Completion) -> Result<Option<Data>> {
         if self.running != Some(result.serial) {
             return Ok(None);
         }
@@ -119,5 +152,35 @@ impl Reads {
         } else {
             Ok(None)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn background_reads_keep_only_the_latest_waiting_request() -> Result<()> {
+        let (tx, rx) = mpsc::channel();
+        let mut reads = Reads::background(Source::Demo, move |reply| tx.send(reply).is_ok());
+        let request =
+            |index| Read::Text(EntryId { snapshot: 1, index }, "Documents/Notes.md".into());
+        for index in 0..3 {
+            assert!(reads.submit(request(index))?.is_none());
+        }
+        let next = || rx.recv_timeout(Duration::from_secs(5));
+        assert!(reads.complete(next()?)?.is_none());
+        assert!(reads.busy());
+        assert!(matches!(
+            reads.complete(next()?)?,
+            Some(Data::Text(EntryId { index: 2, .. }, Some(_)))
+        ));
+        assert!(!reads.busy());
+        reads.submit(request(3))?;
+        reads.cancel();
+        assert!(!reads.busy());
+        assert!(reads.complete(next()?)?.is_none());
+        Ok(())
     }
 }

@@ -185,7 +185,7 @@ impl Client {
         client
     }
     fn embed(&mut self, argv: &[&[OsString]]) -> Result<()> {
-        let wake = self.state.wake.clone();
+        let wake = self.state.waker().clone();
         let channels = self.state.registrations.channels()?;
         let session = Session::start(&mut self.dom, argv, channels.guests, move || wake.wake())?;
         self.state
@@ -427,7 +427,7 @@ impl Document for Client {
     }
     fn resolve_and_settle(&mut self, now: blitz_traits::time::Timestamp, waker: Option<&Waker>) {
         if let Some(w) = waker {
-            self.state.wake.register(w);
+            self.state.waker().register(w);
         }
         self.read_guest();
         self.resize_desktop();
@@ -554,7 +554,7 @@ impl Document for Client {
     }
     fn poll(&mut self, cx: Option<Context<'_>>) -> bool {
         if let Some(ctx) = &cx {
-            self.state.wake.register(ctx.waker());
+            self.state.waker().register(ctx.waker());
         }
         let changed = self.dom.poll(cx);
         let guest_changed = self.read_guest();

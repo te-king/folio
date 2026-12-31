@@ -146,10 +146,9 @@ impl Desktop {
                 continue;
             };
             let app = App::Guest(folio_wayland::WindowId::first(index));
-            let (tx, wake) = (self.tx.clone(), self.wake.clone());
+            let sender = self.sender.clone();
             let deliver = move |id, result| {
-                let _ = tx.send(Message::Plugin(app, id, result));
-                wake.wake();
+                sender.send(Message::Plugin(app, id, result));
             };
             let connection = match endpoint {
                 Endpoint::App => Connection::app(
@@ -395,13 +394,13 @@ mod tests {
         let owner = App::Guest(WindowId::first(index));
         let (tx, rx) = UnixStream::pair()?;
         rx.set_read_timeout(Some(Duration::from_secs(2)))?;
-        let sender = d.tx.clone();
+        let sender = d.sender.clone();
         d.plugins.insert(
             owner,
             Plugin {
                 pid: 11,
                 connection: Connection::app(tx, move |id, result| {
-                    let _ = sender.send(Message::Plugin(owner, id, result));
+                    sender.send(Message::Plugin(owner, id, result));
                 })?,
                 busy: None,
             },

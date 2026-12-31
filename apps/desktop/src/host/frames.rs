@@ -132,7 +132,7 @@ impl Client {
 
     pub(super) fn redraw_frames(&mut self) {
         self.frame_dirty = true;
-        self.state.wake.wake();
+        self.state.waker().wake();
     }
 
     fn drag_frame(&mut self, p: &BlitzPointerEvent) {

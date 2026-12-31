@@ -1,4 +1,4 @@
-use super::{App, Desktop, Dialog, Message, actions::FilesAction as F};
+use super::{App, Desktop, DesktopSender, Dialog, Message, actions::FilesAction as F};
 use anyhow::{Context, Result};
 use folio_files::{
     model::{Browser, Location, Place, Travel, View as FileView},
@@ -7,8 +7,6 @@ use folio_files::{
     storage::{Kind, Source},
 };
 use folio_shell::WindowId;
-use futures_util::task::AtomicWaker;
-use std::sync::{Arc, mpsc};
 
 pub enum Update {
     Disk(folio_files::reads::Completion),
@@ -35,8 +33,7 @@ impl Desktop {
                 self.files_source.clone(),
                 self.live,
                 id,
-                &self.tx,
-                &self.wake,
+                self.sender.clone(),
             ) {
                 Ok(controller) => {
                     self.browsers.insert(app, controller);
@@ -59,40 +56,22 @@ pub struct FilesController {
     pub text: Option<String>,
 }
 impl FilesController {
-    fn new(
-        source: Source,
-        live: bool,
-        window: WindowId,
-        tx: &mpsc::Sender<Message>,
-        wake: &Arc<AtomicWaker>,
-    ) -> Result<Self> {
-        let mut reads = Reads::default();
-        let mut previews = Previews::default();
-        let disk = live && matches!(source, Source::Disk(_));
-        let files = if disk {
-            let (w, sender) = (wake.clone(), tx.clone());
-            reads.start(
-                source.clone(),
-                Box::new(move |result| {
-                    let sent = sender
-                        .send(Message::Files(window, Update::Disk(result)))
-                        .is_ok();
-                    w.wake();
-                    sent
-                }),
-            );
-            let w = wake.clone();
-            let sender = tx.clone();
-            previews.start(
-                source.clone(),
-                Box::new(move || {
-                    let _ = sender.send(Message::Files(window, Update::Thumbnail));
-                    w.wake()
-                }),
-            );
-            Browser::empty(source)
+    fn new(source: Source, live: bool, window: WindowId, sender: DesktopSender) -> Result<Self> {
+        let (files, reads, previews) = if live && matches!(source, Source::Disk(_)) {
+            let disk = sender.clone();
+            let reads = Reads::background(source.clone(), move |result| {
+                disk.send(Message::Files(window, Update::Disk(result)))
+            });
+            let previews = Previews::background(source.clone(), move || {
+                sender.send(Message::Files(window, Update::Thumbnail));
+            });
+            (Browser::empty(source), reads, previews)
         } else {
-            Browser::new(source)?
+            (
+                Browser::new(source.clone())?,
+                Reads::inline(source.clone()),
+                Previews::inline(source),
+            )
         };
 
         let mut c = Self {
@@ -102,7 +81,7 @@ impl FilesController {
             page: 0,
             text: None,
         };
-        if disk {
+        if !c.files.loaded() {
             c.navigate(Location::home(), Travel::Refresh)?;
         }
         Ok(c)
@@ -124,7 +103,7 @@ impl FilesController {
         Ok(())
     }
     fn read(&mut self, read: Read) -> Result<()> {
-        if let Some(data) = self.reads.submit(&self.files.source, read)? {
+        if let Some(data) = self.reads.submit(read)? {
             self.apply_read(data)?;
         }
         Ok(())
@@ -184,7 +163,7 @@ impl FilesController {
         {
             paths.push(&e.path);
         }
-        self.previews.prepare(&self.files.source, &paths);
+        self.previews.prepare(&paths);
     }
 
     pub(super) fn dispatch(&mut self, action: F, dialog: &mut Option<Dialog>) -> Result<()> {
@@ -284,6 +263,57 @@ mod tests {
         d.command(second, "close", "")?;
         assert!(d.command(App::Files, "show:files-2", "").is_err());
         assert!(d.windows.lookup(second.owner()).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn inline_and_background_io_keep_identical_paths_scoped_to_their_roots() -> Result<()> {
+        use std::{fs, path::Path, sync::mpsc, time::Duration};
+        let first = tempfile::tempdir()?;
+        let second = tempfile::tempdir()?;
+        let image = Path::new("cover.jpg");
+        let timeout = Duration::from_secs(5);
+        fs::write(first.path().join("note.txt"), "first")?;
+        fs::write(second.path().join("note.txt"), "second")?;
+        fs::write(first.path().join(image), b"invalid")?;
+        let bytes = Source::Demo.read(Path::new("Pictures/Fern.jpg"), 16 * 1024 * 1024)?;
+        fs::write(second.path().join(image), bytes)?;
+
+        let first = Source::disk(first.path())?;
+        let second = Source::disk(second.path())?;
+        let mut reads = Reads::inline(first.clone());
+        let mut previews = Previews::inline(first);
+        let (tx, rx) = mpsc::channel();
+        let mut worker = Reads::background(second.clone(), move |reply| tx.send(reply).is_ok());
+        let (tx, ready) = mpsc::channel();
+        let mut thumbnails = Previews::background(second, move || {
+            let _ = tx.send(());
+        });
+        let read = || {
+            Read::Text(
+                folio_files::model::EntryId {
+                    snapshot: 1,
+                    index: 0,
+                },
+                "note.txt".into(),
+            )
+        };
+        assert!(worker.submit(read())?.is_none());
+        assert!(matches!(reads.submit(read())?, Some(Data::Text(_, Some(s))) if s == "first"));
+        assert!(
+            matches!(worker.complete(rx.recv_timeout(timeout)?)?, Some(Data::Text(_, Some(s))) if s == "second")
+        );
+
+        thumbnails.prepare(&[image]);
+        previews.prepare(&[image]);
+        assert!(previews.get(image).is_none());
+        ready.recv_timeout(timeout)?;
+        thumbnails.invalidate();
+        thumbnails.prepare(&[image]);
+        assert!(thumbnails.get(image).is_none());
+        ready.recv_timeout(timeout)?;
+        thumbnails.prepare(&[image]);
+        assert!(thumbnails.get(image).is_some());
         Ok(())
     }
 
