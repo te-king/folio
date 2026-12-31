@@ -12,6 +12,7 @@ use std::sync::LazyLock;
 
 pub struct Handler {
     pub capabilities: Capabilities,
+    pub view: fn(&crate::state::Desktop, App) -> crate::view::Body,
     pub decode: fn(&[&str]) -> anyhow::Result<Action>,
 }
 pub static APPS: LazyLock<Registry<Handler>> = LazyLock::new(|| {
@@ -21,6 +22,7 @@ pub static APPS: LazyLock<Registry<Handler>> = LazyLock::new(|| {
             &files::DESCRIPTOR,
             Handler {
                 capabilities: Capabilities::Files,
+                view: crate::view::files,
                 decode: actions::files,
             },
         ),
@@ -28,6 +30,7 @@ pub static APPS: LazyLock<Registry<Handler>> = LazyLock::new(|| {
             &calendar::DESCRIPTOR,
             Handler {
                 capabilities: Capabilities::Calendar,
+                view: crate::view::calendar,
                 decode: |args| calendar::decode(args).map(Action::Calendar),
             },
         ),

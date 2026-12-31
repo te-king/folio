@@ -1,4 +1,5 @@
 use super::*;
+use crate::state::RenamePreview;
 use keyboard_types::Modifiers;
 
 impl Client {

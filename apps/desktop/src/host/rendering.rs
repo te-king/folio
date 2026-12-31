@@ -1,37 +1,7 @@
 //! Keep one DOM subtree per presented shell window. Only host-authored,
 //! single-root Maud fragments go through the incremental HTML parser.
 use super::{BaseDocument, Client, NodeId, attach, view};
-use blitz_dom::{LocalName, QualName};
-use blitz_html::DocumentHtmlParser;
-use maud::Markup;
-
-fn child(dom: &BaseDocument, root: NodeId, selector: &str) -> NodeId {
-    dom.query_selector_in(root, selector)
-        .unwrap()
-        .expect("missing template mount")
-}
-
-fn append(dom: &mut BaseDocument, parent: NodeId, html: &Markup) -> NodeId {
-    let mut m = dom.mutate();
-    DocumentHtmlParser::parse_inner_html_into_mutator(&mut m, parent, &html.0);
-    m.last_child_id(parent).expect("single-root fragment")
-}
-
-// Walk left to right. Earlier siblings are already in their final positions.
-fn place(dom: &mut BaseDocument, parent: NodeId, index: usize, node: NodeId) -> bool {
-    let anchor = dom.get_node(parent).unwrap().children[index];
-    if node == anchor {
-        return false;
-    }
-    dom.mutate().insert_nodes_before(anchor, &[node]);
-    true
-}
-
-fn attr(dom: &mut BaseDocument, node: NodeId, key: &'static str, value: &str) {
-    let name = QualName::new(None, Default::default(), LocalName::from(key));
-    dom.mutate().set_attribute(node, name, value);
-}
-
+use folio_renderer::{append, attr, child, patch_children, place};
 fn patch_window(
     dom: &mut BaseDocument,
     node: NodeId,
@@ -141,7 +111,7 @@ fn patch_app(
         changed = true;
     }
     match (&old.section, &new.section) {
-        (view::Section::Calendar(a), view::Section::Calendar(b)) if a.0 == b.0 => {}
+        (view::Section::Markup(a), view::Section::Markup(b)) if a.0 == b.0 => {}
         (view::Section::Files(a), view::Section::Files(b)) if a.same_page(b) => {
             if a.items != b.items {
                 let collection = child(dom, root, ".collection");
@@ -159,41 +129,6 @@ fn patch_app(
         }
     }
     changed
-}
-
-/// Match each occurrence once. Multiple expressions can legitimately
-/// produce identical output, and keep doing so as their values change.
-/// Keep a form intact even when another block moves in front of it.
-fn patch_children<T: PartialEq>(
-    dom: &mut BaseDocument,
-    parent: NodeId,
-    old: &[T],
-    new: &[T],
-    html: impl Fn(&T) -> Markup,
-) {
-    let nodes = dom.get_node(parent).unwrap().children.clone();
-    debug_assert_eq!(nodes.len(), old.len());
-    let mut used = vec![false; old.len()];
-    let retained: Vec<_> = new
-        .iter()
-        .map(|item| {
-            let (i, _) = old
-                .iter()
-                .enumerate()
-                .find(|(i, previous)| !used[*i] && *previous == item)?;
-            used[i] = true;
-            Some(nodes[i])
-        })
-        .collect();
-    for (&node, keep) in nodes.iter().zip(used) {
-        if !keep {
-            dom.mutate().remove_and_drop_node(node);
-        }
-    }
-    for (i, (node, item)) in retained.into_iter().zip(new).enumerate() {
-        let node = node.unwrap_or_else(|| append(dom, parent, &html(item)));
-        place(dom, parent, i, node);
-    }
 }
 
 impl Client {

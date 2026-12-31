@@ -1,6 +1,6 @@
 //! One document for the desktop. Only trusted Rust templates produce DOM.
 mod host;
-mod icons;
+
 mod state;
 mod view;
 mod windows;
@@ -232,13 +232,6 @@ pub fn run(default: Mode) -> Result<()> {
     Ok(())
 }
 
-fn name(app: App) -> &'static str {
-    match app {
-        App::Guest(_) => "application",
-        App::Local => "local",
-        App::Builtin(i) => i.app.0,
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;

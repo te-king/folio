@@ -2,8 +2,10 @@
 //! consumed by one launch and expires with its first native toplevel.
 mod binding;
 use super::*;
-pub use binding::{Binding, Edit};
-use folio_interaction::{Reply, Request, Snapshot, Values};
+#[cfg(test)]
+use folio_interaction::Snapshot;
+use folio_interaction::{Reply, Request};
+pub use folio_panels::{Binding, ChangeMode, Edit, Job, Proposal};
 use std::{
     os::unix::net::UnixStream,
     time::{Duration, Instant},
@@ -15,27 +17,6 @@ pub struct Plugin {
     pid: u32,
     connection: Connection,
     busy: Option<u64>,
-}
-#[derive(Debug, PartialEq, Eq)]
-pub enum ChangeMode {
-    Edit,
-    Undo,
-    Action(String),
-}
-pub struct Change {
-    pub mode: ChangeMode,
-    pub values: Values,
-}
-pub enum Job {
-    Inspect,
-    Prepare(Change),
-    Apply(Change),
-}
-pub struct Proposal {
-    pub revision: String,
-    pub token: String,
-    pub note: String,
-    pub change: Change,
 }
 impl Desktop {
     pub fn connect_plugins(

@@ -1,7 +1,7 @@
 pub mod interaction;
-use interaction::{Binding, ChangeMode, Job, Plugin, Proposal, Registrations};
+use interaction::{ChangeMode, Job, Plugin, Proposal, Registrations};
 mod presentation;
-pub use presentation::{Anchor, Presentation};
+pub use folio_panels::{Anchor, Presentation};
 pub(crate) mod actions;
 mod calendar;
 mod files;
@@ -38,18 +38,15 @@ pub use folio_calendar::application::{AGENDA, FOCUS};
 #[cfg(test)]
 pub use folio_files::application::{IMAGES, RENAME, SEARCH};
 
-pub struct Layer {
-    pub binding: Option<Binding>,
-    pub presentation: Presentation,
-    pub anchor: Anchor,
-    pub panel: Panel,
-    pub source: String,
-    pub draft: Option<String>,
-    pub values: folio_html::Values,
-    pub excluded: Vec<EntryId>,
+pub type Layer = folio_panels::Layer<EntryId>;
+pub trait RenamePreview {
+    fn plan_names(
+        &self,
+        files: &folio_files::model::Browser,
+    ) -> Result<folio_files::rename::RenamePlan>;
 }
-impl Layer {
-    pub fn plan_names(
+impl RenamePreview for Layer {
+    fn plan_names(
         &self,
         files: &folio_files::model::Browser,
     ) -> Result<folio_files::rename::RenamePlan> {

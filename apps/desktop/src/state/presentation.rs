@@ -1,41 +1,6 @@
 //! The host chooses where a validated panel lives. Moving it changes only
 //! presentation and focus. Its capabilities and binding owner stay fixed.
 use super::*;
-use clap::ValueEnum;
-
-#[derive(Default, ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Presentation {
-    #[default]
-    Inline,
-    Popup,
-    Window,
-}
-#[derive(Default, ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Anchor {
-    #[default]
-    TopRight,
-    BottomRight,
-    BottomLeft,
-    TopLeft,
-}
-impl Anchor {
-    pub fn class(self) -> &'static str {
-        match self {
-            Self::TopRight => "top-right",
-            Self::TopLeft => "top-left",
-            Self::BottomLeft => "bottom-left",
-            Self::BottomRight => "bottom-right",
-        }
-    }
-    pub fn next(self) -> Self {
-        match self {
-            Self::TopRight => Self::BottomRight,
-            Self::BottomRight => Self::BottomLeft,
-            Self::BottomLeft => Self::TopLeft,
-            Self::TopLeft => Self::TopRight,
-        }
-    }
-}
 impl Desktop {
     pub fn panel_target(&self, app: App) -> Content {
         if self

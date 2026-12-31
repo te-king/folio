@@ -1,5 +1,6 @@
 mod interaction;
 use super::*;
+use crate::state::RenamePreview;
 use crate::state::interaction::ChangeMode;
 use folio_files::storage::Kind;
 use folio_html::{Block, Feed};

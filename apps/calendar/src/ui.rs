@@ -1,9 +1,34 @@
-use super::*;
-use folio_calendar::{END, FIRST, hour};
-use folio_html::Feed;
+use crate::{Calendar, END, FIRST, Group, View, hour};
+use folio_ui::{icon, nav, tool};
+use maud::{Markup, html};
+pub fn toolbar(c: &Calendar) -> Markup {
+    html! {
+                (tool("prev","Previous","prev",false))
+                strong.period{(c.date.strftime("%B %Y").to_string())}
+                (tool("next","Next","next",false))
+                button.today data-action="today"{"Today"}
+                div.spacer{}
+                button.add data-action="new" aria-label="New event"{"+" span{" Event"}}
+    }
+}
+pub fn rail(c: &Calendar, focus: bool) -> Markup {
+    html! {
+                (nav("day","Day","calendar",c.view==View::Day))
+                (nav("week","Week","week",c.view==View::Week))
+                (nav("month","Month","month",c.view==View::Month))
+                h3{"Calendars"}
+                @for (i,g) in Group::ALL.iter().enumerate(){
+                    button.group aria-label=(g.name()) aria-pressed=(c.visible[i].to_string()) data-action=(format!("group:{i}")){
+                        i class=(format!("check group-{i}")){@if c.visible[i]{(icon("check"))}}
+                        span{(g.name())}
+                    }
+                }
 
-pub(super) fn view(s: &Desktop) -> Markup {
-    let c = &s.calendar;
+    div.spacer{}
+    (nav("focus","Focus time","spark",focus))
+    }
+}
+pub fn view(c: &Calendar, highlight: bool) -> Markup {
     let days = c.days();
     if c.view == View::Month {
         return html! {section.month{
@@ -18,14 +43,7 @@ pub(super) fn view(s: &Desktop) -> Markup {
             }
         }};
     }
-    let gaps = if s
-        .layer(App::CALENDAR)
-        .is_some_and(|l| l.panel.highlight == Some(Feed::Gaps))
-    {
-        c.gaps()
-    } else {
-        vec![]
-    };
+    let gaps = if highlight { c.gaps() } else { vec![] };
     html! {section.week{
         div.hours{div.dayname{} @for h in FIRST..END{div{(hour(h))}}}
         @for (i,&date) in days.iter().enumerate(){

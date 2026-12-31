@@ -9,79 +9,26 @@ use embedded::Session;
 use folio_wayland::{Update, WindowId};
 
 use crate::{
-    App, icons,
+    App,
     state::{Desktop, LayoutEffect},
     view,
 };
 use anyhow::Result;
-use anyrender::{ImageRenderer, PaintScene};
 use anyrender_vello::VelloWindowRenderer;
-use anyrender_vello_cpu::VelloCpuImageRenderer;
-use blitz_dom::{
-    BaseDocument, DocGuard, DocGuardMut, Document, DocumentConfig, EventDriver, EventHandler,
-    NodeId,
-};
-use blitz_html::{HtmlDocument, HtmlProvider};
+use folio_renderer::{attach, parse, render};
+
+use blitz_dom::{BaseDocument, DocGuard, DocGuardMut, Document, EventDriver, EventHandler, NodeId};
+use blitz_html::HtmlDocument;
 use blitz_shell::{BlitzApplication, BlitzShellProxy, WindowConfig, create_default_event_loop};
-use blitz_traits::{
-    events::{DomEvent, DomEventData, EventState, UiEvent},
-    net::DataUriNetProvider,
-    shell::{ColorScheme, Viewport},
-};
+use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent};
 use keyboard_types::{Key, NamedKey};
 use std::{
     ffi::OsString,
     path::Path,
-    sync::Arc,
     task::{Context, Waker},
 };
 use winit::{dpi::LogicalSize, window::WindowAttributes};
 
-/// A native node sized by CSS. The HTML export has an inline SVG fallback.
-struct Mark;
-impl blitz_dom::Widget for Mark {
-    fn paint(
-        &mut self,
-        _: &mut dyn anyrender::RenderContext,
-        _: &blitz_dom::node::ComputedStyles,
-        w: u32,
-        h: u32,
-        _: f64,
-    ) -> anyrender::Scene {
-        let mut scene = anyrender::Scene::new();
-        let transform = kurbo::Affine::scale_non_uniform(w as f64 / 24., h as f64 / 24.);
-        let path = kurbo::BezPath::from_svg(icons::BIRD).expect("static bird path");
-        scene.fill(
-            peniko::Fill::NonZero,
-            transform,
-            peniko::Color::from_rgb8(255, 111, 91),
-            None,
-            &path,
-            Default::default(),
-        );
-        scene
-    }
-}
-fn attach(doc: &mut BaseDocument) {
-    if let Some(id) = doc.get_element_by_id("bird") {
-        let mut m = doc.mutate();
-        m.remove_and_drop_all_children(id);
-        m.set_custom_widget(id, Box::new(Mark));
-    }
-}
-fn parse(page: &str, w: u32, h: u32) -> HtmlDocument {
-    let mut doc = HtmlDocument::from_html(
-        page,
-        DocumentConfig {
-            viewport: Some(Viewport::new(w, h, 1., ColorScheme::Light)),
-            html_parser_provider: Some(Arc::new(HtmlProvider)),
-            net_provider: Some(DataUriNetProvider::shared(None)),
-            ..Default::default()
-        },
-    );
-    attach(&mut doc);
-    doc
-}
 pub fn snapshot(
     state: Desktop,
     w: u32,
@@ -133,16 +80,6 @@ pub fn snapshot(
         image::ImageFormat::Png,
     )?;
     Ok(())
-}
-fn render(doc: &mut BaseDocument, w: u32, h: u32) -> Vec<u8> {
-    doc.resolve_at_time_origin();
-    let mut renderer = VelloCpuImageRenderer::new(w, h);
-    let mut pixels = vec![0; w as usize * h as usize * 4];
-    renderer.render(
-        |scene| blitz_paint::paint_scene(scene, doc, 1., w, h, 0, 0),
-        &mut pixels,
-    );
-    pixels
 }
 struct Intent {
     app: Option<App>,
