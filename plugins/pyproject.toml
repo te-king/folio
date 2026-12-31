@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "folio-plugin"
+version = "0.2.0"
+description = "Python helpers for Folio interaction providers"
+requires-python = ">=3.10"
+
+[tool.setuptools]
+py-modules = ["folio_plugin"]

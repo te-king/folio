@@ -1292,11 +1292,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "folio-plugin-sdk"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "folio-interaction",
+ "serde_json",
+]
+
+[[package]]
 name = "folio-plugins"
 version = "0.2.0"
 dependencies = [
  "anyhow",
  "folio-interaction",
+ "serde",
  "serde_json",
 ]
 

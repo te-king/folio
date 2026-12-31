@@ -76,10 +76,10 @@ fn interaction_direct_gtk_app() -> Result<()> {
 #[test]
 #[ignore = "requires GTK3, PyGObject and an AT-SPI session bus"]
 fn interaction_accessible_gtk_app() -> Result<()> {
-    let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/folio-atspi");
+    let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/atspi.json");
     exercise(
         "examples/print-studio",
-        adapter.to_str().unwrap(),
+        &format!("manifest:{}", adapter.display()),
         "value1",
         12,
     )
