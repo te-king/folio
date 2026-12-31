@@ -31,6 +31,12 @@ In Calendar, pick **Focus time**, choose an open block and review it before savi
 
 See the narrow [Calendar](previews/narrow.png) and [Files](previews/files-narrow.png) previews.
 
+## Try a registered session app
+
+Run `cargo run --locked -p folio-desktop -- --app notes` to open [Notes](apps/notes/src/lib.rs). Select **Write your first note**, enter text and press Enter. Select a saved note to edit it. The Notes dock entry reopens the same session after closing the window. Quitting Folio discards all notes. The default desktop still starts with Calendar and Files.
+
+See [application registration](docs/Architecture.md#registered-session-apps) for trusted built-ins and [provider packaging](docs/Interactions.md#package-a-provider) for external plugins.
+
 ## Try generated controls
 
 These examples run locally with the same validator, renderer and actions used for model proposals. They work offline without Ollama.

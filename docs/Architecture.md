@@ -124,3 +124,14 @@ The interaction schema normalizes legacy integer controls into typed properties 
 - `folio-assistant` accepts a provider and a prepared request. Its single worker retains only the latest waiting request. Cancellation drops queued work and suppresses stale responses. In-flight blocking Ollama calls can run until their existing timeout. The desktop also checks the owner and request ID on delivery.
 
 Run `sh scripts/check-boundaries.sh` to verify the non-graphical dependency boundaries.
+
+## Registered session apps
+
+[Notes](../apps/notes/src/lib.rs) shows how to add a single-window app that owns its state. These are trusted Rust components compiled with Folio. External integrations use the separate [provider protocol](Interactions.md).
+
+1. Give the app a unique `folio_app::Descriptor` with one slot. Use lowercase ASCII letters and underscores. Reserve `calendar`, `files`, `both`, `guest` and `local` for the desktop.
+2. Implement `folio_ui::SessionApp`. Return trusted Maud markup with a toolbar, rail and one root section. Use escaped interpolation for user content. The host supplies window controls, placement and the dock.
+3. Send commands as `app:NAME` from trusted controls. Return an editor request to open the shared modal. Validate the submitted value and the referenced record before committing. The desktop scopes submission to the owning window and handles cancellation.
+4. Add a workspace member, a desktop dependency and a `session` entry in [applications.rs](../apps/desktop/src/applications.rs). The registry handles CLI resolution, view selection and local-only assistant capabilities. Launch with `--app NAME`.
+
+Session apps keep their model when the window closes. They do not persist content or geometry and have no automatic workspace profile. The existing Calendar and Files adapters retain specialized models, multi-window Files behavior, panel feeds, and layout migration.

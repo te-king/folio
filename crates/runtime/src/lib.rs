@@ -11,7 +11,7 @@ impl<T> Registry<T> {
             ensure!(
                 !name.is_empty()
                     && name.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
-                    && !matches!(name, "guest" | "local")
+                    && !matches!(name, "guest" | "local" | "both")
                     && desc.slots > 0,
                 "Invalid application ID or slot count"
             );

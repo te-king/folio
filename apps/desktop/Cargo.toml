@@ -6,6 +6,7 @@ version.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+folio-notes = { path = "../notes" }
 folio-interaction = { path = "../../crates/interaction" }
 folio-shell = { path = "../../crates/shell" }
 blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["system-fonts", "svg", "accessibility", "custom-widget"] }

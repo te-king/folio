@@ -10,7 +10,9 @@ use folio_html::Capabilities;
 use folio_runtime::Registry;
 use std::sync::LazyLock;
 
+type Factory = fn() -> Box<dyn folio_ui::SessionApp>;
 pub struct Handler {
+    pub create: Option<Factory>,
     pub capabilities: Capabilities,
     pub view: fn(&crate::state::Desktop, App) -> crate::view::Body,
     pub decode: fn(&[&str]) -> anyhow::Result<Action>,
@@ -21,6 +23,7 @@ pub static APPS: LazyLock<Registry<Handler>> = LazyLock::new(|| {
         (
             &files::DESCRIPTOR,
             Handler {
+                create: None,
                 capabilities: Capabilities::Files,
                 view: crate::view::files,
                 decode: actions::files,
@@ -29,11 +32,15 @@ pub static APPS: LazyLock<Registry<Handler>> = LazyLock::new(|| {
         (
             &calendar::DESCRIPTOR,
             Handler {
+                create: None,
                 capabilities: Capabilities::Calendar,
                 view: crate::view::calendar,
                 decode: |args| calendar::decode(args).map(Action::Calendar),
             },
         ),
+        session(&folio_notes::DESCRIPTOR, || {
+            Box::new(folio_notes::Notes::default())
+        }),
     ])
     .expect("valid built-in registrations")
 });
@@ -96,4 +103,28 @@ impl App {
         self.registration()
             .map_or(Capabilities::Local, |(_, h)| h.capabilities)
     }
+}
+
+fn session(desc: &'static Descriptor, create: Factory) -> (&'static Descriptor, Handler) {
+    assert_eq!(desc.slots, 1);
+    (
+        desc,
+        Handler {
+            create: Some(create),
+            capabilities: Capabilities::Local,
+            view: |state, app| {
+                let parts = state.sessions[&app].view();
+                crate::view::Body {
+                    toolbar: parts.toolbar,
+                    rail: parts.rail,
+                    search: None,
+                    section: crate::view::Section::Markup(parts.section),
+                }
+            },
+            decode: |args| match args {
+                ["app", command] => Ok(Action::Session((*command).to_owned())),
+                _ => anyhow::bail!("Unknown session command"),
+            },
+        },
+    )
 }

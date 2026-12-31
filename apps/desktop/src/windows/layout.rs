@@ -36,6 +36,7 @@ impl LayoutSession {
             (_, _, Mode::Calendar) => "calendar",
             (_, _, Mode::Files) => "files",
             (_, _, Mode::Both) => "desktop",
+            (_, _, Mode::Session(_)) => return None,
         };
         let suffix = if embedded && include_app {
             "-clients"
