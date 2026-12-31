@@ -1,4 +1,5 @@
 use super::*;
+use blitz_traits::shell::{ColorScheme, Viewport};
 const FIRST: WindowId = WindowId::first(0);
 use crate::{Mode, state::FOCUS};
 use blitz_traits::events::*;

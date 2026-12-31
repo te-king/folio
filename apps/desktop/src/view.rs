@@ -1,18 +1,16 @@
 //! Standard HTML controls plus a handful of Folio shell elements. All styling
 //! lives in CSS. Only the built-in stylesheet is inserted as raw text.
-mod calendar;
-mod files;
+use folio_calendar::ui as calendar;
+use folio_files::ui as files;
 mod panels;
 use crate::{
     App,
-    icons::{self, dark, icon},
-    name,
     state::{Desktop, Dialog, Presentation},
     windows::{Content, HANDLES, Rect},
 };
-use folio_calendar::{Group, View};
-use folio_files::model::{Location, Place, View as FileView};
+
 use folio_shell::{Frame, Layout, WindowId};
+use folio_ui::{dark, icon, mark, tool};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 /// The live host retains this description between updates. Exports serialize
@@ -45,14 +43,14 @@ pub struct AppView {
 }
 
 pub enum Section {
-    Calendar(Markup),
+    Markup(Markup),
     Files(files::BrowserView),
 }
 
 impl Section {
     pub fn html(&self) -> Markup {
         match self {
-            Section::Calendar(calendar) => calendar.clone(),
+            Section::Markup(calendar) => calendar.clone(),
             Section::Files(files) => files.html(),
         }
     }
@@ -160,14 +158,16 @@ impl Window {
                 }
             }
             Content::Builtin(app) => {
-                let title = app.registration().expect("registered built-in").0.title;
+                let (desc, handler) = app.registration().expect("registered built-in");
+                let body = (handler.view)(s, app);
+                let title = desc.title;
                 Self {
                     frame,
                     title: title.into(),
                     class: if active { "active" } else { "inactive" },
-                    header: header(s, app, title, expanded),
+                    header: header(desc, &body, expanded),
                     panel,
-                    surface: Surface::Builtin(app, Box::new(app_view(s, app))),
+                    surface: Surface::Builtin(app, Box::new(body.into())),
                 }
             }
             Content::Native(id) => {
@@ -301,7 +301,7 @@ fn dock(s: &Desktop) -> Markup {
         .filter(|w| !matches!(w, Content::Builtin(App::CALENDAR | App::FILES)))
         .count();
     html! {nav style=(format!("height:{}px;margin-bottom:{}px",area.dock_height,area.dock_bottom)) .multiple[additional>1].crowded[additional>2] aria-label="Dock"{
-        button.ask data-action="ask" {(icons::mark()) "Ask Folio" (dark("down"))}
+        button.ask data-action="ask" {(mark()) "Ask Folio" (dark("down"))}
         i.divider{}
         div.tasks.with-guest[additional>0]{
             @for (index,(desc,_)) in crate::applications::APPS.iter().enumerate(){
@@ -325,96 +325,68 @@ fn dock(s: &Desktop) -> Markup {
         div.status aria-label="System status" {(dark("wifi"))(dark("sound"))(dark("battery"))time{(s.calendar.today.strftime("%a").to_string())" 9:41"}}
     }}
 }
-fn tool(cmd: &str, title: &str, glyph: &str, active: bool) -> Markup {
-    html! {button.tool.selected[active] aria-label=(title) title=(title) data-action=(cmd){(icon(glyph))}}
+
+pub struct Body {
+    pub toolbar: Markup,
+    pub search: Option<String>,
+    pub rail: Markup,
+    pub section: Section,
 }
-fn nav(cmd: &str, title: &str, glyph: &str, active: bool) -> Markup {
-    html! {button.nav.selected[active] aria-pressed=(active.to_string()) data-action=(cmd){(icon(glyph)) span{(title)}}}
-}
-fn header(s: &Desktop, app: App, title: &str, maximized: bool) -> Markup {
-    let cal = app == App::CALENDAR;
+pub fn calendar(s: &Desktop, app: App) -> Body {
+    let layer = s.layer(app);
     let c = &s.calendar;
-    let query = if cal {
-        &c.query
-    } else {
-        s.browser(app).files.query()
-    };
-    html! {
-        h1{(icon(name(app)))(title)}
-        @if cal{
-            (tool("prev","Previous","prev",false))
-            strong.period{(c.date.strftime("%B %Y").to_string())}
-            (tool("next","Next","next",false))
-            button.today data-action="today"{"Today"}
-            div.spacer{}
-            button.add data-action="new" aria-label="New event"{"+" span{" Event"}}
-        }@else{
-            @let f=&s.browser(app).files;
-            (tool("back","Back","prev",false))
-            (tool("forward","Forward","next",false))
-            @if let Some(parent)=f.location.parent(){
-                button.parent data-action="parent"{(parent.name())}
-                span.slash{"/"}
-            }
-            strong.path{(f.location.name())}
-            div.spacer{}
-            (tool("new-files","New Files window","plus",false))
-            (tool("grid","Grid","grid",f.view==FileView::Grid))
-            (tool("list","List","list",f.view==FileView::List))
-        }
-        (tool("search","Search","search",!query.is_empty()))
-        div.controls{
-            (tool("minimize","Minimize","minimize",false))
-            (tool("maximize","Maximize or restore","maximize",maximized))
-            (tool("close","Close","close",false))
-        }
+    Body {
+        toolbar: calendar::toolbar(c),
+        search: Some(c.query.clone()),
+        rail: calendar::rail(c, layer.is_some()),
+        section: Section::Markup(calendar::view(
+            c,
+            layer.is_some_and(|l| l.panel.highlight == Some(folio_html::Feed::Gaps)),
+        )),
     }
 }
-
-fn app_view(s: &Desktop, app: App) -> AppView {
-    let cal = app == App::CALENDAR;
-    let c = &s.calendar;
-    let query = if cal {
-        &c.query
-    } else {
-        s.browser(app).files.query()
+pub fn files(s: &Desktop, app: App) -> Body {
+    let c = s.browser(app);
+    let highlight = match s.layer(app).and_then(|l| l.panel.highlight) {
+        Some(folio_html::Feed::Files(feed)) => Some(crate::state::file_feed(feed)),
+        _ => None,
     };
-    let rail = html! {
-        @if cal{
-            (nav("day","Day","calendar",c.view==View::Day))
-            (nav("week","Week","week",c.view==View::Week))
-            (nav("month","Month","month",c.view==View::Month))
-            h3{"Calendars"}
-            @for (i,g) in Group::ALL.iter().enumerate(){
-                button.group aria-label=(g.name()) aria-pressed=(c.visible[i].to_string()) data-action=(format!("group:{i}")){
-                    i class=(format!("check group-{i}")){@if c.visible[i]{(icon("check"))}}
-                    span{(g.name())}
-                }
-            }
-        }@else{
-            @let f=&s.browser(app).files;
-            @for (i,(place,glyph)) in [(Place::Recents,"recent"),(Place::Home,"home"),(Place::Documents,"paper"),(Place::Downloads,"download")].iter().enumerate(){
-                @if let Some(loc)=f.place(*place){(nav(&format!("place:{i}"),&loc.name(),glyph,f.location==loc))}
-            }
-            @if !f.pins.is_empty(){h3{"Pinned"}}
-            @for (i,loc) in f.pins.iter().enumerate(){
-                @let selected=matches!((loc,&f.location),(Location::Dir(p),Location::Dir(d)) if d.starts_with(p));
-                @let glyph=match loc.name().as_str(){"Pictures"=>"pictures","Archive"=>"archive",_=>"files"};
-                (nav(&format!("pin:{i}"),&loc.name(),glyph,selected))
-            }
+    Body {
+        toolbar: files::toolbar(&c.files),
+        search: Some(c.files.query().to_owned()),
+        rail: files::rail(&c.files),
+        section: Section::Files(files::view(files::Page {
+            files: &c.files,
+            previews: &c.previews,
+            ids: c.visible_ids(),
+            page: c.page,
+            page_size: c.page_size(),
+            busy: c.reads.busy(),
+            highlight,
+        })),
+    }
+}
+fn header(desc: &folio_app::Descriptor, body: &Body, maximized: bool) -> Markup {
+    html! {
+    h1{(icon(desc.icon))(desc.title)}
+    (body.toolbar)
+    @if let Some(query)=&body.search{(tool("search","Search","search",!query.is_empty()))}
+    div.controls{
+    (tool("minimize","Minimize","minimize",false))
+    (tool("maximize","Maximize or restore","maximize",maximized))
+    (tool("close","Close","close",false))
+    }
+    }
+}
+impl From<Body> for AppView {
+    fn from(body: Body) -> Self {
+        AppView {
+            rail: body.rail,
+            section: body.section,
+            query: body
+                .search
+                .filter(|q| !q.is_empty())
+                .map(|query| html! {button.query data-action="clear"{"Search · "(query)" ×"}}),
         }
-        div.spacer{}
-        @if cal{(nav("focus","Focus time","spark",s.layer(app).is_some()))}
-        @else{(nav("ask","Ask Folio","spark",false))}
-    };
-    AppView {
-        rail,
-        query: (!query.is_empty())
-            .then(|| html! {button.query data-action="clear"{"Search · "(query)" ×"}}),
-        section: if cal {
-            Section::Calendar(calendar::view(s))
-        } else {
-            Section::Files(files::view(s, app))
-        },
     }
 }

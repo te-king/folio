@@ -1,4 +1,4 @@
-use folio_files::storage::Kind;
+//! Trusted shared controls and SVG glyphs.
 use maud::{Markup, html};
 
 pub const BIRD: &str = "M1 3 L10 5 L14 10 L18 7 L24 9 L19 11 L13 18 L6 22 L9 15 Z";
@@ -45,21 +45,9 @@ pub fn glyph(name: &str, color: &str) -> Markup {
     };
     html! {svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" { path d=(path) stroke=(color) fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" {} }}
 }
-pub fn file(kind: Kind) -> Markup {
-    html! {svg class="artifact" width="120" height="110" viewBox="0 0 120 110" aria-hidden="true" {
-        @if kind==Kind::Folder{
-            path fill="#a4acf4" d="M7 25q0-12 12-12h27l16 10h40q11 0 11 12v46H7z"{}
-            rect x="7" y="34" width="106" height="62" rx="11" fill="#b9c1fc" stroke="#d4d9ff"{}
-        }@else{
-            path fill="#f7f3eb" d="M21 13q0-8 8-8h49l21 20v72q0 8-8 8H29q-8 0-8-8z"{}
-            path fill="#ded9ca" d="M78 5v20h21z"{}
-            @if kind==Kind::Pdf{
-                path fill="#d0d9c4" d="M21 73l18-4 60 16v12q0 8-8 8H29q-8 0-8-8z"{}
-                path fill="#aaba9e" d="M21 94l55-21 23-1v25q0 8-8 8H29q-8 0-8-8z"{}
-                path d="M46 58Q69 25 62 25C51 25 66 55 74 52S64 40 46 58" stroke="#ff7060" stroke-width="3" fill="none"{}
-            }@else{
-                path d="M36 33h24M36 44h49M36 55h49M36 66h44M36 77h31M36 88h19" stroke="#bcc4b1" stroke-width="4" stroke-linecap="round" fill="none"{}
-            }
-        }
-    }}
+pub fn tool(cmd: &str, title: &str, glyph: &str, active: bool) -> Markup {
+    html! {button.tool.selected[active] aria-label=(title) title=(title) data-action=(cmd){(icon(glyph))}}
+}
+pub fn nav(cmd: &str, title: &str, glyph: &str, active: bool) -> Markup {
+    html! {button.nav.selected[active] aria-pressed=(active.to_string()) data-action=(cmd){(icon(glyph)) span{(title)}}}
 }
