@@ -4,7 +4,6 @@ use crate::{
     windows::Content,
 };
 use folio_app::{Descriptor, InstanceId, Registry};
-use folio_calendar::application as calendar;
 use folio_files::application as files;
 use folio_html::Capabilities;
 use std::sync::LazyLock;
@@ -16,24 +15,14 @@ pub struct Handler {
 }
 pub static APPS: LazyLock<Registry<Handler>> = LazyLock::new(|| {
     assert_eq!(files::DESCRIPTOR.slots, folio_layout::MAX_FILES_WINDOWS);
-    Registry::new([
-        (
-            &files::DESCRIPTOR,
-            Handler {
-                capabilities: Capabilities::Files,
-                view: crate::view::files,
-                decode: actions::files,
-            },
-        ),
-        (
-            &calendar::DESCRIPTOR,
-            Handler {
-                capabilities: Capabilities::Calendar,
-                view: crate::view::calendar,
-                decode: |args| calendar::decode(args).map(Action::Calendar),
-            },
-        ),
-    ])
+    Registry::new([(
+        &files::DESCRIPTOR,
+        Handler {
+            capabilities: Capabilities::Files,
+            view: crate::view::files,
+            decode: actions::files,
+        },
+    )])
     .expect("valid built-in registrations")
 });
 
@@ -45,7 +34,6 @@ pub enum App {
     Local,
 }
 impl App {
-    pub const CALENDAR: Self = Self::Builtin(InstanceId::primary(calendar::ID));
     pub const FILES: Self = Self::Builtin(InstanceId::primary(files::ID));
     pub fn files(slot: u8) -> Self {
         Self::Builtin(InstanceId {

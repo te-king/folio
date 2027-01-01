@@ -4,7 +4,7 @@ mod identity;
 mod plan;
 
 use super::{Area, Content, WindowBindings};
-use crate::{App, Mode};
+use crate::App;
 use anyhow::Result;
 use folio_layout::{Entry, Key, Layout, Snapshot, Store, Writer};
 use identity::Ambiguous;
@@ -21,7 +21,7 @@ pub struct LayoutSession {
 }
 
 impl LayoutSession {
-    pub fn default_path(mode: Mode, embedded: bool, include_app: bool) -> Option<PathBuf> {
+    pub fn default_path(embedded: bool, include_files: bool) -> Option<PathBuf> {
         let state_dir = std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
@@ -31,22 +31,12 @@ impl LayoutSession {
                     .filter(|p| p.is_absolute())
                     .map(|p| p.join(".local/state"))
             })?;
-        let profile = match (embedded, include_app, mode) {
-            (true, false, _) => "clients",
-            (_, _, Mode::Calendar) => "calendar",
-            (_, _, Mode::Files) => "files",
-            (_, _, Mode::Both) => "desktop",
+        let profile = match (embedded, include_files) {
+            (false, _) => "workspace.json",
+            (true, false) => "clients.json",
+            (true, true) => "workspace-clients.json",
         };
-        let suffix = if embedded && include_app {
-            "-clients"
-        } else {
-            ""
-        };
-        Some(
-            state_dir
-                .join("folio")
-                .join(format!("{profile}{suffix}.json")),
-        )
+        Some(state_dir.join("folio").join(profile))
     }
 
     pub fn open(path: PathBuf, launches: Launches, writable: bool, fresh: bool) -> Result<Self> {

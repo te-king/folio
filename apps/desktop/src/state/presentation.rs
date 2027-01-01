@@ -46,32 +46,20 @@ impl Desktop {
         let app = App::Guest(id);
         self.plugins.remove(&app);
         self.discard(app);
-        if self.context == app {
-            if self.dialog.is_some() {
-                // Closing a window cannot retract an apply already sent to a provider.
-                let applying = matches!(self.dialog, Some(Dialog::Waiting(_, Job::Apply(_))));
-                self.cancel();
-                self.dialog = Some(if applying {
-                    Dialog::OutcomeUnknown
-                } else {
-                    Dialog::Closed
-                });
-            }
-            self.context = self
-                .windows
-                .recent()
-                .find_map(|w| match w {
-                    Content::Builtin(a) => Some(a),
-                    _ => None,
-                })
-                .unwrap_or(App::CALENDAR);
+        if self.context == app && self.dialog.is_some() {
+            // Closing a window cannot retract an apply already sent to a provider.
+            let applying = matches!(self.dialog, Some(Dialog::Waiting(_, Job::Apply(_))));
+            self.cancel();
+            self.dialog = Some(if applying {
+                Dialog::OutcomeUnknown
+            } else {
+                Dialog::Closed
+            });
         }
-        let fallback = if matches!(self.context, App::Guest(_) | App::Local) {
-            App::CALENDAR
-        } else {
-            self.context
-        };
-        self.windows.closed(id, fallback);
+        self.windows.closed(id);
+        if self.context == app {
+            self.context = self.windows.target();
+        }
     }
 }
 
@@ -80,13 +68,7 @@ mod tests {
     use super::*;
     #[test]
     fn reviewed_tool_is_scoped_to_one_guest_and_dies_with_it() -> Result<()> {
-        let mut d = Desktop::new(
-            crate::Mode::Both,
-            "2026-05-13".parse()?,
-            Source::Demo,
-            None,
-            false,
-        )?;
+        let mut d = Desktop::new(Source::Demo, None, false)?;
         d.windows.launch(["First".into(), "Second".into()], false);
         let id = folio_wayland::WindowId::first(0);
         let owner = App::Guest(id);

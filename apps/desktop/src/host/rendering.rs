@@ -110,23 +110,18 @@ fn patch_app(
         }
         changed = true;
     }
-    match (&old.section, &new.section) {
-        (view::Section::Markup(a), view::Section::Markup(b)) if a.0 == b.0 => {}
-        (view::Section::Files(a), view::Section::Files(b)) if a.same_page(b) => {
-            if a.items != b.items {
-                let collection = child(dom, root, ".collection");
-                patch_children(dom, collection, &a.items, &b.items, |item| item.html());
-                changed = true;
-            }
-        }
-        _ => {
-            let body = child(dom, root, ".surface-body");
-            let section = child(dom, body, "section");
-            dom.mutate().remove_and_drop_node(section);
-            let section = append(dom, body, &new.section.html());
-            place(dom, body, 0, section);
-            changed = true;
-        }
+    let (a, b) = (&old.section, &new.section);
+    if !a.same_page(b) {
+        let body = child(dom, root, ".surface-body");
+        let section = child(dom, body, "section");
+        dom.mutate().remove_and_drop_node(section);
+        let section = append(dom, body, &b.html());
+        place(dom, body, 0, section);
+        changed = true;
+    } else if a.items != b.items {
+        let collection = child(dom, root, ".collection");
+        patch_children(dom, collection, &a.items, &b.items, |item| item.html());
+        changed = true;
     }
     changed
 }

@@ -12,10 +12,7 @@ use std::{fs, path::PathBuf, process::ExitCode, time::Instant};
 use suite::{App, Scenario, VERSION};
 
 #[derive(Parser)]
-#[command(
-    version,
-    about = "Evaluate model-generated Calendar and Files interfaces"
-)]
+#[command(version, about = "Evaluate model-generated Files panels")]
 struct Cli {
     #[command(subcommand)]
     command: Mode,

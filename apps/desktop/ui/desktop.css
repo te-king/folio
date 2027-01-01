@@ -44,33 +44,25 @@ folio-window {
   background-image:linear-gradient(165deg,rgba(255,255,255,.09),rgba(35,31,116,.06) 28%,rgba(115,112,170,.13));
   box-shadow:0 16px 34px rgba(36,30,90,.28),0 3px 8px rgba(41,36,84,.1);
 }
-header,.content,.controls,.rail,.group,.surface-body,footer,.heading,.actions,form {display:flex}
+header,.content,.controls,.rail,.surface-body,footer,.heading,.actions,form {display:flex}
 header,.controls,footer,.heading,.actions,form {align-items:center}
 header {height:var(--heading);flex-shrink:0;gap:3px}
 h1 {width:calc(var(--rail) + var(--gap) - 3px);font-size:18px;display:flex;align-items:center;gap:10px}
 h1 svg {width:23px;height:23px}
 .tool {width:35px;height:36px;flex-shrink:0}
-.period,.path {font-size:19px;text-align:center}
-.period {min-width:132px}
-.today,.parent {padding:7px 10px}
+.path {font-size:19px;text-align:center}
+.parent {padding:7px 10px}
 .parent,.path,.nav span,.item span,.heading strong,.panel li strong {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .path {min-width:0}
 .parent {font-size:17px}
 .slash {margin:0 9px}
 .controls {margin-left:9px;padding-left:9px;border-left:1px solid rgba(255,255,255,.35);height:23px;gap:2px}
-.add {height:32px;min-width:80px;border-radius:10px;border:1px solid #e1e2fc;gap:3px;font-size:14px;font-weight:bold;margin-right:4px}
 .selected {background-color:var(--hover)}
 .tool.selected {border:1px solid rgba(255,255,255,.42)}
 .content {min-height:0;flex:1;gap:var(--gap)}
 .rail {width:var(--rail);flex-direction:column;gap:4px;overflow:auto;flex-shrink:0}
 .rail button {justify-content:flex-start;gap:12px;min-height:36px;flex-shrink:0;padding:0 11px}
 .rail h3 {font-size:14px;margin:25px 0 6px 11px}
-.rail .group {font-size:14px;min-height:30px;gap:14px}
-.check {width:16px;height:16px;border-radius:5px;border:1.5px solid white;display:flex;align-items:center;justify-content:center}
-.check svg {width:15px;height:15px}
-.group[aria-pressed=true] .check {border:0;background:#88c5af}
-.group[aria-pressed=true] .group-0 {background:#ff8f76}
-.group[aria-pressed=true] .group-1 {background:#ae8dff}
 folio-surface {
   display:flex;flex:1;min-width:0;flex-direction:column;background:white;color:var(--ink);
   border-radius:13px;box-shadow:0 3px 7px rgba(32,30,90,.14);overflow:hidden;--hover:#eff1fe
@@ -81,35 +73,11 @@ folio-surface {
 .paired h1 {font-size:16px}
 .paired .rail button {padding:0 8px;gap:8px;font-size:14px}
 .paired .tool {width:30px}
-.paired .period {min-width:105px;font-size:16px}
-.paired .add {min-width:66px}
 .paired .controls {margin-left:4px;padding-left:4px}
 
-/* Calendar */
-.week,.browser,.month {flex:1;min-width:0;min-height:0}
-.week {display:flex;padding:0 14px 14px}
-.day,.hours {display:flex;flex-direction:column}
-.day {flex:1; min-width:0}
-.dayname {height:49px;flex-shrink:0}
-.now {color:#e3524c}
-.hours {width:64px;color:var(--muted);font-size:12px}
-.hours div:not(.dayname) {flex:1;text-align:center;position:relative;bottom:9px}
-.slot {display:flex;flex:1;min-height:0;border-top:1px solid var(--rule);border-left:1px solid var(--rule)}
-.slot button {flex:1;min-height:0;overflow:hidden}
-.event {align-items:flex-start;flex-direction:column;font-size:13px;text-align:left;gap:6px;padding:0 5px;border-radius:2px 6px 6px 2px;margin:0 2px 1px 0}
-.event strong {max-width:100%;overflow:hidden}
-.event small {font-size:11px;color:var(--muted)}
-.event-0 {background:#ffe4df;border-left:4px solid #ff9880}
-.event-1 {background:#eae1ff;border-left:4px solid #a883ff}
-.event-2,.gap {background:#ecf8f5;border-left:2px solid #71bca7;border-radius:0}
-.faded {opacity:.3}
-.month {display:grid;grid-template-columns:repeat(7,minmax(0,1fr));grid-template-rows:42px repeat(6,minmax(0,1fr));padding:8px}
-.month strong {text-align:center;padding-top:9px}
-.month button {flex-direction:column;justify-content:flex-start;align-items:stretch;gap:3px;border:1px solid #edf0fa;border-radius:0;overflow:hidden;padding:5px}
-.month span {font-size:12px;white-space:nowrap;overflow:hidden}
-.other {color:#929ab6}
-
 /* Files */
+.browser {flex:1;min-width:0;min-height:0}
+.faded {opacity:.3}
 .browser {display:flex;flex-direction:column;padding:0 16px}
 .collection {flex:1; min-height:0;overflow:auto}
 .tiles {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:minmax(150px,1fr);gap:8px;padding:16px 0}
@@ -182,18 +150,13 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
 /* Each window retains a readable workspace as the viewport narrows. */
 .paired .tiles.zoom2 {grid-template-columns:repeat(3,minmax(0,1fr))}
 .paired .art {height:72%;max-height:132px}
-.paired .hours {width:48px}
-.paired .week {padding:0 9px 10px}
 .paired .surface-body {flex-direction:column}
 .paired .panel {width:100%;height:32%}
 .paired .panel li button {flex-direction:row;justify-content:space-between}
 @media (max-width:1400px) {
   main.paired {--rail:112px;--inset:10px;--gap:7px}
-  .paired .today,.paired .parent,.paired .slash {display:none}
+  .paired .parent,.paired .slash {display:none}
   .paired .art {max-height:108px}
-  .paired .dayname {font-size:13px}
-  .paired .event {font-size:12px;padding:0 3px}
-  .paired .event small {display:none}
 }
 @media (max-width:1180px) {
   main.single,main.expanded {--rail:150px;--heading:60px;--inset:12px;--gap:10px}
@@ -201,51 +164,34 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
   .panel {width:100%;height:34%}
   .panel li button {flex-direction:row;justify-content:space-between}
   .panel form {flex-direction:row}
-  .event {font-size:12px}
-  .dayname {font-size:14px}
 }
 @media (max-width:890px) {
   main,main.paired {--rail:116px;--heading:54px;--inset:10px;--gap:8px}
   .tool {width:31px}
-  h1,.period,.path,.parent {font-size:16px}
-  .period {min-width:105px}
+  h1,.path,.parent {font-size:16px}
   .rail button,.paired .rail button {gap:7px;padding:0 6px;font-size:13px}
   .tiles.zoom2,.paired .tiles.zoom2 {grid-template-columns:repeat(3,minmax(0,1fr))}
-  .hours {width:46px}
-  .week {padding:0 8px 9px}
-  .event small {display:none}
-  .dayname {font-size:13px}
   .controls {margin-left:3px;padding-left:3px}
 }
 @media (max-width:720px) {
   main,main.paired,main.expanded {--inset:8px;--gap:10px;--heading:54px}
   .content {flex-direction:column}
-  h1,.controls,.add span,.parent,.slash,.rail h3,.paired .today,.today {display:none}
+  h1,.controls,.parent,.slash,.rail h3 {display:none}
   header {gap:2px}
-  .period,.paired .period {min-width:105px;font-size:16px}
   .path {font-size:16px;margin-left:8px}
-  .add,.paired .add {min-width:31px;height:31px;margin-right:0}
   .tool,.paired .tool {width:34px;height:38px}
   .rail {width:100%;height:38px;flex-direction:row;align-items:center;overflow:auto;gap:2px}
   .rail button,.paired .rail button {height:34px;min-height:34px;padding:0 8px;flex-shrink:0}
-  .rail .group,.paired .rail .group {padding:0 6px}
-  .group span,.rail .nav svg {display:none}
+  .rail .nav svg {display:none}
   .rail .nav:last-child svg,folio-window[data-app|=files] .rail .nav svg {display:block}
   .rail .nav:last-child span,folio-window[data-app|=files] .rail span {display:none}
   .rail .nav:last-child {padding:0 7px}
-  .check {width:16px;height:16px}
   folio-surface {min-height:0}
   .panel,.paired .panel {height:34%;padding:6px 12px}
   .panel .heading {font-size:15px;margin-bottom:4px}
   output {padding:4px 8px;font-size:13px}
   .panel li button {font-size:13px;padding:5px 4px;align-items:center}
   .panel li small {font-size:12px}
-  .week,.paired .week {padding:0 5px 5px}
-  .hours,.paired .hours {width:38px;font-size:10px}
-  .hours div:not(.dayname) {bottom:6px}
-  .dayname,.paired .dayname {height:44px;font-size:11px;white-space:nowrap}
-  .event,.paired .event {font-size:11px;line-height:1.18;padding:0 3px;margin:0 1px 1px 0}
-  .month {font-size:12px}
   .browser {padding:0 8px}
   .tiles {grid-auto-rows:minmax(115px,1fr);padding:8px 0;gap:4px}
   .tiles.zoom2,.paired .tiles.zoom2,.tiles.zoom3,.tiles.zoom4 {grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -269,17 +215,10 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
 @media (max-width:380px) {
   .rail button,.paired .rail button {padding:0 6px;font-size:12px}
   .status {padding:0 3px}
-  .dayname,.paired .dayname {font-size:10px}
-  .event,.paired .event {font-size:10px;padding:0 1px}
 }
 @media (max-height:670px) {
   main,main.paired,main.expanded {--heading:46px}
   .panel,.paired .panel {height:35%}
-  .event small {display:none}
-  .dayname {height:32px}
-}
-@media (min-width:370px) and (max-width:720px) {
-  .today,.paired .today {display:flex;font-size:13px}
 }
 @media (max-width:720px) {
   .panel ol {padding-bottom:8px}
@@ -333,7 +272,7 @@ main.grid {--heading:48px;--inset:10px}
   main.floating folio-window {background-color:rgba(72,72,137,.88)}
   .floating .inactive {box-shadow:0 9px 23px rgba(36,30,90,.2)}
   .floating .content {overflow:auto}
-  .floating header .parent,.floating header .slash,.floating header .today {display:var(--optional)}
+  .floating header .parent,.floating header .slash {display:var(--optional)}
   .floating .guest h1 {min-width:0}
 }
 

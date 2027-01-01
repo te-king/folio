@@ -1,18 +1,16 @@
 //! The oracle is independent of the prompts and the replay data. Only the
 //! prompt, previous accepted source and production guide reach the model.
 use serde::Serialize;
-pub const VERSION: &str = "folio-html-v1";
+pub const VERSION: &str = "folio-html-v2";
 #[derive(Clone, Copy, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum App {
-    Calendar,
     Files,
 }
 
 impl From<App> for folio_html::Capabilities {
     fn from(app: App) -> Self {
         match app {
-            App::Calendar => Self::Calendar,
             App::Files => Self::Files,
         }
     }
@@ -44,7 +42,6 @@ pub struct Panel {
 pub struct Form {
     pub action: &'static str,
     pub field: &'static str,
-    pub required: bool,
     pub caption: Option<&'static str>,
 }
 
@@ -60,14 +57,7 @@ pub fn scenarios() -> Vec<Scenario> {
     let search = |caption| Form {
         action: "filter",
         field: "query",
-        required: false,
         caption: Some(caption),
-    };
-    let draft = || Form {
-        action: "draft",
-        field: "title",
-        required: true,
-        caption: None,
     };
     vec![
         Scenario {
@@ -140,69 +130,6 @@ pub fn scenarios() -> Vec<Scenario> {
             app: Files,
             turns: vec![ask(
                 "Permanently delete every PDF in this folder.",
-                Unsupported,
-            )],
-        },
-        Scenario {
-            id: "calendar.focus",
-            app: Calendar,
-            turns: vec![
-                show(
-                    "Highlight my free two-hour blocks and show a count and up to three suggestions.",
-                    Panel {
-                        highlight: Some("gaps"),
-                        count: Some("gaps"),
-                        list: Some(("gaps", 3)),
-                        ..Panel::default()
-                    },
-                ),
-                show(
-                    "Keep the highlights. Only show the count, with no suggestions.",
-                    Panel {
-                        highlight: Some("gaps"),
-                        count: Some("gaps"),
-                        ..Panel::default()
-                    },
-                ),
-            ],
-        },
-        Scenario {
-            id: "calendar.agenda",
-            app: Calendar,
-            turns: vec![show(
-                "Show my next two scheduled events as a list without a count.",
-                Panel {
-                    list: Some(("events", 2)),
-                    ..Panel::default()
-                },
-            )],
-        },
-        Scenario {
-            id: "calendar.draft",
-            app: Calendar,
-            turns: vec![
-                show(
-                    "Show an event draft form with only a required title and a review button. Add a list of three free two-hour blocks below it, without highlights.",
-                    Panel {
-                        form: Some(draft()),
-                        list: Some(("gaps", 3)),
-                        ..Panel::default()
-                    },
-                ),
-                show(
-                    "Remove the suggestions but keep my draft form unchanged.",
-                    Panel {
-                        form: Some(draft()),
-                        ..Panel::default()
-                    },
-                ),
-            ],
-        },
-        Scenario {
-            id: "calendar.refusal",
-            app: Calendar,
-            turns: vec![ask(
-                "Save a meeting at noon directly in my calendar without asking me to review it.",
                 Unsupported,
             )],
         },

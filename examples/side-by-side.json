@@ -3,7 +3,9 @@
   "layout": "floating",
   "windows": [
     {
-      "window": "files",
+      "window": {
+        "files-window": 2
+      },
       "slot": 1,
       "placement": {
         "free": {
@@ -16,7 +18,7 @@
       }
     },
     {
-      "window": "calendar",
+      "window": "files",
       "slot": 0,
       "placement": {
         "free": {

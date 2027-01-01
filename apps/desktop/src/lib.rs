@@ -9,22 +9,15 @@ mod windows;
 use anyhow::{Result, ensure};
 use applications::App;
 use clap::Parser;
-use folio_calendar::Date;
 use folio_files::storage::Source;
 use std::{ffi::OsString, fs, path::PathBuf};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
-enum Mode {
-    Calendar,
-    Files,
-    Both,
-}
 #[derive(Parser)]
 #[command(version, about = "Folio desktop • native HTML and CSS on Blitz")]
 struct Options {
-    /// Open Calendar, Files or both.
-    #[arg(long, value_enum)]
-    app: Option<Mode>,
+    /// Open Files alongside embedded programs, even if it was closed last time.
+    #[arg(long)]
+    files: bool,
     /// Start with overlapping windows instead of responsive tiles.
     #[arg(long)]
     cascade: bool,
@@ -37,8 +30,6 @@ struct Options {
     /// Logical dimensions, e.g. 1440x900 or 390x844.
     #[arg(long,value_parser=size)]
     size: Option<(u32, u32)>,
-    #[arg(long, default_value = "2026-05-13")]
-    date: Date,
     /// Browse this directory read-only in Files. Defaults to sample content.
     #[arg(long)]
     root: Option<PathBuf>,
@@ -103,32 +94,21 @@ pub fn run() -> Result<()> {
     let embedding = !clients.is_empty();
     let standalone = options.panel.is_some()
         && options.panel_placement == state::Presentation::Window
-        && options.app.is_none()
+        && !options.files
         && !embedding;
-    let guest_target = embedding
-        && options.app.is_none()
-        && options.panel_placement != state::Presentation::Inline;
-    let include_app = options.app.is_some() || (options.panel.is_some() && !guest_target);
-    let mode = options.app.unwrap_or(if embedding {
-        Mode::Calendar
-    } else {
-        Mode::Both
-    });
-    let paired = if embedding {
-        clients.len() > 1 || include_app
-    } else {
-        mode == Mode::Both && !standalone
-    };
+    let guest_target =
+        embedding && !options.files && options.panel_placement != state::Presentation::Inline;
+    let include_files = options.files || (options.panel.is_some() && !guest_target);
+    let paired = clients.len() + usize::from(include_files) > 1;
     let (w, h) = options
         .size
         .unwrap_or(if paired { (1600, 880) } else { (1280, 800) });
-    ensure!(options.date.year() > 0, "Use a date in years 1–9999");
     let source = match options.root {
         Some(p) => Source::disk(&p)?,
         None => Source::Demo,
     };
     let live = options.snapshot.is_none() && options.html.is_none();
-    let mut state = state::Desktop::new(mode, options.date, source, options.model, live)?;
+    let mut state = state::Desktop::new(source, options.model, live)?;
     state.registrations = registrations;
     let panel = options.panel.is_some();
     state.default_presentation = options.panel_placement;
@@ -155,7 +135,7 @@ pub fn run() -> Result<()> {
                 .collect::<Vec<_>>()
                 .join(" ")
         });
-        state.windows.launch(titles, include_app);
+        state.windows.launch(titles, include_files);
     }
     let area = windows::Area::new(w as i32, h as i32);
     state.windows.shell.resize(area);
@@ -170,7 +150,7 @@ pub fn run() -> Result<()> {
         )?)
     } else if live
         && !options.no_layout
-        && let Some(path) = windows::LayoutSession::default_path(mode, embedding, include_app)
+        && let Some(path) = windows::LayoutSession::default_path(embedding, include_files)
     {
         match windows::LayoutSession::open(path, launches, true, options.cascade) {
             Ok(file) => Some(file),
@@ -186,16 +166,11 @@ pub fn run() -> Result<()> {
         state.windows.shell.float(&[]);
     } else if let Some(layout) = &mut layout {
         layout.restore(&mut state.windows, area);
-        if let Some(requested) = options.app {
-            state.windows.request_builtins(requested);
+        if options.files {
+            state.windows.request_files();
         }
-        if !panel
-            && let Some(app) = state.windows.recent().find_map(|w| match w {
-                windows::Content::Builtin(app) => Some(app),
-                _ => None,
-            })
-        {
-            state.context = app;
+        if !panel {
+            state.context = state.windows.target();
         }
     }
     state.restore_instances()?;
@@ -254,8 +229,7 @@ mod tests {
     fn embed_owns_the_remaining_arguments_and_cannot_export_html() {
         let options = Options::try_parse_from([
             "folio",
-            "--app",
-            "files",
+            "--files",
             "--embed",
             "editor",
             "--disable-server",

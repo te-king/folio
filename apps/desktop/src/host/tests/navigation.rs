@@ -62,37 +62,37 @@ impl Client {
 
 #[test]
 fn snap_preview_commits_on_release_and_dragging_away_restores_width() {
-    let mut c = client(Mode::Both, 1600, 880);
-    let before = c.rect("#window-calendar");
-    c.begin_drag("#window-calendar h1");
+    let mut c = pair(1600, 880);
+    let before = c.rect("#window-files");
+    c.begin_drag("#window-files h1");
     let mut p = Client::pointer(4., 370., MouseEventButton::Main);
     p.buttons = MouseEventButtons::Primary;
     c.send(UiEventData::PointerMove(p.clone()));
     let preview = c.rect("#snap-preview");
     assert_eq!(preview.width, 784.);
-    assert_eq!(c.rect("#window-calendar").width, before.width.round());
+    assert_eq!(c.rect("#window-files").width, before.width.round());
     p.buttons = MouseEventButtons::None;
     c.send(UiEventData::PointerUp(p));
     assert_eq!(c.rect("#snap-preview").width, 0.);
-    let left = c.rect("#window-calendar");
+    let left = c.rect("#window-files");
     assert_eq!(
         (left.x, left.y, left.width, left.height),
         (preview.x, preview.y, preview.width, preview.height)
     );
-    c.drag_to("#window-files h1", 1597., 300., Modifiers::empty());
-    let right = c.rect("#window-files");
+    c.drag_to("#window-files-2 h1", 1597., 300., Modifiers::empty());
+    let right = c.rect("#window-files-2");
     assert_eq!(right.x - left.x - left.width, 12.);
     assert_eq!(right.width, left.width);
     assert!(right.y + right.height < c.rect("#dock nav").y);
-    c.drag("#window-calendar h1", 160., 80.);
-    let detached = c.rect("#window-calendar");
+    c.drag("#window-files h1", 160., 80.);
+    let detached = c.rect("#window-files");
     assert_eq!(detached.width, before.width.round());
     assert_eq!(detached.height, before.height.round());
 }
 
 #[test]
 fn corners_scale_with_the_viewport_and_shift_bypasses_snapping() {
-    let mut c = client(Mode::Calendar, 1440, 860);
+    let mut c = client(1440, 860);
     c.drag_to("h1", 1438., 850., Modifiers::empty());
     let corner = c.rect("folio-window");
     assert_eq!(corner.x + corner.width, 1430.);
@@ -125,7 +125,7 @@ fn corners_scale_with_the_viewport_and_shift_bypasses_snapping() {
 
 #[test]
 fn switcher_defers_focus_honours_mru_and_restores_minimized_windows() {
-    let mut c = client(Mode::Both, 1600, 880);
+    let mut c = pair(1600, 880);
     c.state.windows.launch(["Terminal".into()], true);
     c.update();
     c.dom.resolve_at_time_origin();
@@ -140,67 +140,64 @@ fn switcher_defers_focus_honours_mru_and_restores_minimized_windows() {
     );
     c.tab(false);
     c.alt_up();
-    assert_eq!(c.state.windows.active(), Some(Content::Builtin(App::FILES)));
+    assert_eq!(
+        c.state.windows.active(),
+        Some(Content::Builtin(App::files(2)))
+    );
     c.tab(false);
     c.alt_up();
     assert_eq!(c.state.windows.guest(), Some(FIRST));
     c.tab(true);
     c.alt_up();
-    assert_eq!(
-        c.state.windows.active(),
-        Some(Content::Builtin(App::CALENDAR))
-    );
-    c.click("#window-calendar [data-action=minimize]");
+    assert_eq!(c.state.windows.active(), Some(Content::Builtin(App::FILES)));
+    c.click("#window-files [data-action=minimize]");
     assert_eq!(c.state.windows.guest(), Some(FIRST));
     c.tab(false);
     c.alt_up();
-    assert_eq!(
-        c.state.windows.active(),
-        Some(Content::Builtin(App::CALENDAR))
-    );
-    assert!(c.rect("#window-calendar").width > 0.);
+    assert_eq!(c.state.windows.active(), Some(Content::Builtin(App::FILES)));
+    assert!(c.rect("#window-files").width > 0.);
 }
 
 #[test]
 fn switcher_excludes_closed_windows_and_does_not_dismiss_dialogs() {
-    let mut c = client(Mode::Both, 1600, 880);
+    let mut c = pair(1600, 880);
     c.tab(false);
     c.key_event(Code::Escape, Modifiers::empty(), true);
     c.alt_up();
-    assert_eq!(c.state.context, App::CALENDAR);
+    assert_eq!(c.state.context, App::FILES);
     c.tab(false);
     c.send(UiEventData::WindowBlur);
     assert!(c.switcher.is_none());
     c.send(UiEventData::WindowFocus);
     c.key_event(Code::Backquote, Modifiers::CONTROL, true);
     c.key_event(Code::ControlLeft, Modifiers::empty(), false);
-    assert_eq!(c.state.context, App::FILES);
+    assert_eq!(c.state.context, App::files(2));
     c.click(".ask");
     c.tab(false);
     assert!(c.switcher.is_none());
     assert!(c.state.dialog.is_some());
     c.click("[data-action=cancel]");
-    c.click("#window-files [data-action=close]");
+    c.click("#window-files-2 [data-action=close]");
     c.tab(false);
     assert!(c.switcher.is_none());
-    assert_eq!(c.state.context, App::CALENDAR);
+    assert_eq!(c.state.context, App::FILES);
 }
 
 #[test]
 fn persisted_snap_uses_new_screen_and_an_interrupted_drag_never_replaces_it() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("session.json");
-    let mut c = client(Mode::Both, 1600, 880);
+    let mut c = pair(1600, 880);
     c.layout = Some(LayoutSession::open(
         path.clone(),
         Default::default(),
         true,
         false,
     )?);
-    c.drag_to("#window-files h1", 1599., 400., Modifiers::empty());
+    c.drag_to("#window-files-2 h1", 1599., 400., Modifiers::empty());
     c.layout.as_ref().unwrap().flush()?;
     let saved = std::fs::read(&path)?;
-    c.begin_drag("#window-files h1");
+    c.begin_drag("#window-files-2 h1");
     c.send(UiEventData::PointerMove(Client::pointer(
         500.,
         140.,
@@ -211,17 +208,17 @@ fn persisted_snap_uses_new_screen_and_an_interrupted_drag_never_replaces_it() ->
     c.key_event(Code::Escape, Modifiers::empty(), true);
     c.layout.as_ref().unwrap().flush()?;
     assert_eq!(std::fs::read(&path)?, saved);
-    let mut next = client(Mode::Both, 1320, 820);
+    let mut next = pair(1320, 820);
     let mut layout = LayoutSession::open(path.clone(), Default::default(), false, false)?;
     layout.restore(&mut next.state.windows, Area::new(1320, 820));
     next.update();
     next.dom.resolve_at_time_origin();
-    let r = next.rect("#window-files");
+    let r = next.rect("#window-files-2");
     assert_eq!(r.x + r.width, 1310.);
     assert_eq!(r.width, 644.);
     assert_eq!(
         next.state.windows.active(),
-        Some(Content::Builtin(App::FILES))
+        Some(Content::Builtin(App::files(2)))
     );
     Ok(())
 }
@@ -230,7 +227,7 @@ fn persisted_snap_uses_new_screen_and_an_interrupted_drag_never_replaces_it() ->
 #[ignore = "requires weston-terminal and weston-image on PATH"]
 fn embedded_switching_releases_the_old_seat_and_snaps_the_new_client() -> Result<()> {
     use std::time::{Duration, Instant};
-    let mut c = client(Mode::Calendar, 1600, 880);
+    let mut c = client(1600, 880);
     c.state
         .windows
         .launch(["Weston Image".into(), "Weston Terminal".into()], false);
@@ -286,22 +283,22 @@ fn embedded_switching_releases_the_old_seat_and_snaps_the_new_client() -> Result
 fn snapped_frames_match_a_fresh_render_of_the_saved_workspace() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("split.json");
-    let mut c = client(Mode::Both, 1600, 880);
+    let mut c = pair(1600, 880);
     c.layout = Some(LayoutSession::open(
         path.clone(),
         Default::default(),
         true,
         false,
     )?);
-    c.drag_to("#window-calendar h1", 2., 230., Modifiers::empty());
-    c.drag_to("#window-files h1", 1598., 270., Modifiers::empty());
+    c.drag_to("#window-files h1", 2., 230., Modifiers::empty());
+    c.drag_to("#window-files-2 h1", 1598., 270., Modifiers::empty());
     c.layout.as_ref().unwrap().flush()?;
     let pixels = render(&mut c.dom, 1600, 880);
 
-    let mut next = client(Mode::Both, 1600, 880);
+    let mut next = pair(1600, 880);
     let mut file = LayoutSession::open(path, Default::default(), false, false)?;
     file.restore(&mut next.state.windows, Area::new(1600, 880));
-    next.state.context = App::FILES;
+    next.state.context = App::files(2);
     let html = view::page(&next.state);
     let restored = render(&mut parse(&html, 1600, 880), 1600, 880);
     assert!(pixels == restored, "Reload changed the visible desktop");
@@ -310,21 +307,18 @@ fn snapped_frames_match_a_fresh_render_of_the_saved_workspace() -> Result<()> {
 
 #[test]
 fn alt_tab_routes_text_to_the_current_window_only() {
-    let mut c = client(Mode::Both, 1600, 880);
+    let mut c = pair(1600, 880);
     c.state
-        .install(App::FILES, crate::state::SEARCH.into())
+        .install(App::files(2), crate::state::SEARCH.into())
         .unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
-    c.click("#window-files h1");
-    c.click("#files-query");
+    c.click("#window-files-2 h1");
+    c.click("#files-2-query");
     c.send(UiEventData::Paste("before".into()));
     c.tab(false);
     c.alt_up();
-    assert_eq!(
-        c.state.windows.active(),
-        Some(Content::Builtin(App::CALENDAR))
-    );
+    assert_eq!(c.state.windows.active(), Some(Content::Builtin(App::FILES)));
     let key = BlitzKeyEvent {
         key: Key::Character("x".into()),
         code: Code::KeyX,
@@ -338,22 +332,19 @@ fn alt_tab_routes_text_to_the_current_window_only() {
     c.send(UiEventData::KeyDown(key));
     c.send(UiEventData::Paste("AFTER".into()));
     c.enter();
-    assert!(c.state.browser(App::FILES).files.query().is_empty());
-    assert_eq!(
-        c.state.windows.active(),
-        Some(Content::Builtin(App::CALENDAR))
-    );
-    let draft = c.state.layer(App::FILES).unwrap().draft.as_deref();
+    assert!(c.state.browser(App::files(2)).files.query().is_empty());
+    assert_eq!(c.state.windows.active(), Some(Content::Builtin(App::FILES)));
+    let draft = c.state.layer(App::files(2)).unwrap().draft.as_deref();
     assert_eq!(
         draft,
         Some("before"),
-        "Calendar is active but Files received the input"
+        "The first window is active but the second received the input"
     );
 }
 
 #[test]
 fn cancel_ask_preserves_native_window_set_and_focus() {
-    let mut c = client(Mode::Calendar, 1600, 880);
+    let mut c = client(1600, 880);
     c.state.windows.launch(["Terminal".into()], false);
     c.update();
     c.dom.resolve_at_time_origin();
@@ -366,43 +357,40 @@ fn cancel_ask_preserves_native_window_set_and_focus() {
 
 #[test]
 fn maximization_survives_switching_away_and_back() {
-    let mut c = client(Mode::Both, 1600, 880);
-    c.click("#window-calendar [data-action=maximize]");
+    let mut c = pair(1600, 880);
+    c.click("#window-files [data-action=maximize]");
     assert!(c.state.windows.expanded());
     for _ in 0..2 {
         c.tab(false);
         c.alt_up();
     }
-    assert_eq!(
-        c.state.windows.active(),
-        Some(Content::Builtin(App::CALENDAR))
-    );
+    assert_eq!(c.state.windows.active(), Some(Content::Builtin(App::FILES)));
     assert!(c.state.windows.expanded());
 }
 
 #[test]
 fn both_snapped_windows_are_visible_when_they_fit() {
-    let mut c = client(Mode::Both, 1600, 880);
-    c.drag_to("#window-calendar h1", 2., 230., Modifiers::empty());
-    c.drag_to("#window-files h1", 1598., 270., Modifiers::empty());
+    let mut c = pair(1600, 880);
+    c.drag_to("#window-files h1", 2., 230., Modifiers::empty());
+    c.drag_to("#window-files-2 h1", 1598., 270., Modifiers::empty());
     c.dom
         .set_viewport(Viewport::new(1160, 800, 1., ColorScheme::Light));
     c.resize_desktop();
     c.dom.resolve_at_time_origin();
-    for selector in ["#window-calendar", "#window-files"] {
+    for selector in ["#window-files", "#window-files-2"] {
         assert_eq!(c.rect(selector).width, 564., "{selector} disappeared");
     }
 }
 
 #[test]
 fn editor_ownership_survives_blur_modal_and_switcher_cancellation() {
-    let mut c = client(Mode::Both, 1600, 880);
+    let mut c = pair(1600, 880);
     c.state
-        .install(App::FILES, crate::state::SEARCH.into())
+        .install(App::files(2), crate::state::SEARCH.into())
         .unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
-    c.click("#files-query");
+    c.click("#files-2-query");
     c.send(UiEventData::Paste("Coast".into()));
     c.send(UiEventData::WindowBlur);
     assert_eq!(c.keyboard(), folio_shell::Keyboard::Unfocused);
@@ -411,7 +399,7 @@ fn editor_ownership_survives_blur_modal_and_switcher_cancellation() {
     c.send(UiEventData::WindowFocus);
     assert_eq!(
         c.dom.get_focussed_node_id(),
-        c.dom.get_element_by_id("files-query")
+        c.dom.get_element_by_id("files-2-query")
     );
     c.tab(false);
     c.send(UiEventData::Paste("ignored".into()));
@@ -423,20 +411,20 @@ fn editor_ownership_survives_blur_modal_and_switcher_cancellation() {
     c.click("[data-action=cancel]");
     assert_eq!(
         c.dom.get_focussed_node_id(),
-        c.dom.get_element_by_id("files-query")
+        c.dom.get_element_by_id("files-2-query")
     );
     assert_eq!(
-        c.state.layer(App::FILES).unwrap().draft.as_deref(),
+        c.state.layer(App::files(2)).unwrap().draft.as_deref(),
         Some("Coast")
     );
-    assert!(c.state.browser(App::FILES).files.query().is_empty());
+    assert!(c.state.browser(App::files(2)).files.query().is_empty());
     c.enter();
-    assert_eq!(c.state.browser(App::FILES).files.query(), "Coast");
+    assert_eq!(c.state.browser(App::files(2)).files.query(), "Coast");
 }
 
 #[test]
 fn a_modal_returns_to_the_surviving_window_when_its_owner_exits() {
-    let mut c = client(Mode::Calendar, 1600, 880);
+    let mut c = client(1600, 880);
     c.state.windows.launch(["Terminal".into()], true);
     c.update();
     c.dom.resolve_at_time_origin();
@@ -446,19 +434,19 @@ fn a_modal_returns_to_the_surviving_window_when_its_owner_exits() {
     c.dom.resolve_at_time_origin();
     assert_eq!(c.keyboard(), folio_shell::Keyboard::Dialog);
     c.click("[data-action=cancel]");
-    let calendar = c
+    let files = c
         .state
         .windows
-        .lookup(Content::Builtin(App::CALENDAR))
+        .lookup(Content::Builtin(App::FILES))
         .unwrap();
-    assert_eq!(c.keyboard(), folio_shell::Keyboard::Window(calendar));
+    assert_eq!(c.keyboard(), folio_shell::Keyboard::Window(files));
 }
 
 #[test]
 fn shell_and_blitz_agree_at_the_phone_and_snap_boundaries() {
-    let mut c = client(Mode::Both, 1600, 880);
-    c.drag_to("#window-calendar h1", 2., 230., Modifiers::empty());
-    c.drag_to("#window-files h1", 1598., 270., Modifiers::empty());
+    let mut c = pair(1600, 880);
+    c.drag_to("#window-files h1", 2., 230., Modifiers::empty());
+    c.drag_to("#window-files-2 h1", 1598., 270., Modifiers::empty());
     for (width, scale) in [
         (1181, 1.),
         (1180, 1.),
@@ -504,7 +492,7 @@ fn shell_and_blitz_agree_at_the_phone_and_snap_boundaries() {
 fn rendering_resize_and_tentative_switches_do_not_publish_layouts() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("state.json");
-    let mut c = client(Mode::Both, 1600, 880);
+    let mut c = pair(1600, 880);
     c.layout = Some(LayoutSession::open(
         path.clone(),
         Default::default(),
@@ -524,12 +512,12 @@ fn rendering_resize_and_tentative_switches_do_not_publish_layouts() -> Result<()
     c.tab(false);
     c.alt_up();
     c.layout.as_ref().unwrap().flush()?;
-    let mut next = client(Mode::Both, 1440, 860);
+    let mut next = pair(1440, 860);
     LayoutSession::open(path, Default::default(), false, false)?
         .restore(&mut next.state.windows, Area::new(1440, 860));
     assert_eq!(
         next.state.windows.active(),
-        Some(Content::Builtin(App::FILES))
+        Some(Content::Builtin(App::files(2)))
     );
     Ok(())
 }
@@ -539,12 +527,12 @@ fn a_sibling_arriving_during_a_cancelled_drag_is_saved_without_the_preview() -> 
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("guest.json");
     let launches = || crate::windows::Launches::new(&[&["terminal".into()]], &[]);
-    let mut c = client(Mode::Calendar, 1600, 880);
+    let mut c = client(1600, 880);
     c.state.windows.launch(["Terminal".into()], true);
     c.layout = Some(LayoutSession::open(path.clone(), launches()?, true, false)?);
     c.update();
     c.dom.resolve_at_time_origin();
-    c.begin_drag("#window-calendar h1");
+    c.begin_drag("#window-files h1");
     c.send(UiEventData::PointerMove(Client::pointer(
         2.,
         300.,
@@ -562,7 +550,7 @@ fn a_sibling_arriving_during_a_cancelled_drag_is_saved_without_the_preview() -> 
     c.key_event(Code::Escape, Modifiers::empty(), true);
     drop(c);
 
-    let mut next = client(Mode::Calendar, 1600, 880);
+    let mut next = client(1600, 880);
     next.state.windows.launch(["Terminal".into()], true);
     let mut store = LayoutSession::open(path, launches()?, false, false)?;
     store.restore(&mut next.state.windows, Area::new(1600, 880));
@@ -578,7 +566,7 @@ fn embedded_named_terminals_reopen_in_reverse_launch_order() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("terminals.json");
     let open = |labels: [&str; 2]| -> Result<Client> {
-        let mut c = client(Mode::Calendar, 1600, 880);
+        let mut c = client(1600, 880);
         c.state.windows.launch(labels.map(String::from), false);
         let command: &[OsString] = &["weston-terminal".into(), "--shell=/bin/cat".into()];
         let clients = [command, command];
@@ -608,7 +596,7 @@ fn embedded_named_terminals_reopen_in_reverse_launch_order() -> Result<()> {
 
 #[test]
 fn popup_tracks_its_owner_and_detached_controls_return_intact() -> Result<()> {
-    let mut c = client(Mode::Files, 1440, 880);
+    let mut c = client(1440, 880);
     c.state.install(App::FILES, crate::state::SEARCH.into())?;
     c.update();
     c.dom.resolve_at_time_origin();
@@ -640,25 +628,24 @@ fn popup_tracks_its_owner_and_detached_controls_return_intact() -> Result<()> {
 
 #[test]
 fn popup_moves_and_resizes_with_its_own_frame() -> Result<()> {
-    let mut c = client(Mode::Calendar, 1440, 880);
+    let mut c = client(1440, 880);
+    c.state.install(App::FILES, crate::state::TICKETS.into())?;
     c.state
-        .install(App::CALENDAR, crate::state::TICKETS.into())?;
-    c.state
-        .place_panel(App::CALENDAR, crate::state::Presentation::Popup)?;
+        .place_panel(App::FILES, crate::state::Presentation::Popup)?;
     c.update();
     c.dom.resolve_at_time_origin();
-    let frame = c.rect("#window-calendar");
-    let client_top = c.rect("#window-calendar header").height + frame.y;
+    let frame = c.rect("#window-files");
+    let client_top = c.rect("#window-files header").height + frame.y;
     let popup = c.rect(".popup");
-    c.drag("#window-calendar h1", 45., 22.);
-    let moved = c.rect("#window-calendar");
+    c.drag("#window-files h1", 45., 22.);
+    let moved = c.rect("#window-files");
     let new = c.rect(".popup");
     assert!((new.x - popup.x - (moved.x - frame.x)).abs() < 2.);
     // Floating frames use a more compact title bar. The top anchor follows the content.
-    let moved_top = c.rect("#window-calendar header").height + moved.y;
+    let moved_top = c.rect("#window-files header").height + moved.y;
     assert!((new.y - popup.y - (moved_top - client_top)).abs() < 2.);
-    c.drag("#window-calendar [data-edge=e]", -90., 0.);
-    let resized = c.rect("#window-calendar");
+    c.drag("#window-files [data-edge=e]", -90., 0.);
+    let resized = c.rect("#window-files");
     assert!((c.rect(".popup").x - new.x - (resized.width - moved.width)).abs() < 2.);
     c.click("[data-action=inline]");
     assert!(
@@ -673,7 +660,7 @@ fn popup_moves_and_resizes_with_its_own_frame() -> Result<()> {
 #[test]
 #[ignore = "requires weston-terminal on PATH"]
 fn embedded_popup_uses_blitz_then_returns_keyboard_to_the_same_guest() -> Result<()> {
-    let mut c = client(Mode::Calendar, 1280, 800);
+    let mut c = client(1280, 800);
     c.state.windows.launch(["Terminal".into()], false);
     c.update();
     c.embed(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
@@ -708,7 +695,7 @@ fn embedded_popup_uses_blitz_then_returns_keyboard_to_the_same_guest() -> Result
 
 #[test]
 fn standalone_calculator_has_no_implicit_provider_or_parent() -> Result<()> {
-    let mut c = client(Mode::Both, 1280, 800);
+    let mut c = client(1280, 800);
     c.state.windows.launch([], false);
     c.state.context = App::Local;
     c.state.install(App::Local, crate::state::TICKETS.into())?;
@@ -722,12 +709,12 @@ fn standalone_calculator_has_no_implicit_provider_or_parent() -> Result<()> {
     );
     assert!(
         c.state
-            .install(App::Local, crate::state::AGENDA.into())
+            .install(App::Local, crate::state::IMAGES.into())
             .is_err()
     );
     c.click("[data-action=dismiss]");
     assert!(c.state.windows.shown().is_empty());
-    c.click("[data-action='show:calendar']");
-    assert_eq!(c.state.windows.shown(), [Content::Builtin(App::CALENDAR)]);
+    c.click("[data-action='show:files']");
+    assert_eq!(c.state.windows.shown(), [Content::Builtin(App::FILES)]);
     Ok(())
 }

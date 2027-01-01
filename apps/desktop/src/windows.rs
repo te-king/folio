@@ -1,6 +1,6 @@
 //! Desktop content bindings. Shell IDs never encode an app, DOM node or Wayland ID.
 mod layout;
-use crate::{App, Mode};
+use crate::App;
 pub use folio_shell::{Area, Drag, HANDLES, Rect, Target};
 use folio_shell::{Minimum, WindowId};
 use folio_wayland::WindowId as Surface;
@@ -41,17 +41,22 @@ pub struct WindowBindings {
 }
 
 impl WindowBindings {
-    pub fn new(mode: Mode, app: App) -> Self {
+    #[cfg(test)]
+    pub fn pair() -> Self {
+        let mut ws = Self::new();
+        ws.register(Builtin(App::files(2)));
+        ws
+    }
+
+    /// Files is the only window Folio opens by itself.
+    pub fn new() -> Self {
         let mut ws = Self {
             shell: folio_shell::Workspace::new(Area::new(1280, 800)),
             contents: BTreeMap::new(),
             closed_builtins: vec![],
             names: BTreeMap::new(),
         };
-        ws.register(Builtin(app));
-        if mode == Mode::Both {
-            ws.register(Builtin(App::FILES));
-        }
+        ws.register(Builtin(App::FILES));
         ws
     }
 
@@ -79,6 +84,14 @@ impl WindowBindings {
 
     pub fn active(&self) -> Option<Content> {
         self.shell.active().map(|id| self.content(id))
+    }
+    /// The app in front, or local tools when the desktop is empty.
+    pub fn target(&self) -> App {
+        match self.active() {
+            Some(Builtin(app) | Tool(app)) => app,
+            Some(Native(id)) => App::Guest(id),
+            None => App::Local,
+        }
     }
     pub fn recent(&self) -> impl Iterator<Item = Content> + '_ {
         self.shell.recent().map(|id| self.content(id))
@@ -143,21 +156,8 @@ impl WindowBindings {
     }
 
     /// An explicit launch request overrides an earlier close in the profile.
-    pub fn request_builtins(&mut self, mode: Mode) {
-        for (app, single) in [(App::CALENDAR, Mode::Calendar), (App::FILES, Mode::Files)] {
-            if mode == Mode::Both || mode == single {
-                self.register(Builtin(app));
-            }
-        }
-    }
-
-    pub fn tile(&mut self, app: App) {
-        if self.names.is_empty() {
-            self.request_builtins(Mode::Both);
-        } else {
-            self.register(app.owner());
-        }
-        self.shell.tile_all();
+    pub fn request_files(&mut self) {
+        self.register(Builtin(App::FILES));
     }
 
     pub fn hide(&mut self, window: Content) {
@@ -179,13 +179,9 @@ impl WindowBindings {
         }
     }
 
-    pub fn closed(&mut self, id: Surface, app: App) {
-        if self.names.remove(&id).is_none() {
-            return;
-        }
-        self.close(Native(id));
-        if self.shell.active().is_none() {
-            self.show(Builtin(app));
+    pub fn closed(&mut self, id: Surface) {
+        if self.names.remove(&id).is_some() {
+            self.close(Native(id));
         }
     }
 
@@ -199,20 +195,30 @@ mod tests {
     use super::*;
     #[test]
     fn independently_minimize_zoom_close_and_restore() {
-        let mut w = WindowBindings::new(Mode::Calendar, App::CALENDAR);
+        let mut w = WindowBindings::new();
         w.launch(["Terminal".into(), "Terminal".into()], true);
         let (a, b) = (Surface::first(0), Surface::first(1));
-        assert_eq!(w.shown(), [Builtin(App::CALENDAR), Native(a), Native(b)]);
+        assert_eq!(w.shown(), [Builtin(App::FILES), Native(a), Native(b)]);
         w.toggle_zoom(Native(a));
         assert_eq!(w.shown(), [Native(a)]);
         w.toggle_zoom(Native(a));
         assert_eq!(w.shown().len(), 3);
         w.hide(Native(a));
         assert_eq!(w.guest(), Some(b));
-        w.closed(b, App::CALENDAR);
-        assert_eq!(w.active(), Some(Builtin(App::CALENDAR)));
-        w.tile(App::CALENDAR);
-        assert_eq!(w.shown(), [Builtin(App::CALENDAR), Native(a)]);
+        w.closed(b);
+        assert_eq!(w.active(), Some(Builtin(App::FILES)));
+        w.shell.tile_all();
+        assert_eq!(w.shown(), [Builtin(App::FILES), Native(a)]);
         assert_eq!(w.id("1-0"), None);
+    }
+    #[test]
+    fn closing_the_last_native_window_leaves_an_empty_desktop() {
+        let mut w = WindowBindings::new();
+        w.launch(["Terminal".into()], false);
+        let id = Surface::first(0);
+        assert_eq!(w.target(), App::Guest(id));
+        w.closed(id);
+        assert!(w.shown().is_empty());
+        assert_eq!(w.target(), App::Local);
     }
 }

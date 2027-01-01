@@ -3,22 +3,20 @@ use interaction::{ChangeMode, Job, Plugin, Proposal, Registrations};
 mod presentation;
 pub use crate::panels::{Anchor, Presentation};
 pub(crate) mod actions;
-mod calendar;
 mod files;
 use crate::{
-    App, Mode,
+    App,
     windows::{Content, WindowBindings},
 };
 use actions::Action;
 use anyhow::{Context, Result, bail, ensure};
 pub use files::FilesController;
-use folio_calendar::{Calendar, Date, EventId, Slot};
 use folio_files::{model::EntryId, reads, storage::Source};
 use std::collections::BTreeMap;
 
-pub fn file_feed(feed: folio_html::FileFeed) -> folio_files::model::Feed {
+pub fn file_feed(feed: folio_html::Feed) -> folio_files::model::Feed {
     use folio_files::model::Feed;
-    use folio_html::FileFeed as F;
+    use folio_html::Feed as F;
     const { assert!(folio_html::MAX_ROWS <= folio_files::model::MAX_ROWS) }
     match feed {
         F::Images => Feed::Images,
@@ -34,9 +32,7 @@ use std::sync::{Arc, mpsc};
 pub const PRINT: &str = include_str!("../../../examples/print.html");
 pub const TICKETS: &str = include_str!("../../../examples/tickets.html");
 #[cfg(test)]
-pub use folio_calendar::application::{AGENDA, FOCUS};
-#[cfg(test)]
-pub use folio_files::application::{IMAGES, RENAME, SEARCH};
+pub use folio_files::application::{IMAGES, LARGEST, RENAME, SEARCH};
 
 pub type Layer = crate::panels::Layer<EntryId>;
 pub trait RenamePreview {
@@ -79,8 +75,6 @@ pub enum Dialog {
     OutcomeUnknown,
     Search,
     Ask,
-    Draft(Slot, String),
-    Event(EventId),
     File(EntryId),
     Names(folio_files::rename::RenamePlan),
     Review(String, Option<Panel>),
@@ -107,7 +101,6 @@ pub struct Desktop {
     pub anchor: Anchor,
     pub popup_focus: Option<App>,
     pub windows: WindowBindings,
-    pub calendar: Calendar,
     pub browsers: BTreeMap<App, FilesController>,
     live: bool,
     incarnation: u64,
@@ -125,17 +118,7 @@ pub struct Desktop {
     rx: mpsc::Receiver<Message>,
 }
 impl Desktop {
-    pub fn new(
-        mode: Mode,
-        date: Date,
-        source: Source,
-        model: Option<String>,
-        live: bool,
-    ) -> Result<Self> {
-        let active = match mode {
-            Mode::Files => App::FILES,
-            _ => App::CALENDAR,
-        };
+    pub fn new(source: Source, model: Option<String>, live: bool) -> Result<Self> {
         let (tx, rx) = mpsc::channel();
         let wake = Arc::new(AtomicWaker::new());
         let files = FilesController::new(source, live, App::FILES, 0, &tx, &wake)?;
@@ -151,15 +134,14 @@ impl Desktop {
             clock: crate::clock::label(&jiff::ZonedDateTime::now()),
             registrations: Default::default(),
             plugins: BTreeMap::new(),
-            windows: WindowBindings::new(mode, active),
+            windows: WindowBindings::new(),
             default_presentation: Presentation::Inline,
             anchor: Anchor::default(),
             popup_focus: None,
-            calendar: Calendar::example(date),
             browsers: BTreeMap::from([(App::FILES, files)]),
             live,
             incarnation: 0,
-            context: active,
+            context: App::FILES,
             layers: BTreeMap::new(),
             dialog: None,
             error: None,
@@ -436,7 +418,7 @@ impl Desktop {
                 self.windows.show(slot.owner());
             }
             A::Tile => {
-                self.windows.tile(self.context);
+                self.windows.shell.tile_all();
                 return Ok(LayoutEffect::Reset);
             }
             A::Maximize => self.windows.toggle_zoom(target),
@@ -467,14 +449,7 @@ impl Desktop {
                 self.windows.close(target);
                 if self.context == app {
                     self.cancel();
-                    self.context = self
-                        .windows
-                        .recent()
-                        .find_map(|w| match w {
-                            Content::Builtin(a) => Some(a),
-                            _ => None,
-                        })
-                        .unwrap_or(App::CALENDAR);
+                    self.context = self.windows.target();
                 }
             }
             A::Ask => {
@@ -554,23 +529,12 @@ impl Desktop {
                         {
                             layer.draft = None;
                         }
-                        if app == App::CALENDAR {
-                            self.calendar.query = q.into()
-                        } else {
-                            self.browsers
-                                .get_mut(&app)
-                                .context("Unknown Files window")?
-                                .filter(q);
-                        }
+                        self.browsers
+                            .get_mut(&app)
+                            .context("Unknown Files window")?
+                            .filter(q);
                         self.cancel();
                     }
-                    A::Calendar(a) => calendar::dispatch(
-                        &mut self.calendar,
-                        a,
-                        value,
-                        &mut self.dialog,
-                        self.layers.get_mut(&app),
-                    )?,
                     A::Files(a) => self
                         .browsers
                         .get_mut(&app)
@@ -606,14 +570,13 @@ mod tests {
     use super::*;
     use folio_files::storage::Kind;
     fn demo() -> Desktop {
-        Desktop::new(
-            Mode::Calendar,
-            "2026-05-13".parse().unwrap(),
-            Source::Demo,
-            None,
-            false,
-        )
-        .unwrap()
+        Desktop::new(Source::Demo, None, false).unwrap()
+    }
+    fn pair() -> Desktop {
+        let mut d = demo();
+        d.command(App::FILES, "new-files", "").unwrap();
+        d.command(App::FILES, "show:files", "").unwrap();
+        d
     }
     #[test]
     fn preview_work_follows_presentation_and_quick_look() {
@@ -626,6 +589,7 @@ mod tests {
             .position(|e| e.kind == Kind::Image)
             .unwrap();
         let path = s.browser(App::FILES).files.entries()[image].path.clone();
+        s.windows.hide(Content::Builtin(App::FILES));
         s.prepare_previews();
         assert!(s.browser(App::FILES).previews.get(&path).is_none());
         s.windows.activate(Content::Builtin(App::FILES));
@@ -646,32 +610,36 @@ mod tests {
     #[test]
     fn stale_and_invalid_proposals_never_replace_user_work() {
         let mut d = demo();
-        d.pending = Some((App::CALENDAR, d.revision));
+        d.pending = Some((App::FILES, d.revision));
         let request = d.revision;
-        d.install(App::CALENDAR, FOCUS.into()).unwrap();
-        d.receive(Message::Model(request, App::CALENDAR, Ok(AGENDA.into())))
+        d.install(App::FILES, IMAGES.into()).unwrap();
+        d.receive(Message::Model(request, App::FILES, Ok(LARGEST.into())))
             .unwrap();
         assert!(d.dialog.is_none());
-        d.pending = Some((App::CALENDAR, d.revision));
+        d.pending = Some((App::FILES, d.revision));
         assert!(
-            d.receive(Message::Model(d.revision, App::CALENDAR, Ok(IMAGES.into())))
-                .is_err()
+            d.receive(Message::Model(
+                d.revision,
+                App::FILES,
+                Ok(LARGEST.replace("largest", "events"))
+            ))
+            .is_err()
         );
-        assert_eq!(d.layer(App::CALENDAR).unwrap().source, FOCUS);
+        assert_eq!(d.layer(App::FILES).unwrap().source, IMAGES);
     }
     #[test]
     fn valid_proposals_are_reviewed_and_bound_to_one_app() {
-        let mut d = demo();
-        d.install(App::FILES, IMAGES.into()).unwrap();
-        d.pending = Some((App::CALENDAR, d.revision));
-        d.receive(Message::Model(d.revision, App::CALENDAR, Ok(FOCUS.into())))
+        let mut d = pair();
+        d.install(App::files(2), IMAGES.into()).unwrap();
+        d.pending = Some((App::FILES, d.revision));
+        d.receive(Message::Model(d.revision, App::FILES, Ok(LARGEST.into())))
             .unwrap();
-        assert!(d.layer(App::CALENDAR).is_none());
-        d.command(App::CALENDAR, "accept", "").unwrap();
-        assert_eq!(d.layer(App::CALENDAR).unwrap().source, FOCUS);
-        d.command(App::CALENDAR, "dismiss", "").unwrap();
-        assert!(d.layer(App::CALENDAR).is_none());
-        assert_eq!(d.layer(App::FILES).unwrap().source, IMAGES);
+        assert!(d.layer(App::FILES).is_none());
+        d.command(App::FILES, "accept", "").unwrap();
+        assert_eq!(d.layer(App::FILES).unwrap().source, LARGEST);
+        d.command(App::FILES, "dismiss", "").unwrap();
+        assert!(d.layer(App::FILES).is_none());
+        assert_eq!(d.layer(App::files(2)).unwrap().source, IMAGES);
     }
     #[test]
     fn stale_entry_commands_are_rejected_after_navigation() {
@@ -690,14 +658,16 @@ mod tests {
     }
 
     #[test]
-    fn reused_window_slots_reject_old_work_and_cross_app_actions() -> Result<()> {
+    fn reused_window_slots_reject_old_work_and_unknown_actions() -> Result<()> {
         let mut d = demo();
-        d.command(App::CALENDAR, "show:files", "")?;
         d.command(App::FILES, "new-files", "")?;
         let other = d.context;
         assert!(d.command(other, "save", "").is_err());
-        assert!(d.command(App::CALENDAR, "entry:0:1", "").is_err());
-        assert!(d.install(other, AGENDA.into()).is_err());
+        assert!(d.command(App::Local, "entry:0:1", "").is_err());
+        assert!(
+            d.install(other, LARGEST.replace("largest", "events"))
+                .is_err()
+        );
         d.command(other, "parent", "")?;
         assert_ne!(
             d.browser(other).files.location,
@@ -730,13 +700,7 @@ mod quick_look_tests {
         let temp = tempfile::tempdir()?;
         std::fs::write(temp.path().join("a.txt"), "UNRELATED TEXT")?;
         std::fs::write(temp.path().join("b.pdf"), "")?;
-        let mut d = Desktop::new(
-            Mode::Files,
-            "2026-05-13".parse()?,
-            Source::disk(temp.path())?,
-            None,
-            true,
-        )?;
+        let mut d = Desktop::new(Source::disk(temp.path())?, None, true)?;
         next(&mut d)?;
         Ok((temp, d))
     }

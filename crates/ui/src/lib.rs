@@ -13,9 +13,6 @@ pub fn dark(name: &str) -> Markup {
 }
 pub fn glyph(name: &str, color: &str) -> Markup {
     let path = match name {
-        "calendar" => "M5 4h14q3 0 3 3v12q0 2-3 2H5q-3 0-3-3V7q0-3 3-3zM2 9h20M7 2v5M17 2v5",
-        "week" => "M4 4h16v16H4zM9.3 4v16M14.7 4v16",
-        "month" => "M4 5h16v14H4zM4 10h16M4 14h16M9 10v9M15 10v9",
         "files" => "M2 5h8l3 3h9v12H2zM2 11h20",
         "search" => "M18 11a7.5 7.5 0 1 0-15 0a7.5 7.5 0 1 0 15 0M16 16l5 5",
         "prev" => "M15 6l-6 6 6 6",

@@ -1,25 +1,32 @@
 use super::*;
 use blitz_traits::shell::{ColorScheme, Viewport};
 const FIRST: WindowId = WindowId::first(0);
-use crate::{Mode, state::FOCUS};
+use crate::state::IMAGES;
 use blitz_traits::events::*;
-use folio_calendar::View;
+use folio_files::model::View;
 use folio_files::storage::Source;
 use keyboard_types::{Code, Location};
 
-fn client(mode: Mode, w: u32, h: u32) -> Client {
-    let mut d = Desktop::new(
-        mode,
-        "2026-05-13".parse().unwrap(),
-        Source::Demo,
-        None,
-        false,
-    )
-    .unwrap();
+fn desktop() -> Desktop {
+    let mut d = Desktop::new(Source::Demo, None, false).unwrap();
     d.clock = "Wed 09:30".into();
+    d
+}
+fn open(d: Desktop, w: u32, h: u32) -> Client {
     let mut client = Client::new(d, w, h);
     client.dom.resolve_at_time_origin();
     client
+}
+fn client(w: u32, h: u32) -> Client {
+    open(desktop(), w, h)
+}
+/// Two independent Files windows, with the first one active.
+fn pair(w: u32, h: u32) -> Client {
+    let mut d = desktop();
+    d.command(App::FILES, "new-files", "").unwrap();
+    d.windows.activate(Content::Builtin(App::FILES));
+    d.context = App::FILES;
+    open(d, w, h)
 }
 impl Client {
     fn rect(&self, selector: &str) -> blitz_dom::BoundingRect {
@@ -121,24 +128,28 @@ impl Client {
     }
 }
 #[test]
-fn calendar_clicks_and_draft() {
-    let mut c = client(Mode::Calendar, 1280, 800);
-    c.click("[data-action=month]");
-    assert_eq!(c.state.calendar.view, View::Month);
-    c.click("[data-action=week]");
-    assert_eq!(c.state.calendar.view, View::Week);
-    c.click("[data-action=focus]");
-    assert!(c.state.layer(App::CALENDAR).is_some());
+fn panel_rows_open_quick_look_and_views_switch() {
+    let mut c = client(1280, 800);
+    c.click("[data-action=list]");
+    assert_eq!(c.state.browser(App::FILES).files.view, View::List);
+    c.click("[data-action=grid]");
+    assert_eq!(c.state.browser(App::FILES).files.view, View::Grid);
+    c.click(".ask");
+    c.click("[data-action=images]");
+    assert!(c.state.layer(App::FILES).is_some());
     c.click(".panel li button");
-    c.click("[data-action=save]");
-    assert_eq!(c.state.calendar.events.len(), 4);
+    assert!(matches!(
+        c.state.dialog,
+        Some(crate::state::Dialog::File(..))
+    ));
+    c.click("[data-action=cancel]");
     c.click("[data-action=dismiss]");
-    assert!(c.state.layer(App::CALENDAR).is_none());
-    assert_eq!(c.state.calendar.events[3].title, "Focus time");
+    assert!(c.state.layer(App::FILES).is_none());
 }
 #[test]
 fn dock_files_and_keyboard() {
-    let mut c = client(Mode::Both, 1440, 860);
+    let mut c = client(1440, 860);
+    c.click("[data-action=minimize]");
     c.click("[data-action='show:files']");
     assert_eq!(c.state.context, App::FILES);
     c.click("[data-action=search]");
@@ -162,25 +173,28 @@ fn dock_files_and_keyboard() {
 #[test]
 fn surface_inset_and_responsive_dock() {
     for (w, h) in [(320, 600), (390, 844), (720, 780), (1024, 768), (1280, 800)] {
-        let mut c = client(Mode::Calendar, w, h);
-        c.state.install(App::CALENDAR, FOCUS.into()).unwrap();
+        let mut c = client(w, h);
+        c.state.install(App::FILES, IMAGES.into()).unwrap();
         c.update();
         c.dom.resolve_at_time_origin();
         let frame = c.rect("folio-window");
         let panel = c.rect("folio-surface");
-        let week = c.rect(".week");
+        let browser = c.rect(".browser");
         let dock = c.rect("#dock nav");
         assert!(panel.x > frame.x && panel.x + panel.width < frame.x + frame.width - 5.);
         assert!(panel.y + panel.height < frame.y + frame.height - 5.);
-        assert!(week.width > 260. && week.height > 170., "{w} {week:?}");
+        assert!(
+            browser.width > 260. && browser.height > 170.,
+            "{w} {browser:?}"
+        );
         assert!(dock.x >= 0. && dock.x + dock.width <= w as f64 && dock.y > frame.y + frame.height);
         c.click("[data-action=dismiss]");
-        assert!(c.state.layer(App::CALENDAR).is_none());
+        assert!(c.state.layer(App::FILES).is_none());
     }
 }
 #[test]
 fn user_input_survives_html_replacement_and_window_switch() {
-    let mut c = client(Mode::Files, 1280, 800);
+    let mut c = client(1280, 800);
     c.state
         .install(App::FILES, crate::state::SEARCH.into())
         .unwrap();
@@ -196,30 +210,26 @@ fn user_input_survives_html_replacement_and_window_switch() {
         .unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
-    c.click("[data-action='show:calendar']");
+    c.click("[data-action=minimize]");
     c.click("[data-action='show:files']");
     c.click(".panel .primary");
     assert_eq!(c.state.browser(App::FILES).files.query(), "Coast");
     assert_eq!(c.state.browser(App::FILES).files.visible().len(), 1);
 }
+
 #[test]
-fn generated_draft_requires_a_second_action_to_save() {
-    let mut c = client(Mode::Calendar, 1280, 800);
+fn typed_text_is_never_parsed_as_markup() {
+    let mut c = client(1280, 800);
     c.state
-        .install(
-            App::CALENDAR,
-            include_str!("../../../../examples/plan.html").into(),
-        )
+        .install(App::FILES, crate::state::SEARCH.into())
         .unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
-    c.click("#calendar-title");
+    c.click("#files-query");
     c.send(UiEventData::Paste("A <script> & B".into()));
     c.enter();
-    assert_eq!(c.state.calendar.events.len(), 3);
-    assert!(c.dom.query_selector("script").unwrap().is_none());
-    c.click("[data-action=save]");
-    assert_eq!(c.state.calendar.events[3].title, "A <script> & B");
+    assert_eq!(c.state.browser(App::FILES).files.query(), "A <script> & B");
+    assert!(c.dom.query_selector(".query").unwrap().is_some());
     assert!(c.dom.query_selector("script").unwrap().is_none());
 }
 #[test]
@@ -227,14 +237,7 @@ fn a_file_name_is_always_text_and_cannot_be_a_button() {
     let root = std::env::temp_dir().join(format!("folio-html-name-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("<button data-action=remove>"), "").unwrap();
-    let d = Desktop::new(
-        Mode::Files,
-        "2026-05-13".parse().unwrap(),
-        Source::disk(&root).unwrap(),
-        None,
-        false,
-    )
-    .unwrap();
+    let d = Desktop::new(Source::disk(&root).unwrap(), None, false).unwrap();
     let page = view::page(&d);
     std::fs::remove_dir_all(&root).unwrap();
     assert!(page.contains("&lt;button data-action=remove&gt;"));
@@ -249,7 +252,7 @@ fn a_file_name_is_always_text_and_cannot_be_a_button() {
 #[test]
 fn guest_survives_remount_and_stays_out_of_model_dialogs() {
     for (w, h) in [(320, 600), (390, 844), (1440, 860)] {
-        let mut c = client(Mode::Calendar, w, h);
+        let mut c = client(w, h);
         c.state.windows.launch(["A <script> & B".into()], true);
         c.update();
         c.dom.resolve_at_time_origin();
@@ -273,12 +276,7 @@ fn guest_survives_remount_and_stays_out_of_model_dialogs() {
         c.state.guest_exited(FIRST);
         c.update();
         assert!(c.dom.get_element_by_id("wayland-0-0").is_none());
-        assert!(
-            c.dom
-                .query_selector("[data-app=calendar]")
-                .unwrap()
-                .is_some()
-        );
+        assert!(c.dom.query_selector("[data-app=files]").unwrap().is_some());
     }
 }
 
@@ -321,13 +319,13 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
             std::thread::sleep(Duration::from_millis(10));
         }
     }
-    let mut c = client(Mode::Calendar, W, H);
+    let mut c = client(W, H);
     c.state.windows.launch(["Terminal".into()], true);
     c.update();
     c.embed(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
     c.session.as_ref().unwrap().snapshot()?;
     let surface = c.dom.get_element_by_id("wayland-0-0").unwrap();
-    c.state.calendar.navigate(1);
+    c.state.browsers.get_mut(&App::FILES).unwrap().files.zoom = 0;
     c.update();
     c.dom.resolve_at_time_origin();
     assert_eq!(c.dom.get_element_by_id("wayland-0-0"), Some(surface));
@@ -402,7 +400,7 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
 #[test]
 fn multiple_dock_entries_and_four_window_grid_fit() {
     for (w, h) in [(320, 600), (390, 844), (1440, 900)] {
-        let mut c = client(Mode::Both, w, h);
+        let mut c = pair(w, h);
         c.state
             .windows
             .launch(["Viewer".into(), "Editor".into()], true);
@@ -440,7 +438,7 @@ fn multiple_dock_entries_and_four_window_grid_fit() {
 fn embedded_windows_transfer_focus_and_dismiss_popup() -> Result<()> {
     use std::time::{Duration, Instant};
     let second = WindowId::first(1);
-    let mut c = client(Mode::Calendar, 1600, 880);
+    let mut c = client(1600, 880);
     c.state
         .windows
         .launch(["Weston Image".into(), "Weston Terminal".into()], false);
@@ -500,39 +498,39 @@ fn embedded_windows_transfer_focus_and_dismiss_popup() -> Result<()> {
 
 #[test]
 fn moving_and_raising_changes_hit_testing_without_moving_siblings() {
-    let mut c = client(Mode::Both, 1600, 880);
-    let calendar = c.rect("#window-calendar");
-    let files = c.rect("#window-files");
-    c.drag("#window-calendar h1", 380., 65.);
-    let moved = c.rect("#window-calendar");
+    let mut c = pair(1600, 880);
+    let first = c.rect("#window-files");
+    let files = c.rect("#window-files-2");
+    c.drag("#window-files h1", 380., 65.);
+    let moved = c.rect("#window-files");
     assert_eq!(
         (moved.x, moved.y),
-        (calendar.x.round() + 380., calendar.y.round() + 65.)
+        (first.x.round() + 380., first.y.round() + 65.)
     );
-    assert_eq!(c.rect("#window-files").x, files.x.round());
-    assert_eq!(c.window_at(935., 310.), Some("window-calendar"));
-    c.click("#window-files h1");
-    assert_eq!(c.state.context, App::FILES);
+    assert_eq!(c.rect("#window-files-2").x, files.x.round());
     assert_eq!(c.window_at(935., 310.), Some("window-files"));
-    c.click("[data-action='show:calendar']");
-    assert_eq!(c.window_at(935., 310.), Some("window-calendar"));
-    c.click("#window-calendar [data-action=maximize]");
+    c.click("#window-files-2 h1");
+    assert_eq!(c.state.context, App::files(2));
+    assert_eq!(c.window_at(935., 310.), Some("window-files-2"));
+    c.click("[data-action='show:files']");
+    assert_eq!(c.window_at(935., 310.), Some("window-files"));
+    c.click("#window-files [data-action=maximize]");
     assert!(c.state.windows.expanded());
-    c.click("#window-calendar [data-action=maximize]");
-    assert_eq!(c.rect("#window-calendar").x, moved.x);
-    c.click("#window-calendar [data-action=minimize]");
-    assert_eq!(c.state.context, App::FILES);
-    assert_eq!(c.window_at(935., 310.), Some("window-files"));
-    c.click("[data-action='show:calendar']");
-    assert_eq!(c.rect("#window-calendar").x, moved.x);
+    c.click("#window-files [data-action=maximize]");
+    assert_eq!(c.rect("#window-files").x, moved.x);
+    c.click("#window-files [data-action=minimize]");
+    assert_eq!(c.state.context, App::files(2));
+    assert_eq!(c.window_at(935., 310.), Some("window-files-2"));
+    c.click("[data-action='show:files']");
+    assert_eq!(c.rect("#window-files").x, moved.x);
     c.click("[data-action=split]");
     assert!(!c.state.windows.shell.floating());
-    assert_eq!(c.rect("#window-calendar").x, calendar.x);
+    assert_eq!(c.rect("#window-files").x, first.x);
 }
 
 #[test]
 fn resizing_tracks_pointer_outside_handle_and_escape_restores_frame() {
-    let mut c = client(Mode::Calendar, 1280, 800);
+    let mut c = client(1280, 800);
     let r = c.rect("folio-window");
     c.drag("[data-edge=nw]", 100., 80.);
     let moved = c.rect("folio-window");
@@ -568,33 +566,33 @@ fn resizing_tracks_pointer_outside_handle_and_escape_restores_frame() {
     assert_eq!(small.width, 540.);
     let close = c.rect("[data-action=close]");
     assert!(close.x + close.width <= small.x + small.width);
-    c.click("[data-action=new]");
+    c.click("[data-action=search]");
     assert!(c.state.dialog.is_some());
     assert!(c.window_at(470., 300.).is_none());
 }
 
 #[test]
 fn floating_geometry_survives_hidpi_and_phone_layouts() {
-    let mut c = client(Mode::Both, 1600, 880);
-    c.drag("#window-calendar h1", 690., 50.);
-    let r = c.rect("#window-calendar");
+    let mut c = pair(1600, 880);
+    c.drag("#window-files h1", 690., 50.);
+    let r = c.rect("#window-files");
     for (w, h, scale) in [(1600, 1200, 2.), (390, 844, 1.), (1600, 880, 1.)] {
         c.dom
             .set_viewport(Viewport::new(w, h, scale, ColorScheme::Light));
         c.resize_desktop();
         c.dom.resolve_at_time_origin();
-        let frame = c.rect("#window-calendar");
+        let frame = c.rect("#window-files");
         assert!(
             frame.x + frame.width <= w as f64 / scale as f64 + 0.1,
             "{frame:?}"
         );
         assert!(frame.y + frame.height < c.rect("#dock nav").y);
         if w == 390 {
-            assert!(c.dom.get_element_by_id("window-files").is_none());
+            assert!(c.dom.get_element_by_id("window-files-2").is_none());
             assert_eq!(c.rect(".grip").width, 0.);
         }
     }
-    assert_eq!(c.rect("#window-calendar").x, r.x);
+    assert_eq!(c.rect("#window-files").x, r.x);
 }
 
 // Like weston_menu, this probes toolkit-specific chrome outside the generic CI set.
@@ -602,7 +600,7 @@ fn floating_geometry_survives_hidpi_and_phone_layouts() {
 #[ignore = "requires Weston 14 client-side title bars"]
 fn weston_title_bar_transfers_the_pointer_grab() -> Result<()> {
     use std::time::{Duration, Instant};
-    let mut c = client(Mode::Calendar, 1400, 840);
+    let mut c = client(1400, 840);
     c.state.windows.launch(["Terminal".into()], false);
     c.update();
     c.embed(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
@@ -637,8 +635,8 @@ fn weston_title_bar_transfers_the_pointer_grab() -> Result<()> {
 
 #[test]
 fn cancelled_detachment_restores_tiles_and_only_the_initiating_pointer_moves() {
-    let mut c = client(Mode::Both, 1600, 880);
-    let (x, y) = c.begin_drag("#window-files h1");
+    let mut c = pair(1600, 880);
+    let (x, y) = c.begin_drag("#window-files-2 h1");
     let mut p = Client::pointer(x - 360., y, MouseEventButton::Main);
     p.id = BlitzPointerId::PEN;
     c.send(UiEventData::PointerMove(p.clone()));
@@ -652,19 +650,22 @@ fn cancelled_detachment_restores_tiles_and_only_the_initiating_pointer_moves() {
     c.send(UiEventData::PointerCancel(p));
     assert!(!c.state.windows.shell.floating());
     assert!(c.grab.is_none());
-    c.drag("#window-files h1", -360., 0.);
+    c.drag("#window-files-2 h1", -360., 0.);
+    assert_eq!(c.window_at(550., 270.), Some("window-files-2"));
+    c.click("#window-files [data-action='place:1']");
+    assert_eq!(
+        c.state.browser(App::FILES).files.location,
+        folio_files::model::Location::home()
+    );
     assert_eq!(c.window_at(550., 270.), Some("window-files"));
-    c.click("#window-calendar [data-action=month]");
-    assert_eq!(c.state.calendar.view, View::Month);
-    assert_eq!(c.window_at(550., 270.), Some("window-calendar"));
-    c.begin_drag("#window-calendar h1");
+    c.begin_drag("#window-files h1");
     c.send(UiEventData::WindowBlur);
     assert!(c.grab.is_none());
 }
 
 #[test]
 fn cascade_can_raise_and_reopen_a_fifth_independent_window() {
-    let mut c = client(Mode::Both, 1600, 880);
+    let mut c = pair(1600, 880);
     c.state
         .windows
         .launch(["One".into(), "Two".into(), "Three".into()], true);

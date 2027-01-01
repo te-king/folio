@@ -19,7 +19,6 @@ anyhow.workspace = true
 jiff.workspace = true
 maud.workspace = true
 folio-html.workspace = true
-folio-calendar = { path = "../calendar", features = ["ui"] }
 folio-files = { path = "../files", features = ["ui"] }
 winit = "=0.31.0-beta.5"
 # Load the system font library at runtime on Linux.

@@ -32,7 +32,7 @@ fn decode(bytes: &[u8]) -> Result<Snapshot> {
     let mut slots = HashSet::new();
     for key in &snapshot.closed {
         ensure!(
-            matches!(key, Key::Calendar | Key::Files) && keys.insert(key),
+            *key == Key::Files && keys.insert(key),
             "Invalid closed built-in"
         );
     }

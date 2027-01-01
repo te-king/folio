@@ -1,7 +1,6 @@
 //! Only trusted templates produce these commands. Decode once, check the
 //! target's capabilities here, and hand each controller its own action type.
 use super::*;
-pub use folio_calendar::application::CalendarAction;
 pub use folio_files::application::FilesAction;
 use folio_wayland::WindowId as Guest;
 
@@ -43,7 +42,6 @@ pub enum Action {
     Search,
     Filter,
     Clear,
-    Calendar(CalendarAction),
     Files(FilesAction),
 }
 impl Action {
@@ -135,8 +133,6 @@ impl Dialog {
                 Self::Ask => matches!(command, Generate | Preset(_) | Inspect),
                 Self::Waiting(..) => false,
                 Self::Proposal(_) => matches!(command, Confirm),
-                Self::Draft(..) => matches!(command, Calendar(CalendarAction::Save)),
-                Self::Event(_) => matches!(command, Calendar(CalendarAction::Remove)),
                 Self::File(..) | Self::Closed | Self::OutcomeUnknown => false,
                 Self::Names(..) => matches!(command, ApplyNames),
                 Self::Review(..) => matches!(command, Accept),

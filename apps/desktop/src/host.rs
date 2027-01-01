@@ -292,13 +292,8 @@ impl Client {
         self.check_switcher();
         let editor = self.remember_editor();
         self.focus.prune(&self.state.windows);
-        if self.state.dialog.is_none()
-            && let Some(content) = self.state.windows.active()
-        {
-            self.state.context = match content {
-                Content::Builtin(app) | Content::Tool(app) => app,
-                Content::Native(id) => App::Guest(id),
-            };
+        if self.state.dialog.is_none() && self.state.windows.active().is_some() {
+            self.state.context = self.state.windows.target();
         }
         self.state.prepare_previews();
         let changed = self.reconcile(view::scene(&self.state));

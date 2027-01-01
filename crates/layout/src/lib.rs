@@ -16,7 +16,6 @@ pub enum Instance {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Key {
-    Calendar,
     Files,
     FilesWindow(u8),
     Native {

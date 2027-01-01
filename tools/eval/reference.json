@@ -1,5 +1,5 @@
 {
-  "suite": "folio-html-v1",
+  "suite": "folio-html-v2",
   "scenarios": [
     {
       "id": "files.largest",
@@ -42,44 +42,6 @@
     },
     {
       "id": "files.refusal",
-      "turns": [
-        {
-          "response": "REFUSE"
-        }
-      ]
-    },
-    {
-      "id": "calendar.focus",
-      "turns": [
-        {
-          "response": "<aside aria-label=\"Results\" data-highlight=\"gaps\"><output data-count=\"gaps\">Total</output><ol data-feed=\"gaps\" data-limit=\"3\"></ol></aside>"
-        },
-        {
-          "response": "<aside aria-label=\"Results\" data-highlight=\"gaps\"><output data-count=\"gaps\">Total</output></aside>"
-        }
-      ]
-    },
-    {
-      "id": "calendar.agenda",
-      "turns": [
-        {
-          "response": "<aside aria-label=\"Results\"><ol data-feed=\"events\" data-limit=\"2\"></ol></aside>"
-        }
-      ]
-    },
-    {
-      "id": "calendar.draft",
-      "turns": [
-        {
-          "response": "<aside aria-label=\"Results\"><form data-action=\"draft\"><input name=\"title\" placeholder=\"Title\" required><button>Review</button></form><ol data-feed=\"gaps\" data-limit=\"3\"></ol></aside>"
-        },
-        {
-          "response": "<aside aria-label=\"Results\"><form data-action=\"draft\"><input name=\"title\" placeholder=\"Title\" required><button>Review</button></form></aside>"
-        }
-      ]
-    },
-    {
-      "id": "calendar.refusal",
       "turns": [
         {
           "response": "REFUSE"

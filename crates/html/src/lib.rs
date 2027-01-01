@@ -16,35 +16,25 @@ pub const MAX_HTML: usize = 4096;
 /// Each profile defines readable collections and approved form intents.
 pub enum Capabilities {
     Local,
-    Calendar,
     Files,
 }
 
 #[derive(Debug, PartialEq, Eq, Copy, Clone)]
-pub enum FileFeed {
+pub enum Feed {
     Images,
     Folders,
     Entries,
     Largest,
 }
-
-#[derive(Debug, PartialEq, Eq, Copy, Clone)]
-pub enum Feed {
-    Gaps,
-    Events,
-    Files(FileFeed),
-}
 impl Capabilities {
     pub fn feeds(self) -> &'static [(&'static str, Feed)] {
-        use FileFeed::*;
         match self {
             Self::Local => &[],
-            Self::Calendar => &[("gaps", Feed::Gaps), ("events", Feed::Events)],
             Self::Files => &[
-                ("images", Feed::Files(Images)),
-                ("entries", Feed::Files(Entries)),
-                ("folders", Feed::Files(Folders)),
-                ("largest", Feed::Files(Largest)),
+                ("images", Feed::Images),
+                ("entries", Feed::Entries),
+                ("folders", Feed::Folders),
+                ("largest", Feed::Largest),
             ],
         }
     }
@@ -79,10 +69,6 @@ pub enum Block {
         placeholder: String,
         submit: String,
     },
-    Draft {
-        placeholder: String,
-        submit: String,
-    },
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct Panel {
@@ -101,7 +87,6 @@ impl Panel {
     }
     pub fn field(&self) -> Option<&'static str> {
         self.blocks.iter().find_map(|b| match b {
-            Block::Draft { .. } => Some("title"),
             Block::Rename { .. } => Some("prefix"),
             Block::Filter { .. } => Some("query"),
             _ => None,
@@ -128,10 +113,6 @@ impl Capabilities {
         };
         let extras = match self {
             Self::Local => "",
-            Self::Calendar => {
-                r#"Optional attribute on aside: data-highlight="gaps". To review an event use this form instead of filter:
-<form data-action="draft"><input name="title" placeholder="Event title" required><button>Review</button></form>"#
-            }
             Self::Files => {
                 r#"Optional attribute on aside: data-highlight="images" (or "folders"). To preview numbering up to ten images declare a positive number field called start, then <form data-action="rename" data-start="start"><input name="prefix" placeholder="Prefix" value="Photo"><button>Review names</button></form>. Disk files are read-only."#
             }
@@ -265,10 +246,7 @@ fn parse_fragment(app: Capabilities, html: &str, grants: &[Grant]) -> Result<Opt
             .map(|name| app.feed(&name))
             .transpose()?;
         ensure!(
-            matches!(
-                highlight,
-                None | Some(Feed::Gaps | Feed::Files(FileFeed::Images | FileFeed::Folders))
-            ),
+            matches!(highlight, None | Some(Feed::Images | Feed::Folders)),
             "Unsupported highlight"
         );
         let title = only(attrs, "aria-label")?;
@@ -392,25 +370,15 @@ fn parse_fragment(app: Capabilities, html: &str, grants: &[Grant]) -> Result<Opt
                     }
                 }
                 "form" => {
-                    let draft = match only(attrs, "data-action")?.as_str() {
-                        "draft" if app == Capabilities::Calendar => true,
-                        "filter" if app != Capabilities::Local => false,
-                        _ => bail!("Unsupported form"),
-                    };
-                    let mut input = f.open("input")?;
-                    let field = if draft { "title" } else { "query" };
                     ensure!(
-                        input.remove("name").as_deref() == Some(field),
+                        app != Capabilities::Local && only(attrs, "data-action")? == "filter",
+                        "Unsupported form"
+                    );
+                    let mut input = f.open("input")?;
+                    ensure!(
+                        input.remove("name").as_deref() == Some("query"),
                         "Wrong field for this form"
                     );
-                    if draft {
-                        ensure!(
-                            input
-                                .remove("required")
-                                .is_some_and(|v| v.is_empty() || v == "required"),
-                            "Title must be required"
-                        );
-                    }
                     let placeholder = only(input, "placeholder")?;
                     let button = f.open("button")?;
                     ensure!(
@@ -419,16 +387,9 @@ fn parse_fragment(app: Capabilities, html: &str, grants: &[Grant]) -> Result<Opt
                     );
                     let submit = f.label("button", 24)?;
                     f.close("form")?;
-                    if draft {
-                        Block::Draft {
-                            placeholder,
-                            submit,
-                        }
-                    } else {
-                        Block::Filter {
-                            placeholder,
-                            submit,
-                        }
+                    Block::Filter {
+                        placeholder,
+                        submit,
                     }
                 }
                 _ => bail!("Unsupported panel element"),
@@ -451,16 +412,16 @@ mod tests {
     use super::*;
     #[test]
     fn scoped_fragments_and_dismissal() {
-        let src = r#"<aside aria-label="Focus &amp; plan"><ol data-limit="2" data-feed="gaps"></ol></aside>"#;
+        let src = r#"<aside aria-label="Focus &amp; plan"><ol data-limit="2" data-feed="images"></ol></aside>"#;
         assert_eq!(
-            parse(Capabilities::Calendar, src).unwrap().unwrap(),
+            parse(Capabilities::Files, src).unwrap().unwrap(),
             Panel {
                 highlight: None,
                 title: "Focus & plan".into(),
-                blocks: vec![Block::List(Feed::Gaps, 2)]
+                blocks: vec![Block::List(Feed::Images, 2)]
             }
         );
-        assert!(parse(Capabilities::Files, src).is_err());
+        assert!(parse(Capabilities::Local, src).is_err());
         assert_eq!(
             parse(Capabilities::Files, "<aside hidden></aside>").unwrap(),
             None
@@ -469,27 +430,28 @@ mod tests {
     #[test]
     fn rejects_recovery_and_privileged_markup() {
         for inner in [
-            r#"<ol data-feed="gaps" data-feed="events" data-limit="2"></ol>"#,
+            r#"<ol data-feed="images" data-feed="entries" data-limit="2"></ol>"#,
             "<script>alert(1)</script>",
             "<img src=x>",
             "<folio-surface></folio-surface>",
             "<p style='display:none'>a</p>",
             "<p>hi",
             "<p>a</p><p>b</p>",
-            "<ol data-feed=gaps data-limit=11></ol>",
+            "<ol data-feed=images data-limit=11></ol>",
             "<p>a</p></aside><aside hidden>",
+            "<form data-action=draft><input name=query placeholder=x><button>Go</button></form>",
             "<form data-action=filter><input name=query placeholder=x><button data-action=delete>Go</button></form>",
         ] {
             assert!(
                 parse(
-                    Capabilities::Calendar,
+                    Capabilities::Files,
                     &format!("<aside aria-label='Hi'>{inner}</aside>")
                 )
                 .is_err(),
                 "{inner}"
             );
         }
-        assert!(parse(Capabilities::Calendar, &" ".repeat(MAX_HTML + 1)).is_err());
+        assert!(parse(Capabilities::Files, &" ".repeat(MAX_HTML + 1)).is_err());
     }
 }
 
@@ -515,7 +477,6 @@ mod local_tests {
         for src in [
             include_str!("../../../examples/images.html"),
             include_str!("../../../examples/rename.html"),
-            include_str!("../../../examples/plan.html"),
             "<aside aria-label='test'><form data-action='filter'><input name='query' placeholder='x'><button>OK</button></form></aside>",
             "<aside aria-label='x'><output data-calc='images'>Photos</output></aside>",
         ] {

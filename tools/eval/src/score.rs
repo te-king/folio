@@ -57,17 +57,13 @@ fn matches_panel(app: App, p: &folio_html::Panel, expected: &Panel) -> bool {
             | Block::Rename { .. } => return false,
             Block::Count(f, _) => count = Some(name(*f)),
             Block::List(f, n) => list = Some((name(*f), *n)),
-            Block::Draft { submit, .. } => form = Some(("draft", "title", true, submit.as_str())),
-            Block::Filter { submit, .. } => {
-                form = Some(("filter", "query", false, submit.as_str()))
-            }
+            Block::Filter { submit, .. } => form = Some(("filter", "query", submit.as_str())),
         }
     }
     let form_ok = match (&expected.form, form) {
-        (Some(want), Some((action, field, required, submit))) => {
+        (Some(want), Some((action, field, submit))) => {
             want.action == action
                 && want.field == field
-                && want.required == required
                 && want.caption.is_none_or(|text| text == submit)
         }
         (None, None) => true,

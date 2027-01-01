@@ -263,7 +263,7 @@ mod tests {
     #[test]
     fn rejects_unknown_bindings_and_invalid_ranges() {
         for input in [
-            "<output data-calc='events + 1'>x</output>",
+            "<output data-calc='count + 1'>x</output>",
             "<p data-if='run()'>x</p>",
             "<p data-if='1' onclick='x'>x</p>",
             "<output data-calc='1 2'>x</output>",
@@ -282,7 +282,7 @@ mod tests {
         }
         assert!(
             parse(
-                Capabilities::Calendar,
+                Capabilities::Local,
                 include_str!("../../../examples/rename.html")
             )
             .is_err()

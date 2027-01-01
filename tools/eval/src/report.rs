@@ -250,7 +250,7 @@ mod tests {
             },
             Run {
                 id: "offline",
-                app: App::Calendar,
+                app: App::Files,
                 turns: vec![row(Outcome::Transport, 90_000, None)],
             },
         ];

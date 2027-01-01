@@ -21,7 +21,7 @@ fn wait_for_provider(c: &mut Client) {
 
 fn exercise(program: &str, plugin: &str, key: &str, initial: i64) -> Result<()> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mut c = client(Mode::Calendar, 1280, 800);
+    let mut c = client(1280, 800);
     c.state.windows.launch(["Client".into()], false);
     c.state.registrations = Registrations::parse(vec![format!("1={plugin}")], None, 1)?;
     c.update();
@@ -95,7 +95,7 @@ fn interaction_calc_selection() -> Result<()> {
 #[ignore = "requires GTK3, PyGObject and an AT-SPI session bus"]
 fn interaction_accessibility_refuses_ambiguous_windows() -> Result<()> {
     let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/folio-atspi");
-    let mut c = client(Mode::Calendar, 1280, 800);
+    let mut c = client(1280, 800);
     c.state.windows.launch(["Two windows".into()], false);
     c.state.registrations =
         Registrations::parse(vec![format!("1={}", adapter.display())], None, 1)?;
@@ -129,7 +129,7 @@ Gtk.main()"#;
 fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
     use crate::state::interaction::ChangeMode;
     use folio_interaction::Value;
-    let mut c = client(Mode::Calendar, 1400, 1050);
+    let mut c = client(1400, 1050);
     c.state.windows.launch(["Print Studio".into()], false);
     c.state.registrations = Registrations::parse(vec!["1=app".into()], None, 1)?;
     c.update();

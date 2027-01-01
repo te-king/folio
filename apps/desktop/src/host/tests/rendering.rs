@@ -35,52 +35,52 @@ impl Client {
 
 #[test]
 fn background_update_preserves_selection_and_scroll() {
-    let mut c = client(Mode::Both, 1600, 620);
-    c.state.browsers.get_mut(&App::FILES).unwrap().files.view = folio_files::model::View::List;
+    let mut c = pair(1600, 620);
+    c.state.browsers.get_mut(&App::files(2)).unwrap().files.view = folio_files::model::View::List;
     c.state
-        .install(App::FILES, crate::state::SEARCH.into())
+        .install(App::files(2), crate::state::SEARCH.into())
         .unwrap();
-    c.state.windows.activate(Content::Builtin(App::FILES));
+    c.state.windows.activate(Content::Builtin(App::files(2)));
     c.update();
     c.dom.resolve_at_time_origin();
-    c.click("#files-query");
+    c.click("#files-2-query");
     c.send(UiEventData::Paste("Coast".into()));
     c.select_last_char();
-    let field = c.node("#files-query");
+    let field = c.node("#files-2-query");
     assert_eq!(c.selected(field), Some("t"));
-    let list = c.node(".collection");
+    let list = c.node("#window-files-2 .collection");
     c.dom.scroll_node_by(list, 0., -64.);
     c.dom.resolve_at_time_origin();
     let offset = c.dom.get_node(list).unwrap().scroll_offset().y;
     assert!(offset > 0.);
     assert!(!c.update(), "an input event is already reflected in Blitz");
-    let calendar = c.node("#window-calendar");
-    c.state.calendar.navigate(1);
+    let other = c.node("#window-files");
+    c.state.browsers.get_mut(&App::FILES).unwrap().files.zoom = 0;
     assert!(c.update());
     c.dom.resolve_at_time_origin();
-    assert_eq!(c.node("#files-query"), field);
+    assert_eq!(c.node("#files-2-query"), field);
     assert_eq!(c.dom.get_focussed_node_id(), Some(field));
     assert_eq!(c.selected(field), Some("t"));
-    assert_eq!(c.node(".collection"), list);
+    assert_eq!(c.node("#window-files-2 .collection"), list);
     assert_eq!(c.dom.get_node(list).unwrap().scroll_offset().y, offset);
-    assert_eq!(c.node("#window-calendar"), calendar);
+    assert_eq!(c.node("#window-files"), other);
     assert!(!c.update());
     c.send(UiEventData::Paste("tal".into()));
     assert_eq!(
-        c.state.layer(App::FILES).unwrap().draft.as_deref(),
+        c.state.layer(App::files(2)).unwrap().draft.as_deref(),
         Some("Coastal")
     );
 }
 
 #[test]
 fn frame_and_widget_nodes_survive_activation_drag_and_maximization() {
-    let mut c = client(Mode::Calendar, 1600, 880);
+    let mut c = client(1600, 880);
     c.state.windows.launch(["Terminal".into()], true);
     c.update();
     c.dom.resolve_at_time_origin();
     let frame = c.node(".guest");
     let widget = c.node("#wayland-0-0");
-    c.click("#window-calendar h1");
+    c.click("#window-files h1");
     assert_eq!(c.node(".guest.inactive"), frame);
     c.drag(".guest h1", -60., 16.);
     assert_eq!(c.node(".guest.active"), frame);
@@ -93,7 +93,7 @@ fn frame_and_widget_nodes_survive_activation_drag_and_maximization() {
 
 #[test]
 fn assistant_panel_edits_leave_app_and_unchanged_form_mounted() {
-    let mut c = client(Mode::Files, 1280, 800);
+    let mut c = client(1280, 800);
     let browser = c.node(".browser");
     c.state
         .install(App::FILES, crate::state::SEARCH.into())
@@ -124,14 +124,7 @@ fn assistant_panel_edits_leave_app_and_unchanged_form_mounted() {
 
 #[test]
 fn arriving_thumbnails_keep_list_offset_and_unrelated_rows() {
-    let mut state = Desktop::new(
-        Mode::Files,
-        "2026-05-13".parse().unwrap(),
-        Source::Demo,
-        None,
-        false,
-    )
-    .unwrap();
+    let mut state = desktop();
     state.browsers.get_mut(&App::FILES).unwrap().files.view = folio_files::model::View::List;
     let (tx, rx) = std::sync::mpsc::channel();
     state.browsers.get_mut(&App::FILES).unwrap().previews.start(
@@ -174,57 +167,47 @@ fn arriving_thumbnails_keep_list_offset_and_unrelated_rows() {
 
 #[test]
 fn close_and_reopen_in_one_update_does_not_reuse_a_window() {
-    let mut c = client(Mode::Both, 1600, 880);
-    c.state
-        .install(
-            App::CALENDAR,
-            crate::state::SEARCH.replace("entries", "events"),
-        )
-        .unwrap();
-    c.update();
-    c.dom.resolve_at_time_origin();
-    c.click("#calendar-query");
-    assert_eq!(
-        c.dom.get_focussed_node_id(),
-        Some(c.node("#calendar-query"))
-    );
-    let files = c.node("#window-files");
-    let calendar = c.node("#window-calendar");
-    c.state.windows.close(Content::Builtin(App::CALENDAR));
-    c.state.windows.activate(Content::Builtin(App::CALENDAR));
-    c.update();
-    c.dom.resolve_at_time_origin();
-    assert!(c.dom.get_node(calendar).is_none());
-    assert_ne!(
-        c.dom.get_focussed_node_id(),
-        Some(c.node("#calendar-query"))
-    );
-    assert_eq!(c.node("#window-files"), files);
-    assert_eq!(
-        c.dom.query_selector_all("#window-calendar").unwrap().len(),
-        1
-    );
-    let nodes = c.dom.query_selector_all("folio-window").unwrap();
-    assert_eq!(&nodes[..], &[files, c.node("#window-calendar")]);
-}
-
-#[test]
-fn incremental_panel_and_layout_changes_match_a_fresh_render() {
-    let mut c = client(Mode::Both, 1440, 800);
+    let mut c = pair(1600, 880);
     c.state
         .install(App::FILES, crate::state::SEARCH.into())
         .unwrap();
     c.update();
-    c.state.windows.toggle_zoom(Content::Builtin(App::FILES));
-    c.state.command(App::FILES, "filter", "Fern").unwrap();
+    c.dom.resolve_at_time_origin();
+    c.click("#files-query");
+    assert_eq!(c.dom.get_focussed_node_id(), Some(c.node("#files-query")));
+    let other = c.node("#window-files-2");
+    let first = c.node("#window-files");
+    c.state.windows.close(Content::Builtin(App::FILES));
+    c.state.windows.activate(Content::Builtin(App::FILES));
     c.update();
     c.dom.resolve_at_time_origin();
-    c.state.windows.toggle_zoom(Content::Builtin(App::FILES));
-    c.state.command(App::FILES, "clear", "").unwrap();
+    assert!(c.dom.get_node(first).is_none());
+    assert_ne!(c.dom.get_focussed_node_id(), Some(c.node("#files-query")));
+    assert_eq!(c.node("#window-files-2"), other);
+    assert_eq!(c.dom.query_selector_all("#window-files").unwrap().len(), 1);
+    let nodes = c.dom.query_selector_all("folio-window").unwrap();
+    assert_eq!(&nodes[..], &[other, c.node("#window-files")]);
+}
+
+#[test]
+fn incremental_panel_and_layout_changes_match_a_fresh_render() {
+    let mut c = pair(1440, 800);
     c.state
-        .install(App::FILES, crate::state::IMAGES.into())
+        .install(App::files(2), crate::state::SEARCH.into())
         .unwrap();
-    c.state.install(App::CALENDAR, FOCUS.into()).unwrap();
+    c.update();
+    c.state.windows.toggle_zoom(Content::Builtin(App::files(2)));
+    c.state.command(App::files(2), "filter", "Fern").unwrap();
+    c.update();
+    c.dom.resolve_at_time_origin();
+    c.state.windows.toggle_zoom(Content::Builtin(App::files(2)));
+    c.state.command(App::files(2), "clear", "").unwrap();
+    c.state
+        .install(App::files(2), crate::state::IMAGES.into())
+        .unwrap();
+    c.state
+        .install(App::FILES, crate::state::LARGEST.into())
+        .unwrap();
     c.update();
     let pixels = render(&mut c.dom, 1440, 800);
     let mut fresh = parse(&view::page(&c.state), 1440, 800);
@@ -236,7 +219,7 @@ fn incremental_panel_and_layout_changes_match_a_fresh_render() {
 
 #[test]
 fn two_files_windows_keep_drafts_and_selection_independent() {
-    let mut c = client(Mode::Files, 1800, 820);
+    let mut c = client(1800, 820);
     c.click("[data-action=new-files]");
     let other = App::files(2);
     assert_eq!(c.state.context, other);
@@ -263,7 +246,7 @@ fn two_files_windows_keep_drafts_and_selection_independent() {
 
 #[test]
 fn number_controls_rebind_lists_and_duplicate_outputs() {
-    let mut c = client(Mode::Files, 1280, 800);
+    let mut c = client(1280, 800);
     c.state
         .install(
             App::FILES,
@@ -303,7 +286,7 @@ fn number_controls_rebind_lists_and_duplicate_outputs() {
 
 #[test]
 fn rename_preview_retains_editor_then_reviews_and_undoes() {
-    let mut c = client(Mode::Files, 1280, 880);
+    let mut c = client(1280, 880);
     c.state
         .install(App::FILES, crate::state::RENAME.into())
         .unwrap();
@@ -343,13 +326,7 @@ fn real_root_can_review_but_cannot_apply_names() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let file = temp.path().join("sample.jpg");
     std::fs::write(&file, b"no writes")?;
-    let mut d = Desktop::new(
-        Mode::Files,
-        "2026-05-13".parse()?,
-        Source::disk(temp.path())?,
-        None,
-        false,
-    )?;
+    let mut d = Desktop::new(Source::disk(temp.path())?, None, false)?;
     d.install(App::FILES, crate::state::RENAME.into())?;
     d.command(App::FILES, "review-names", "")?;
     assert!(!crate::view::page(&d).contains("apply-names"));

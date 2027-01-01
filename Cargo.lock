@@ -1172,17 +1172,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "folio-calendar"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "folio-app",
- "folio-ui",
- "jiff",
- "maud",
-]
-
-[[package]]
 name = "folio-desktop"
 version = "0.2.0"
 dependencies = [
@@ -1196,7 +1185,6 @@ dependencies = [
  "clap",
  "folio-app",
  "folio-assistant",
- "folio-calendar",
  "folio-files",
  "folio-html",
  "folio-interaction",

@@ -20,41 +20,35 @@ same() {
     cmp -s "$out/$1.cmp" "$out/$2.cmp"
 }
 render desktop
+render two --layout examples/side-by-side.json
 render floating --cascade
-render snapped --layout examples/side-by-side.json
-if same floating snapped || same desktop snapped; then
-    echo 'The saved split layout did not restore' >&2
+if same two desktop || same floating desktop; then
+    echo 'The layout options did not change the desktop' >&2
     exit 1
 fi
-if same desktop floating; then
-    echo 'Cascading windows did not change the desktop' >&2
-    exit 1
-fi
-render calendar --app calendar
-render focus --app calendar --panel examples/focus.html
-render narrow --app calendar --panel examples/focus.html --size 390x844
-render files --app files
-render files-images --app files --panel examples/images.html
-render files-narrow --app files --size 390x844
-render search --app files --panel examples/search.html --size 390x844
-render draft --app calendar --panel examples/plan.html
-render tickets --app calendar --panel examples/tickets.html
-render rename --app files --panel examples/rename.html
-render collection --app files --panel examples/collection.html
-render popup --app files --panel examples/rename.html --panel-placement popup
-render popup-mobile --app files --panel examples/rename.html --panel-placement popup --size 390x844
-render detached --app calendar --panel examples/tickets.html --panel-placement window
-grep -q "tool-calendar" "$out/detached.html"
+render narrow --size 390x844
+render images --panel examples/images.html
+render search --panel examples/search.html --size 390x844
+render tickets --panel examples/tickets.html
+render rename --panel examples/rename.html
+render collection --panel examples/collection.html
+render popup --panel examples/rename.html --panel-placement popup
+render popup-mobile --panel examples/rename.html --panel-placement popup --size 390x844
+render detached --files --panel examples/tickets.html --panel-placement window
+grep -q "tool-files" "$out/detached.html"
 "$bin" --panel examples/tickets.html --panel-placement window --size 800x620 --snapshot "$out/standalone.png" --html "$out/standalone.html"
 grep -q "tool-local" "$out/standalone.html"
 test -s "$out/standalone.png"
-render cleared --app calendar --panel examples/dismiss.html
-same calendar cleared
-if same calendar focus || same files files-images; then
+render cleared --panel examples/dismiss.html
+if ! same desktop cleared; then
+    echo 'Dismissing a panel changed the desktop' >&2
+    exit 1
+fi
+if same desktop images; then
     echo 'A panel failed to change its application' >&2
     exit 1
 fi
-if "$bin" --app calendar --panel examples/images.html --snapshot "$out/invalid.png" 2>/dev/null; then
-    echo 'Calendar accepted a Files panel' >&2
+if "$bin" --panel examples/proof.html --snapshot "$out/invalid.png" 2>/dev/null; then
+    echo 'Files accepted a panel without its grants' >&2
     exit 1
 fi

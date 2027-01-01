@@ -51,7 +51,6 @@ impl Launches {
     pub(super) fn key(&self, content: Content) -> Option<Key> {
         Some(match content {
             Content::Tool(_) | Content::Builtin(App::Guest(_) | App::Local) => return None,
-            Content::Builtin(App::CALENDAR) => Key::Calendar,
             Content::Builtin(App::FILES) => Key::Files,
             Content::Builtin(App::Builtin(i)) if i.app == folio_files::application::ID => {
                 Key::FilesWindow(i.slot)

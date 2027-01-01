@@ -1,6 +1,5 @@
 //! Standard HTML controls plus a handful of Folio shell elements. All styling
 //! lives in CSS. Only the built-in stylesheet is inserted as raw text.
-use folio_calendar::ui as calendar;
 use folio_files::ui as files;
 mod panels;
 use crate::{
@@ -39,21 +38,7 @@ pub enum Surface {
 pub struct AppView {
     pub rail: Markup,
     pub query: Option<Markup>,
-    pub section: Section,
-}
-
-pub enum Section {
-    Markup(Markup),
-    Files(files::BrowserView),
-}
-
-impl Section {
-    pub fn html(&self) -> Markup {
-        match self {
-            Section::Markup(calendar) => calendar.clone(),
-            Section::Files(files) => files.html(),
-        }
-    }
+    pub section: files::BrowserView,
 }
 
 pub fn page(s: &Desktop) -> String {
@@ -301,16 +286,16 @@ fn dock(s: &Desktop) -> Markup {
     let additional = s
         .windows
         .recent()
-        .filter(|w| !matches!(w, Content::Builtin(App::CALENDAR | App::FILES)))
+        .filter(|w| !matches!(w, Content::Builtin(App::FILES)))
         .count();
     html! {nav style=(format!("height:{}px;margin-bottom:{}px",area.dock_height,area.dock_bottom)) .multiple[additional>1].crowded[additional>2] aria-label="Dock"{
         button.ask data-action="ask" {(mark()) "Ask Folio" (dark("down"))}
         i.divider{}
         div.tasks.with-guest[additional>0]{
-            @for (index,(app,desc)) in apps.enumerate(){
-                @if index==1{button.task aria-label="Tile windows" data-action="split"{(dark("split"))}}
+            @for (app,desc) in apps{
                 button.task.selected[active==Some(Content::Builtin(app))] aria-label=(desc.title) data-action=(format!("show:{}",app.key())) {(dark(desc.icon))}
             }
+            button.task aria-label="Tile windows" data-action="split"{(dark("split"))}
             @for &app in s.browsers.keys().filter(|app|app.extra_slot().is_some()) {
                 button.task.selected[active==Some(Content::Builtin(app))] data-action=(format!("show:{}",app.key())) aria-label=(app.key()) title=(app.key()){(dark("files"))}
             }
@@ -332,32 +317,19 @@ pub struct Body {
     pub toolbar: Markup,
     pub search: Option<String>,
     pub rail: Markup,
-    pub section: Section,
-}
-pub fn calendar(s: &Desktop, app: App) -> Body {
-    let layer = s.layer(app);
-    let c = &s.calendar;
-    Body {
-        toolbar: calendar::toolbar(c),
-        search: Some(c.query.clone()),
-        rail: calendar::rail(c, layer.is_some()),
-        section: Section::Markup(calendar::view(
-            c,
-            layer.is_some_and(|l| l.panel.highlight == Some(folio_html::Feed::Gaps)),
-        )),
-    }
+    pub section: files::BrowserView,
 }
 pub fn files(s: &Desktop, app: App) -> Body {
     let c = s.browser(app);
-    let highlight = match s.layer(app).and_then(|l| l.panel.highlight) {
-        Some(folio_html::Feed::Files(feed)) => Some(crate::state::file_feed(feed)),
-        _ => None,
-    };
+    let highlight = s
+        .layer(app)
+        .and_then(|l| l.panel.highlight)
+        .map(crate::state::file_feed);
     Body {
         toolbar: files::toolbar(&c.files),
         search: Some(c.files.query().to_owned()),
         rail: files::rail(&c.files),
-        section: Section::Files(files::view(files::Page {
+        section: files::view(files::Page {
             files: &c.files,
             previews: &c.previews,
             ids: c.visible_ids(),
@@ -365,7 +337,7 @@ pub fn files(s: &Desktop, app: App) -> Body {
             page_size: c.page_size(),
             busy: c.reads.busy(),
             highlight,
-        })),
+        }),
     }
 }
 fn header(desc: &folio_app::Descriptor, body: &Body, maximized: bool) -> Markup {
