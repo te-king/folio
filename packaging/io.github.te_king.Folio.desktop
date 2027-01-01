@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Folio
+Comment=Run Linux programs together in one window
+Exec=folio
+Icon=io.github.te_king.Folio
+Terminal=false
+Categories=System;
+Keywords=desktop;windows;launcher;

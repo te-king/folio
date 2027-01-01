@@ -1,5 +1,7 @@
 [package]
 name = "folio-desktop"
+description = "Desktop for native Linux programs in one window"
+repository = "https://github.com/te-king/folio"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
@@ -39,3 +41,17 @@ folio-assistant.workspace = true
 [dev-dependencies]
 wayland-client = "0.31.15"
 wayland-protocols = { version = "0.32.13", features = ["client", "staging"] }
+
+[package.metadata.deb]
+name = "folio-desktop"
+maintainer = "te-king <te-king@users.noreply.github.com>"
+section = "x11"
+depends = "$auto, libfontconfig1, libwayland-client0, libxkbcommon0, libxkbcommon-x11-0, xkb-data"
+recommends = "fonts-noto-core, libvulkan1, mesa-vulkan-drivers, xwayland"
+extended-description = "Folio shows Wayland and X11 programs, a file browser and an optional local assistant in one window."
+assets = [
+    ["target/release/folio", "usr/bin/", "755"],
+    ["../../packaging/io.github.te_king.Folio.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/io.github.te_king.Folio.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["../../examples/config.toml", "usr/share/doc/folio-desktop/examples/", "644"],
+]

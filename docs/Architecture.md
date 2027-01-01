@@ -1,8 +1,21 @@
 # Architecture
 
+| Crate | What it owns |
+| --- | --- |
+| `apps/desktop` | The window, templates, launcher, settings, saved layouts and plugin connections |
+| `crates/shell` | Where windows go, which is active and how drags snap |
+| `crates/wayland` | The display that programs connect to, including X11 through Xwayland |
+| `crates/files` | Safe read-only access to folders, previews and the browser's state |
+| `crates/html` | The allowed HTML for panels, and its calculations |
+| `crates/interaction` | The protocol for programs that offer their own controls |
+| `crates/assistant` | Requests to a local model |
+| `tools/eval` | Scoring of model answers |
+
+`scripts/check-boundaries.sh` checks that only the first and third depend on any display or rendering code.
+
 ## Rendering
 
-`apps/desktop` hosts one Blitz document. The live desktop and static export share a `view::Scene` with frame bounds, stacking order, window content and three shell regions for the dock, modal and notice. Files owns its templates behind an optional `ui` feature, and `files/view.rs` fits them into a window. Shared Maud controls and icons live in `folio-ui`. The desktop still composes window frames, the dock and overlays. All screen sizes share `ui/desktop.css`.
+`apps/desktop` hosts one Blitz document. The live desktop and static export share a `view::Scene` with frame bounds, stacking order, window content and three shell regions for the dock, modal and notice. `files/browser.rs` holds the templates of Files, and `files/view.rs` fits them into a window. Shared controls and icons live in `widgets.rs`. The desktop still composes window frames, the dock and overlays. All screen sizes share `ui/desktop.css`.
 
 `host/rendering.rs` matches visible windows by shell `WindowId`. It removes departed windows before inserting or reordering the remaining frames. Each continuously visible app window keeps its `folio-window` and `folio-surface` nodes. Activation and placement change attributes in place. Changing a header, sidebar, search label, app section or assistant panel leaves the other parts mounted. Drag motion updates one frame directly and records its bounds in the retained scene.
 
@@ -14,7 +27,7 @@ Blitz uses Stylo for styles and Taffy for layout. The interactive client uses bl
 
 The HTML export contains the complete stylesheet, inline SVG and data images. The Blitz host installs a data-URI-only resource provider. HTML exports have no scripts. Event handlers live in Rust.
 
-`folio-renderer` loads data-only documents, installs the native mark, reconciles retained children and paints CPU snapshots. The live event loop, input routing, window reconciliation and Wayland widget binding stay in the host. `apps/desktop/src/panels.rs` owns the open panels, their placement, typed drafts and review state. The desktop state maps these to shell windows and app-specific effects.
+`document.rs` loads data-only documents, installs the native mark, reconciles retained children and paints CPU snapshots. The live event loop, input routing, window reconciliation and Wayland widget binding stay in the host. `apps/desktop/src/panels.rs` owns the open panels, their placement, typed drafts and review state. The desktop state maps these to shell windows and app-specific effects.
 
 ## Native integration
 
@@ -46,13 +59,13 @@ The shell switcher freezes its candidates and validates them again before commit
 
 ### Workspace files
 
-Launch options decide which windows open. The layout file only remembers where each window goes. `windows/layout.rs` matches windows to records and `crates/layout` owns the file.
+Launch options decide which windows open. The layout file only remembers where each window goes. `windows/layout.rs` matches windows to records and `windows/store.rs` owns the file.
 
 - A record is keyed by Files window number, or by executable name, launch order and window order for native programs. Launch arguments, directories and titles are never stored.
 - Records hold placement, maximization and whether the window was open, minimized or closed. Open windows come first in focus order. Closed windows keep their records, up to 64 in total.
 - At startup the shell applies the saved order and placement to the windows being opened. When Files is one of them, its other open windows return too. A native window that appears later gets its placement without taking focus.
-- `crates/layout/src/storage.rs` reads up to 1 MiB of versioned JSON. Invalid or unsupported files are preserved. An invalid automatic file disables saving for that run, and an invalid `--layout` file is an error.
-- `crates/layout/src/writer.rs` writes snapshots on a background thread after committed actions and native lifecycle changes, keeping at most one newer snapshot waiting. Drag motion and rendering do not write. Each write syncs a temporary file and renames it over the target.
+- `windows/store/storage.rs` reads up to 1 MiB of versioned JSON. Invalid or unsupported files are preserved. An invalid automatic file disables saving for that run, and an invalid `--layout` file is an error.
+- `windows/store/writer.rs` writes snapshots on a background thread after committed actions and native lifecycle changes, keeping at most one newer snapshot waiting. Drag motion and rendering do not write. Each write syncs a temporary file and renames it over the target.
 
 Exports only read an explicitly supplied layout. Simultaneous sessions should use distinct `--layout` paths.
 
@@ -131,7 +144,7 @@ The desktop maps trusted controls to commands, reads text from the Blitz editor 
 
 `crates/html` tokenizes model HTML with html5ever. It rejects malformed or unrecognized fragments before they reach the DOM. Typed blocks are rendered through the same escaped templates as native controls. No model source is interpolated as raw HTML. `folio_assistant::ollama` supplies loopback transport, shared by the desktop and headless evaluator.
 
-See [the panel contract](HTML.md) and [evaluation](Evaluation.md).
+See [the panel contract](HTML.md).
 
 ## Windows, commands and dialogs
 
@@ -153,7 +166,7 @@ Clicks over a guest reach Smithay only when Blitz hits the actual native surface
 
 ## Optional native interactions
 
-`crates/interaction` defines a versioned request/reply protocol. `crates/plugins` runs a bounded worker per channel. `crates/wayland` transfers an optional file descriptor when spawning a client, reports its PID and handles Wayland independently of the interaction protocol. It reports client move and resize requests with the shell's `Drag` type. The host can alternatively start an adapter executable connected over stdin and stdout. A launch has at most one provider. Only the first native window receives its grant.
+`crates/interaction` defines a versioned request/reply protocol. `plugins.rs` in the desktop runs a bounded worker per channel. `crates/wayland` transfers an optional file descriptor when spawning a client, reports its PID and handles Wayland independently of the interaction protocol. It reports client move and resize requests with the shell's `Drag` type. The host can alternatively start an adapter executable connected over stdin and stdout. A launch has at most one provider. Only the first native window receives its grant.
 
 `apps/desktop/src/state/interaction.rs` binds the provider to that window. Its snapshot supplies data for validated `data-bind` fields. Model review and app review are separate. Inspection and preparation are cancellable. Late responses are ignored. Once the user confirms, the host waits for readback or reports an uncertain outcome. The app must revalidate its private target identity and values before writing. Undo uses the same path with the prior values.
 
@@ -161,10 +174,6 @@ The protocol carries typed data and constrained arithmetic. The shell renders th
 
 A snapshot grants typed properties. It can also grant read-only or selectable collections and named actions. The desktop adapter maps these to `folio_html::Grant` descriptors. The parser validates references and input order before building typed blocks. The model receives names and widget kinds. The view resolves the private values and rows from the active binding. Review uses the snapshot's labels and exact arguments. A single-use action receipt carries the app's updated state. Ordinary writes additionally require matching values and stable selectable rows before undo becomes available.
 
-## Service boundaries
+Files uses the protocol's rule for unsafe characters in displayed names, and `folio-html` its rules for names and ranges. An optional sidecar that cannot start leaves the program available. An explicit `--inspect` reports the failure and ends Folio.
 
-- `folio-layout` owns the versioned file types, validation, atomic storage and coalescing writer. The desktop maps live windows and launch arguments to durable keys and reconciles late arrivals.
-- `folio-interaction` defines the wire contract and the name and integer range rules that `folio-html` also applies to generated panels. Files uses its unsafe character rule for displayed names. `folio-plugins` manages registration, sockets, worker deadlines and sidecar processes. An optional sidecar that cannot start leaves the client available. An explicit startup inspection still reports a failure.
-- `folio-assistant` accepts a provider and a prepared request. Its single worker retains only the latest waiting request. Cancellation drops queued work and suppresses stale responses. In-flight blocking Ollama calls can run until their existing timeout. The desktop also checks the owner and request ID on delivery.
-
-Run `sh scripts/check-boundaries.sh` to verify the non-graphical dependency boundaries.
+The assistant's single worker keeps only the latest waiting request. Cancelling drops queued work and suppresses late answers, but a request already sent to Ollama can run until it times out.

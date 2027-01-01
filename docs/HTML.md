@@ -2,6 +2,24 @@
 
 A model sends a complete HTML fragment for the active app. The desktop owns the rest of the document. The same validator runs for `--panel`, Ask Folio and headless evaluation.
 
+## Try the examples
+
+These work offline, from the repository.
+
+```sh
+folio --root examples/launch --panel examples/rename.html --panel-placement popup
+folio --panel examples/tickets.html --panel-placement window --size 800x620
+folio --panel examples/print.html --panel-placement popup --anchor bottom-right --embed weston-image examples/launch/Hills.jpg
+```
+
+| Preview photo names | Estimate print costs over a program |
+| --- | --- |
+| ![Files with a rename preview](../previews/rename-popup.png) | ![A picture viewer and a local calculator](../previews/print-popup.png) |
+
+Drag the heading of a panel, move it to another corner, or open it as its own window. Press Escape to close it.
+
+Edit `examples/images.html` and start Folio with it to see your own change.
+
 ## Add, change and remove
 
 Start with a Files panel.

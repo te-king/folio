@@ -32,7 +32,14 @@ use std::{
     path::Path,
     task::{Context, Waker},
 };
-use winit::{dpi::LogicalSize, window::WindowAttributes};
+use winit::{
+    dpi::LogicalSize,
+    platform::{
+        wayland::{EventLoopExtWayland, WindowAttributesWayland},
+        x11::WindowAttributesX11,
+    },
+    window::{PlatformWindowAttributes, WindowAttributes},
+};
 
 pub fn snapshot(
     state: Desktop,
@@ -45,35 +52,7 @@ pub fn snapshot(
     let pixels = if argv.is_empty() {
         render(&mut parse(&view::page(&state), w, h), w, h)
     } else {
-        let mut client = Client::new(state, w, h);
-        client.layout = layout;
-        client.embed_ready(argv)?;
-        if let Some(index) = client.state.plugins.registrations.inspect.take() {
-            let app = App::Guest(WindowId::first(index));
-            client.state.inspect_for_export(app)?;
-            client.update();
-        }
-        // Reconcile additional toplevels and their resize replies using the
-        // same CSS bounds as the live host. Animation or a fixed-size client
-        // cannot hold a snapshot open indefinitely.
-        use std::time::{Duration, Instant};
-        let deadline = Instant::now() + Duration::from_millis(500);
-        loop {
-            client.read_guest();
-            client.dom.resolve_at_time_origin();
-            let session = client.session.as_mut().unwrap();
-            let ready = session.sync_layout(&client.dom);
-            let remaining = deadline.saturating_duration_since(Instant::now());
-            let wait = if ready {
-                remaining.min(Duration::from_millis(50))
-            } else {
-                remaining
-            };
-            if wait.is_zero() || !session.display.wait_for_updates(wait) {
-                break;
-            }
-        }
-        render(&mut client.dom, w, h)
+        render(&mut settle(state, w, h, argv, layout)?.dom, w, h)
     };
     image::save_buffer_with_format(
         path,
@@ -84,6 +63,46 @@ pub fn snapshot(
         image::ImageFormat::Png,
     )?;
     Ok(())
+}
+/// A desktop whose programs have drawn and, if asked for, shown their controls.
+fn settle(
+    state: Desktop,
+    w: u32,
+    h: u32,
+    argv: &[&[OsString]],
+    layout: Option<LayoutSession>,
+) -> Result<Client> {
+    let mut client = Client::new(state, w, h);
+    client.layout = layout;
+    // The first frame would start this without waiting for the answer.
+    let inspect = client.state.plugins.registrations.inspect.take();
+    client.embed_ready(argv)?;
+    if let Some(index) = inspect {
+        let app = App::Guest(WindowId::first(index));
+        client.state.inspect_for_export(app)?;
+        client.update();
+    }
+    // Reconcile additional toplevels and their resize replies using the
+    // same CSS bounds as the live host. Animation or a fixed-size client
+    // cannot hold a snapshot open indefinitely.
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_millis(500);
+    loop {
+        client.read_guest();
+        client.dom.resolve_at_time_origin();
+        let session = client.session.as_mut().unwrap();
+        let ready = session.sync_layout(&client.dom);
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let wait = if ready {
+            remaining.min(Duration::from_millis(50))
+        } else {
+            remaining
+        };
+        if wait.is_zero() || !session.display.wait_for_updates(wait) {
+            break;
+        }
+    }
+    Ok(client)
 }
 struct Client {
     // Close interaction sockets before the compositor waits for its children.
@@ -549,7 +568,15 @@ pub fn launch(
     let event_loop = create_default_event_loop();
     let (proxy, receiver) = BlitzShellProxy::new(event_loop.create_proxy());
     let mut shell = BlitzApplication::new(proxy, receiver);
+    // The name of the desktop entry, by which the outer desktop finds the icon.
+    let id = "io.github.te_king.Folio";
+    let platform: Box<dyn PlatformWindowAttributes> = if event_loop.is_wayland() {
+        Box::new(WindowAttributesWayland::default().with_name(id, "folio"))
+    } else {
+        Box::new(WindowAttributesX11::default().with_name(id, "folio"))
+    };
     let attr = WindowAttributes::default()
+        .with_platform_attributes(platform)
         .with_title("Folio")
         .with_surface_size(LogicalSize::new(w, h))
         .with_min_surface_size(LogicalSize::new(320, 480));

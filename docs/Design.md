@@ -1,54 +1,26 @@
-# Folio  /  Desktop shell
+# Design
 
-This is a design brief. See [Architecture](Architecture.md) for the responsibilities of the current preview and clients. Protocol negotiation, a real shell and mobile support are goals.
+Folio should stay readable over any wallpaper and keep out of the way of the programs in it. These rules apply to `apps/desktop/ui/desktop.css` and the templates.
 
-## Agreed direction
+## Windows
 
-Use screen-aligned floating windows, a soft translucent frame and an opaque work surface. Keep line icons simple and use the coral bird to identify the combined Ask Folio control. Keep the assistant available on demand. The work surface should be readable over any wallpaper.
+![Two overlapping windows and the dock](../previews/floating.png)
 
-## Window placement
+- The title bar and sidebar are one continuous sheet of translucent glass, without a line or shadow between them. The work surface inside is opaque.
+- Labels and icons on the glass are white. Text on the work surface is dark. Aim for a contrast of at least 4.5 to 1.
+- Minimize, maximize and close stay in the same place in every window.
+- A title and the empty space beside it move the window. The edges resize it. Buttons and fields keep their own actions.
+- Inactive frames are quiet. The active one is dense enough to read over another window.
+- Narrow windows hide secondary actions before they hide navigation.
 
-The [overlapping desktop](../previews/floating.png) keeps both titles visible at launch. Keep inactive frames quiet and make the foreground glass dense enough to read over another window. The title and empty header space are drag targets. Buttons and text fields retain their own actions. Use the perimeter for resizing and leave the dock accessible.
+## Dock
 
-## Floating dock
-
-[Files and the floating dock](../previews/files.png) is the single-window baseline. [Two windows](../previews/desktop.png) show one active marker. Center one pale frosted capsule near the bottom edge with wallpaper visible on all sides. Use dark icons and two subtle dividers to separate these groups.
+One pale capsule floats near the bottom, with wallpaper on every side.
 
 | Position | Contents |
 | --- | --- |
-| Left | Coral bird, Ask Folio and a chevron in one control |
-| Middle | Running apps with a coral dot under the active app |
-| Right | Clock. Add Wi-Fi, volume and battery once they show real state |
+| Left | Ask Folio, with the coral bird |
+| Middle | Programs, and open windows with a coral dot under the active one |
+| Right | Clock. Add Wi-Fi, volume and battery only once they show real state |
 
-Proposed interaction — selecting Ask Folio opens one panel above the button with a focused prompt, app launcher and system menu. Keep app launching and system actions usable when the model is offline.
-
-## Window anatomy
-
-Proposed measurements are in logical pixels. They are starting values for a prototype.
-
-- Draw the client-side title bar and sidebar on one continuous glass surface. Omit the title bar’s bottom border, shadow and tint change. Use a 48 high title bar and a 16 outer corner radius. Reserve a clear drag region, even when the app adds controls.
-- Inset the white panel 12 from the right and bottom, with the same gap below the header and between the sidebar and panel. Round all four inner corners to 10. Use a quiet shadow to separate the panel from its frame.
-- Use white labels and icons across the header and sidebar, including the window controls. Keep dark text on the white work surface. In the prototype, adjust the tint behind white controls to maintain contrast as the wallpaper changes. Test normal text at 4.5 to 1 contrast or better and use an opaque fallback when transparency is reduced.
-- Use the title bar for app navigation and frequent actions. Keep minimize, maximize and close in stable positions. At narrow widths collapse secondary actions into a menu before hiding the sidebar.
-- On mobile, keep the same app actions in a touch header and move secondary controls to a sheet. Drop desktop window buttons.
-
-| App | Navigation | Primary actions |
-| --- | --- | --- |
-| Files | Back, forward, path | Search, view |
-
-## Wayland and Rust
-
-For first-party apps, start with a shared Rust client-side header component. Let each app fill navigation and action slots. The component supplies the window controls, focus order, accessible names, drag region and resize edges. Leave room for keyboard focus indicators and test touch targets at 44 logical pixels.
-
-Use xdg-shell for the window. When the compositor advertises xdg-decoration, negotiate the decoration mode before the first buffer and follow the configured mode. In client-side mode draw the full header once. In server-side mode let the compositor draw the frame and keep app-specific controls in an ordinary toolbar. Without decoration negotiation, support client-side frames. Existing third-party apps retain their own toolkit behavior.
-
-Use the input event serial for interactive move and resize requests. Exclude buttons and editable fields from the drag region. Handle maximized, tiled and fullscreen states explicitly. Avoid double borders and duplicate control buttons.
-
-The standard decoration protocol selects who draws the frame. It has no slots for injecting app widgets into a compositor frame. If compositor-drawn extensions become essential, evaluate a small opt-in interface carrying action IDs, labels, icons and state. Keep application code in its own process. Test the shared client component before designing a custom protocol.
-
-References
-
-- [Wayland xdg-shell](https://wayland.app/protocols/xdg-shell)
-- [Wayland xdg-decoration](https://wayland.app/protocols/xdg-decoration-unstable-v1)
-- [Smithay compositor toolkit](https://docs.rs/smithay/)
-- [Smithay client toolkit](https://docs.rs/smithay-client-toolkit/)
+Starting programs and arranging windows must never depend on the assistant.

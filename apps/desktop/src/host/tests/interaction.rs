@@ -68,6 +68,19 @@ fn exercise(program: &str, plugin: &str, key: &str, initial: i64) -> Result<()> 
 
 #[test]
 #[ignore = "requires GTK3 and PyGObject"]
+fn interaction_snapshot_waits_for_the_controls() -> Result<()> {
+    let mut c = client(1280, 800);
+    c.state.windows.launch(["Client".into()], false);
+    c.state.plugins.registrations = Registrations::parse(vec!["1=app".into()], Some(1), 1)?;
+    let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/print-studio");
+    let c = settle(c.state, 1280, 800, &[&[program.into()]], None)?;
+    assert!(c.state.dialog.is_none());
+    assert!(c.state.panels.popup(App::Guest(FIRST)));
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires GTK3 and PyGObject"]
 fn interaction_direct_gtk_app() -> Result<()> {
     exercise("examples/print-studio", "app", "copies", 12)
 }
