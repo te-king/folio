@@ -126,13 +126,13 @@ cargo run --locked -p folio-desktop -- --embed weston-image examples/launch/Hill
 
 ![Weston Image and Weston Terminal running together](previews/windows.png)
 
-Put all Folio options first. Each `--embed` starts a separate program and owns its arguments up to the next `--embed`. The launcher passes arguments directly without a shell. Use `--files` to open Files alongside them. When the last program exits, the desktop stays empty until you open something from the dock. An app can open more windows on its existing connection.
+Put all Folio options first. Each `--embed` starts a separate program and owns its arguments up to the next `--embed`. The launcher passes arguments directly without a shell. Use `--files` to open Files alongside them. When the last program exits, the desktop stays empty until you open something from the dock. A program can open more windows, and start other programs: run `gedit` in a terminal inside Folio and it opens there too.
 
 - Click a window to type there. Right-click in Weston Terminal to try its menu. Escape, an outside click or switching windows dismisses a grabbed menu.
 - Use the title bar to minimize, maximize, restore or request close. In tiled mode, select an app in the dock to show it alone. The tile button restores the open windows and clears their manual placements. Up to four tiles fit on a page. Floating windows share a single stack.
 - Add `--snapshot windows.png` before the first `--embed` to capture a headless render. Static `--html` export cannot include live clients.
 
-**Run only trusted programs.** A private Wayland connection isolates display access. Programs retain your user permissions, including file access outside the Files root. Use fresh instances and save work before exiting Folio. Exiting the preview shuts down its children. Assistant HTML cannot launch programs or grant access to a surface.
+**Run only trusted programs.** Programs inside Folio have a display of their own, which any program of yours can join through a socket in `$XDG_RUNTIME_DIR`. Programs retain your user permissions, including file access outside the Files root. Use fresh instances and save work before exiting Folio. Exiting the preview shuts down its children. Assistant HTML cannot launch programs or grant access to a surface.
 
 ## Change an interface with HTML
 

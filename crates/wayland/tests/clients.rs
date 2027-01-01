@@ -387,7 +387,8 @@ fn programs_start_on_a_display_that_is_already_running() -> Result<()> {
             .launch(Launch::new(&["/nonexistent/folio-test".into()], (1, 1)))
             .is_err()
     );
-    for index in 0..2 {
+    // The failed launch used up an index.
+    for index in 1..3 {
         assert_eq!(display.launch(Launch::new(&argv, (680, 480)))?, index);
         let id = WindowId::first(index);
         display.wait_for_frame(id, WAIT)?;
@@ -425,5 +426,33 @@ fn a_program_can_finish_its_work_after_disconnecting() -> Result<()> {
         std::thread::sleep(Duration::from_millis(20));
     }
     std::fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires weston-terminal and weston-simple-shm on PATH"]
+fn a_program_can_open_another_one_and_connect_again() -> Result<()> {
+    let argv = [
+        "weston-terminal".into(),
+        "--shell=/usr/bin/weston-simple-shm".into(),
+    ];
+    let display = start(&argv, (680, 480))?;
+    display.wait_for_frame(FIRST, WAIT)?;
+    let other = WindowId::first(1);
+    let (mut opener, mut title, mut painted) = (None, None, false);
+    let start = Instant::now();
+    while !painted || title.is_none() {
+        assert!(start.elapsed() < WAIT, "The second program did not appear");
+        display.wait_for_updates(WAIT);
+        let mut changes = display.take();
+        opener = changes.connected.remove(&1).or(opener);
+        title = changes.titles.remove(&other).or(title);
+        painted |= matches!(
+            changes.windows.get(&other),
+            Some(folio_wayland::Update::Present(Some(_)))
+        );
+    }
+    assert_eq!(opener, Some(Some(0)));
+    assert_eq!(title.as_deref(), Some("simple-shm"));
     Ok(())
 }

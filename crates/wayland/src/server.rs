@@ -61,6 +61,7 @@ use smithay::{
             dialog::XdgDialogState,
         },
         shm::{ShmHandler, ShmState},
+        socket::ListeningSocketSource,
     },
 };
 use std::collections::{BTreeMap, VecDeque};
@@ -68,7 +69,7 @@ use std::{
     os::fd::{AsFd, OwnedFd},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -141,12 +142,16 @@ impl Window {
 
 struct Peer {
     connection: Arc<Connection>,
-    process: ManagedProcess,
+    client: Client,
+    /// Only for programs that Folio started.
+    process: Option<ManagedProcess>,
+    pid: Option<u32>,
     next: u32,
     size: Size,
     disconnected: Option<Instant>,
 }
 struct Server {
+    next: Arc<AtomicUsize>,
     display: DisplayHandle,
     compositor: CompositorState,
     shell: XdgShellState,
@@ -173,6 +178,8 @@ struct Server {
 
 pub(super) fn run(
     clients: Vec<super::Connected>,
+    listener: Option<ListeningSocketSource>,
+    next: Arc<AtomicUsize>,
     keyboard: super::Keyboard,
     rx: Channel<Request>,
     mailbox: Arc<Mailbox>,
@@ -222,6 +229,7 @@ pub(super) fn run(
 
     let mut events = EventLoop::<Server>::try_new()?;
     let mut server = Server {
+        next,
         compositor: CompositorState::new::<Server>(&dh),
         shell: XdgShellState::new::<Server>(&dh),
         data: DataDeviceState::new::<Server>(&dh),
@@ -259,6 +267,16 @@ pub(super) fn run(
             |_, _, _| Ok(PostAction::Continue),
         )
         .map_err(|e| e.error)?;
+    if let Some(listener) = listener {
+        events
+            .handle()
+            .insert_source(listener, |socket, _, server| {
+                if let Err(e) = server.accept(socket) {
+                    eprintln!("A program could not connect. {e:#}");
+                }
+            })
+            .map_err(|e| e.error)?;
+    }
     events
         .handle()
         .insert_source(rx, |message, _, state| match message {
@@ -321,7 +339,8 @@ pub(super) fn run(
     while Instant::now() < deadline {
         if peers
             .values_mut()
-            .all(|p| matches!(p.process.0.try_wait(), Ok(Some(_))))
+            .filter_map(|p| p.process.as_mut())
+            .all(|p| matches!(p.0.try_wait(), Ok(Some(_))))
         {
             break;
         }
@@ -342,24 +361,66 @@ impl Server {
             child,
             size,
         } = client;
+        let pid = child.0.id();
+        self.insert(index, socket, size, Some(child))?.pid = Some(pid);
+        self.windows
+            .insert(WindowId::first(index), Window::new(size));
+        Ok(())
+    }
+    /// A program connected through the named socket.
+    fn accept(&mut self, socket: std::os::unix::net::UnixStream) -> Result<()> {
+        let index = self.next.fetch_add(1, Ordering::Relaxed);
+        // The host sets the size once the window has a place.
+        self.insert(index, socket, (800, 550), None)?;
+        let client = self.display.clone();
+        let pid = self.peers[&index]
+            .client
+            .get_credentials(&client)
+            .ok()
+            .map(|c| c.pid as u32);
+        let opener = pid.and_then(|pid| self.opener(pid));
+        self.peers.get_mut(&index).unwrap().pid = pid;
+        self.pending.connected.insert(index, opener);
+        Ok(())
+    }
+    /// The client whose process is this one or its closest ancestor.
+    fn opener(&self, mut pid: u32) -> Option<usize> {
+        for _ in 0..64 {
+            if let Some((&index, _)) = self.peers.iter().find(|(_, p)| p.pid == Some(pid)) {
+                return Some(index);
+            }
+            let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            // The name before the parent's ID can contain anything.
+            let (_, rest) = stat.rsplit_once(')')?;
+            pid = rest.split_whitespace().nth(1)?.parse().ok()?;
+        }
+        None
+    }
+    fn insert(
+        &mut self,
+        index: usize,
+        socket: std::os::unix::net::UnixStream,
+        size: Size,
+        process: Option<ManagedProcess>,
+    ) -> Result<&mut Peer> {
         let connection = Arc::new(Connection {
             index,
             ..Default::default()
         });
-        self.display.insert_client(socket, connection.clone())?;
+        let client = self.display.insert_client(socket, connection.clone())?;
         self.peers.insert(
             index,
             Peer {
                 connection,
-                process: child,
+                client,
+                process,
+                pid: None,
                 next: 0,
                 size,
                 disconnected: None,
             },
         );
-        self.windows
-            .insert(WindowId::first(index), Window::new(size));
-        Ok(())
+        Ok(self.peers.get_mut(&index).unwrap())
     }
     fn reap(&mut self) {
         let mut gone = vec![];
@@ -368,7 +429,11 @@ impl Server {
                 continue;
             }
             let since = peer.disconnected.get_or_insert_with(Instant::now);
-            let result = match peer.process.0.try_wait() {
+            let status = match &mut peer.process {
+                Some(process) => process.0.try_wait(),
+                None => Ok(Some(Default::default())),
+            };
+            let result = match status {
                 Ok(None) if since.elapsed() < CLIENT_EXIT_GRACE => continue,
                 Ok(Some(status)) if !status.success() => {
                     Err(format!("Wayland client exited with {status}"))
@@ -381,8 +446,8 @@ impl Server {
             self.pending.exits.insert(index, result);
         }
         for index in gone {
-            if let Some(peer) = self.peers.remove(&index) {
-                peer.process.detach();
+            if let Some(process) = self.peers.remove(&index).and_then(|p| p.process) {
+                process.detach();
             }
             self.keep_clipboard(index);
         }
@@ -577,6 +642,15 @@ impl XdgShellHandler for Server {
         w.configure(self.focused == Some(id));
         if w.closing {
             w.close();
+        }
+    }
+    fn title_changed(&mut self, top: ToplevelSurface) {
+        let title = with_states(top.wl_surface(), |states| {
+            let role = states.data_map.get::<XdgToplevelSurfaceData>();
+            role.and_then(|role| role.lock().unwrap().title.clone())
+        });
+        if let Some(id) = self.toplevel_id(&top) {
+            self.pending.titles.insert(id, title.unwrap_or_default());
         }
     }
     fn parent_changed(&mut self, top: ToplevelSurface) {

@@ -190,6 +190,9 @@ impl Client {
             self.set_cursor(cursor);
         }
         let session = self.session.as_mut().unwrap();
+        for (client, opener) in updates.connected {
+            session.connected(client, opener);
+        }
         let repaint = !updates.windows.is_empty();
         let mut rebuild = !updates.exits.is_empty();
         let mut focus = FocusBatch {
@@ -203,19 +206,21 @@ impl Client {
             match update {
                 Update::Present(frame) => {
                     if !self.state.windows.names.contains_key(&id) {
-                        let title = self
-                            .state
-                            .windows
-                            .names
-                            .get(&WindowId::first(id.client))
-                            .map_or("Application", String::as_str);
-                        let title = format!("{title} · {}", id.number + 1);
+                        let names = &self.state.windows.names;
+                        let title = match names.get(&WindowId::first(id.client)) {
+                            Some(title) => format!("{title} · {}", id.number + 1),
+                            None => "Application".into(),
+                        };
                         self.state.guest_opened(id, title);
                         if let Some(layout) = &self.layout {
                             layout.place(&mut self.state.windows, Content::Window(App::Guest(id)));
                         }
                         if let Some(owner) = foreground {
                             self.state.windows.native.arriving(id, owner);
+                            // A program started from the one in front.
+                            if session.opener(id) == Some(owner.client) {
+                                self.state.windows.activate(Content::Window(App::Guest(id)));
+                            }
                         }
                         session.add(id, frame.as_ref().map(|image| image.size));
                         rebuild = true;
@@ -248,6 +253,16 @@ impl Client {
                 }
             }
         }
+        for (id, title) in updates.titles {
+            if session.external(id)
+                && !title.trim().is_empty()
+                && let Some(name) = self.state.windows.names.get_mut(&id)
+                && *name != title
+            {
+                *name = title;
+                rebuild = true;
+            }
+        }
         let exits = updates.exits;
         let focus_changed = rebuild || !focus.is_empty();
         let keyboard_changed = foreground
@@ -263,6 +278,7 @@ impl Client {
             self.state.guest_exited(id);
         }
         for (index, result) in exits {
+            session.disconnected(index);
             let ids: Vec<_> = self
                 .state
                 .windows

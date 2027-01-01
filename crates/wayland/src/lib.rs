@@ -7,10 +7,13 @@ mod tree;
 use anyhow::{Context, Result, ensure};
 use command_fds::{CommandFdExt, FdMapping};
 use folio_shell::Drag;
-use smithay::reexports::calloop::channel::{self, Sender};
+use smithay::{
+    reexports::calloop::channel::{self, Sender},
+    wayland::socket::ListeningSocketSource,
+};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::OsString,
+    ffi::{OsStr, OsString},
     os::unix::net::UnixStream,
     path::Path,
     process::{Child, Command, Stdio},
@@ -143,6 +146,11 @@ pub struct Changes {
     pub cancelled_presses: BTreeSet<PressId>,
     pub drag: Option<(WindowId, PressId, Drag)>,
     pub exits: BTreeMap<usize, Result<(), String>>,
+    /// Clients that connected by themselves, each with the client whose program
+    /// started it if that is known.
+    pub connected: BTreeMap<usize, Option<usize>>,
+    /// Latest title per toplevel.
+    pub titles: BTreeMap<WindowId, String>,
     /// Text that a program copied.
     pub clipboard: Option<Arc<str>>,
     pub cursor: Option<Cursor>,
@@ -156,6 +164,8 @@ impl Changes {
             && self.minimized.is_empty()
             && self.cancelled_presses.is_empty()
             && self.drag.is_none()
+            && self.connected.is_empty()
+            && self.titles.is_empty()
             && self.clipboard.is_none()
             && self.cursor.is_none()
     }
@@ -182,6 +192,8 @@ impl Mailbox {
                 current.modal.extend(batch.modal);
                 current.minimized.extend(batch.minimized);
                 current.exits.extend(batch.exits);
+                current.connected.extend(batch.connected);
+                current.titles.extend(batch.titles);
                 current.cancelled_presses.extend(batch.cancelled_presses);
                 current.drag = batch.drag.or(current.drag);
                 current.clipboard = batch.clipboard.or(current.clipboard.take());
@@ -289,6 +301,17 @@ impl<'a> Launch<'a> {
         }
     }
 }
+/// A socket for programs that Folio did not start itself, such as those run in
+/// a terminal, and for programs that connect more than once.
+fn listen() -> Option<ListeningSocketSource> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let name = format!("folio-{}-{number}", std::process::id());
+    ListeningSocketSource::with_name(&name)
+        .inspect_err(|e| eprintln!("Programs cannot open others in Folio. {e}"))
+        .ok()
+}
+
 struct Connected {
     index: usize,
     socket: UnixStream,
@@ -299,6 +322,7 @@ fn spawn(
     index: usize,
     Launch { argv, size, dir }: Launch<'_>,
     channel: Option<UnixStream>,
+    display: &OsStr,
 ) -> Result<Connected> {
     let (program, args) = argv.split_first().context("Missing Wayland program")?;
     ensure!(size.0 > 0 && size.1 > 0, "The embedded surface has no area");
@@ -308,7 +332,7 @@ fn spawn(
     command
         .args(args)
         .env("WAYLAND_SOCKET", "3")
-        .env("WAYLAND_DISPLAY", "folio-private")
+        .env("WAYLAND_DISPLAY", display)
         .env_remove("DISPLAY")
         .env("GDK_BACKEND", "wayland")
         .env("QT_QPA_PLATFORM", "wayland")
@@ -342,11 +366,13 @@ fn spawn(
     })
 }
 
-/// A shared display and seat. Each child receives its own inherited socket.
+/// A shared display and seat. Each child receives its own inherited socket, and
+/// the name of one that its own children can use.
 pub struct Compositor {
     pids: BTreeMap<usize, u32>,
-    /// How many clients were started. An index is never reused.
-    launched: Arc<AtomicUsize>,
+    /// The next client index. It is never reused.
+    next: Arc<AtomicUsize>,
+    display: OsString,
     tx: Sender<Request>,
     mailbox: Arc<Mailbox>,
     thread: Option<JoinHandle<()>>,
@@ -361,11 +387,10 @@ impl Compositor {
 
     /// Start another program. Returns its client index.
     pub fn launch(&mut self, launch: Launch<'_>) -> Result<usize> {
-        let index = self.launched.load(Ordering::Relaxed);
-        let client = spawn(index, launch, None)?;
-        let pid = client.child.0.id();
         // Count it first, so that a display failing now reports it too.
-        self.launched.store(index + 1, Ordering::Relaxed);
+        let index = self.next.fetch_add(1, Ordering::Relaxed);
+        let client = spawn(index, launch, None, &self.display)?;
+        let pid = client.child.0.id();
         self.tx
             .send(Request::Connect(client))
             .ok()
@@ -387,10 +412,14 @@ impl Compositor {
             "Unknown client channel"
         );
         keyboard.check()?;
+        let listener = listen();
+        let display = listener
+            .as_ref()
+            .map_or("folio-private".into(), |l| l.socket_name().to_owned());
         let mut clients = Vec::new();
         let mut initial = Changes::default();
         for (index, &launch) in launches.iter().enumerate() {
-            match spawn(index, launch, channels.remove(&index)) {
+            match spawn(index, launch, channels.remove(&index), &display) {
                 Ok(client) => clients.push(client),
                 Err(e) => {
                     initial.exits.insert(index, Err(format!("{e:#}")));
@@ -403,8 +432,8 @@ impl Compositor {
             anyhow::bail!("{e}");
         }
         let pids = clients.iter().map(|c| (c.index, c.child.0.id())).collect();
-        let launched = Arc::new(AtomicUsize::new(launches.len()));
-        let count = launched.clone();
+        let next = Arc::new(AtomicUsize::new(launches.len()));
+        let count = next.clone();
         let (tx, rx) = channel::channel();
         let mailbox = Arc::new(Mailbox {
             latest: Mutex::new(initial),
@@ -415,7 +444,14 @@ impl Compositor {
         let thread = thread::Builder::new()
             .name("folio-wayland".into())
             .spawn(move || {
-                if let Err(e) = server::run(clients, keyboard, rx, shared.clone()) {
+                if let Err(e) = server::run(
+                    clients,
+                    listener,
+                    count.clone(),
+                    keyboard,
+                    rx,
+                    shared.clone(),
+                ) {
                     shared.publish(Changes {
                         exits: (0..count.load(Ordering::Relaxed))
                             .map(|i| (i, Err(format!("{e:#}"))))
@@ -426,7 +462,8 @@ impl Compositor {
             })?;
         Ok(Self {
             pids,
-            launched,
+            next,
+            display,
             tx,
             mailbox,
             thread: Some(thread),

@@ -85,6 +85,8 @@ Ask Folio targets the selected window. Opening or cancelling Ask preserves that 
 
 `programs.rs` reads `.desktop` entries each time the list opens, and splits `Exec` lines without a shell. `host/launcher.rs` starts the chosen program and opens its window at once, before the first frame. The display starts with the first program and runs until Folio closes. Client indices are never reused, but the layout file lets a program take the place of an earlier one that has closed. A program that disconnects may keep running to finish its work.
 
+Each launch inherits a connected socket, so its client index is known from the start. The display also listens on a named socket in `$XDG_RUNTIME_DIR` for programs started by those programs, and for programs that connect more than once. Such a client gets its name from its window title. Its first window comes forward only if the program in front started it, which the compositor learns from the parents of its process.
+
 ### Clipboard and pointer image
 
 Programs share one clipboard and one primary selection in `server/clipboard.rs`, in every format. Folio also keeps a copy of copied text, which outlives the program, and passes it to the outer desktop. When a program gets the keyboard from elsewhere, `host/application.rs` reads the outer clipboard and offers its text inside. It skips text that the two sides already share, so richer formats survive a visit to another window. Only the program with the keyboard can set or read the clipboard.

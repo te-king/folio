@@ -116,3 +116,26 @@ fn embedded_programs_start_from_the_list_and_return_to_their_place() -> Result<(
     assert_eq!((back.x, back.y), (placed.x, placed.y));
     Ok(())
 }
+
+#[test]
+#[ignore = "requires weston-terminal and weston-simple-shm on PATH"]
+fn embedded_program_opened_from_a_terminal_comes_forward_with_its_title() -> Result<()> {
+    let mut c = client(1280, 800);
+    let program = |shell: &str| crate::programs::Program {
+        id: "terminal".into(),
+        title: "Terminal".into(),
+        argv: vec!["weston-terminal".into(), format!("--shell={shell}").into()],
+        dir: None,
+    };
+    c.finish(Ok(Effect::Launch(program("/usr/bin/weston-simple-shm"))));
+    let opened = WindowId::first(1);
+    wait_until(&mut c, |c| {
+        c.session.as_ref().unwrap().mapped(opened) && c.state.windows.names[&opened] == "simple-shm"
+    });
+    assert_eq!(c.state.windows.guest(), Some(opened));
+    assert_eq!(c.session.as_ref().unwrap().focused, Some(opened));
+    c.dom.resolve_at_time_origin();
+    c.click("[data-action='show:guest-0-0']");
+    assert_eq!(c.state.windows.guest(), Some(FIRST));
+    Ok(())
+}

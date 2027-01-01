@@ -139,6 +139,9 @@ impl Widget for Surface {
 pub(super) struct Session {
     pub display: Compositor,
     slots: BTreeMap<WindowId, Rc<RefCell<Slot>>>,
+    /// Clients that connected by themselves. Their windows go by their titles.
+    /// Each has the client that opened it, if known.
+    external: BTreeMap<usize, Option<usize>>,
     hovering: Option<WindowId>,
     buttons: BTreeMap<u32, (PressId, Press)>,
     pub focused: Option<WindowId>,
@@ -172,6 +175,7 @@ impl Session {
         let mut session = Self {
             display,
             slots: BTreeMap::new(),
+            external: BTreeMap::new(),
             hovering: None,
             buttons: BTreeMap::new(),
             focused: None,
@@ -288,6 +292,18 @@ impl Session {
     }
     pub fn grabbed(&self) -> bool {
         !self.buttons.is_empty()
+    }
+    pub fn connected(&mut self, client: usize, opener: Option<usize>) {
+        self.external.insert(client, opener);
+    }
+    pub fn opener(&self, id: WindowId) -> Option<usize> {
+        *self.external.get(&id.client)?
+    }
+    pub fn disconnected(&mut self, client: usize) {
+        self.external.remove(&client);
+    }
+    pub fn external(&self, id: WindowId) -> bool {
+        self.external.contains_key(&id.client)
     }
     pub fn hovering(&self) -> bool {
         self.hovering.is_some()
