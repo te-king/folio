@@ -2,8 +2,8 @@
 //! and a window that opens later finds its own record.
 use super::{Content, WindowBindings};
 use crate::App;
+use crate::windows::store::{Entry, Key, Snapshot, State, Store, Writer};
 use anyhow::Result;
-use folio_layout::{Entry, Key, Snapshot, State, Store, Writer};
 use folio_shell::Saved;
 use std::{
     collections::{BTreeMap, HashMap},

@@ -1,6 +1,8 @@
 //! Files windows. Each one owns its browser, background work and the contents
 //! of its dialogs. The desktop only routes actions here.
+pub mod browser;
 pub mod view;
+use crate::windows::store::MAX_FILES_WINDOWS;
 use crate::{
     App,
     panels::Layer,
@@ -16,7 +18,6 @@ use folio_files::{
     storage::{Kind, Source},
 };
 use folio_html::Block;
-use folio_layout::MAX_FILES_WINDOWS;
 use std::collections::BTreeMap;
 
 pub enum FilesDialog {

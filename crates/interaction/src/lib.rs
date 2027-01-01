@@ -1,5 +1,6 @@
 //! Version 1 interaction protocol. One private channel per launch, scoped
 //! to the first toplevel. No app-specific operations or UI markup on the wire.
+pub mod provider;
 mod rules;
 mod schema;
 

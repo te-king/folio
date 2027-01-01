@@ -11,10 +11,9 @@ check() {
     fi
 }
 
-graphical='folio-(desktop|wayland|renderer)|smithay|blitz-[^ ]+|winit|wayland-[^ ]+|vello|wgpu'
+graphical='folio-(desktop|wayland)|smithay|blitz-[^ ]+|winit|wayland-[^ ]+|vello|wgpu'
 for package in folio-assistant folio-eval folio-files folio-html \
-    folio-interaction folio-layout folio-plugin-sdk \
-    folio-plugins folio-ui; do
+    folio-interaction; do
     check "$package" "$graphical"
 done
 

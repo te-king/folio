@@ -2,12 +2,15 @@
 mod app;
 mod clock;
 mod config;
+mod document;
 mod files;
 mod host;
 mod panels;
+mod plugins;
 mod programs;
 mod state;
 mod view;
+mod widgets;
 mod windows;
 use anyhow::{Context, Result, ensure};
 use app::App;

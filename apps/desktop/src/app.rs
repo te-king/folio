@@ -1,8 +1,8 @@
 //! The owner of a window, panel or dialog. Files, native programs and local
 //! tools go through the same commands and differ only in what is listed here.
 use crate::windows::Content;
+use crate::windows::store::MAX_FILES_WINDOWS;
 use folio_html::Capabilities;
-use folio_layout::MAX_FILES_WINDOWS;
 use folio_wayland::WindowId;
 
 /// Shell window IDs change on every open. This identity does not.

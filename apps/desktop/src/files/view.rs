@@ -1,13 +1,14 @@
 //! Files windows, their dialogs and the rows their panels list.
+use super::browser;
 use super::{FilesDialog, FilesWindow, feed};
+use crate::widgets::{icon, tool};
 use crate::{
     App,
     state::{Desktop, actions::Action},
     view::{AppView, controls, panels::editor},
 };
-use folio_files::{action::FilesAction as F, storage::Kind, ui};
+use folio_files::{action::FilesAction as F, storage::Kind};
 use folio_html::Feed;
-use folio_ui::{icon, tool};
 use maud::{Markup, html};
 
 /// The command that opens a row, its title and its detail.
@@ -35,7 +36,7 @@ pub fn rows(window: &FilesWindow, source: Feed, limit: usize) -> (usize, Vec<Row
 pub fn header(window: &FilesWindow, maximized: bool) -> Markup {
     html! {
         h1{(icon("files")) "Files"}
-        (ui::toolbar(&window.files, Action::NewFiles))
+        (browser::toolbar(&window.files, Action::NewFiles))
         (tool(F::Search,"Search","search",!window.files.query().is_empty()))
         div.controls{(controls(maximized))}
     }
@@ -46,10 +47,10 @@ pub fn body(s: &Desktop, app: App) -> AppView {
     let highlight = s.panels.get(app).and_then(|l| l.panel.highlight).map(feed);
     let query = w.files.query();
     AppView {
-        rail: ui::rail(&w.files),
+        rail: browser::rail(&w.files),
         query: (!query.is_empty())
             .then(|| html! {button.query data-action=(F::Clear){"Search · "(query)" ×"}}),
-        section: ui::view(ui::Page {
+        section: browser::view(browser::Page {
             files: &w.files,
             previews: &w.previews,
             ids: w.visible_ids(),

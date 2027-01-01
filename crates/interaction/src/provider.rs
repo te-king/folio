@@ -1,8 +1,7 @@
 //! Bounded, versioned sidecar framing. Providers own identity, permissions,
 //! validation of edits, single-use tokens and verification of side effects.
+use crate::{Envelope, MAX_FRAME, Reply, Request, VERSION};
 use anyhow::{Result, ensure};
-pub use folio_interaction as protocol;
-use protocol::{Envelope, MAX_FRAME, Reply, Request, VERSION};
 use std::io::{self, BufRead, Read, Write};
 
 pub fn serve(handle: impl FnMut(&Request) -> Reply) -> Result<()> {

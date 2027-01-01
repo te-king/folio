@@ -1,6 +1,6 @@
-use crate::action::FilesAction as F;
-use crate::model::{Browser, EntryId, Location, Place, View as FileView};
-use folio_ui::{ask, dark, nav, tool};
+use crate::widgets::{ask, dark, nav, tool};
+use folio_files::action::FilesAction as F;
+use folio_files::model::{Browser, EntryId, Location, Place, View as FileView};
 /// Opening another window is a desktop command, so the caller supplies it.
 pub fn toolbar(f: &Browser, new_window: impl std::fmt::Display) -> Markup {
     html! {
@@ -35,7 +35,7 @@ pub fn rail(f: &Browser) -> Markup {
     (ask())
     }
 }
-use crate::storage::Kind;
+use folio_files::storage::Kind;
 use maud::{Markup, html};
 pub fn file(kind: Kind) -> Markup {
     html! {svg class="artifact" width="120" height="110" viewBox="0 0 120 110" aria-hidden="true" {
@@ -116,12 +116,12 @@ impl BrowserView {
 
 pub struct Page<'a> {
     pub files: &'a Browser,
-    pub previews: &'a crate::previews::Previews,
+    pub previews: &'a folio_files::previews::Previews,
     pub ids: &'a [usize],
     pub page: usize,
     pub page_size: usize,
     pub busy: bool,
-    pub highlight: Option<crate::model::Feed>,
+    pub highlight: Option<folio_files::model::Feed>,
 }
 pub fn view(s: Page<'_>) -> BrowserView {
     let f = s.files;

@@ -1,8 +1,5 @@
 //! Inspect one Linux process. There are no editable properties or actions.
-use folio_plugin_sdk::{
-    protocol::{Reply, Request, Snapshot},
-    serve,
-};
+use folio_interaction::{Reply, Request, Snapshot, provider::serve};
 
 fn main() -> anyhow::Result<()> {
     let mut target = None;

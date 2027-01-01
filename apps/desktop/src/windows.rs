@@ -1,6 +1,7 @@
 //! Desktop content bindings. Shell IDs never encode an app, DOM node or Wayland ID.
 mod layout;
 mod native;
+pub mod store;
 use crate::App;
 pub use folio_shell::{Area, Drag, HANDLES, Rect, Target};
 use folio_shell::{Minimum, WindowId};

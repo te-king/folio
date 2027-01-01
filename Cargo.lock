@@ -1171,8 +1171,10 @@ dependencies = [
  "anyhow",
  "anyrender",
  "anyrender_vello",
+ "anyrender_vello_cpu",
  "blitz-dom",
  "blitz-html",
+ "blitz-paint",
  "blitz-shell",
  "blitz-traits",
  "clap",
@@ -1180,11 +1182,7 @@ dependencies = [
  "folio-files",
  "folio-html",
  "folio-interaction",
- "folio-layout",
- "folio-plugins",
- "folio-renderer",
  "folio-shell",
- "folio-ui",
  "folio-wayland",
  "fontique",
  "futures-util",
@@ -1222,10 +1220,8 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "folio-interaction",
- "folio-ui",
  "image",
  "jiff",
- "maud",
  "rustix",
  "tempfile",
 ]
@@ -1249,63 +1245,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "folio-layout"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "folio-shell",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "folio-plugin-sdk"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "folio-interaction",
- "serde_json",
-]
-
-[[package]]
-name = "folio-plugins"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "folio-interaction",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "folio-renderer"
-version = "0.2.0"
-dependencies = [
- "anyrender",
- "anyrender_vello_cpu",
- "blitz-dom",
- "blitz-html",
- "blitz-paint",
- "blitz-traits",
- "folio-ui",
- "kurbo",
- "maud",
- "peniko",
-]
-
-[[package]]
 name = "folio-shell"
 version = "0.2.0"
 dependencies = [
  "serde",
-]
-
-[[package]]
-name = "folio-ui"
-version = "0.2.0"
-dependencies = [
- "maud",
 ]
 
 [[package]]

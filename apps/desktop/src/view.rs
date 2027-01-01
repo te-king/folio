@@ -8,8 +8,8 @@ use crate::{
     windows::{Content, HANDLES, Rect},
 };
 
+use crate::widgets::{dark, icon, mark, tool};
 use folio_shell::{Frame, Layout, WindowId};
-use folio_ui::{dark, icon, mark, tool};
 use maud::{DOCTYPE, Markup, PreEscaped, html};
 
 /// The live host retains this description between updates. Exports serialize
@@ -36,7 +36,7 @@ pub struct Window {
 pub struct AppView {
     pub rail: Markup,
     pub query: Option<Markup>,
-    pub section: folio_files::ui::BrowserView,
+    pub section: crate::files::browser::BrowserView,
 }
 
 pub fn page(s: &Desktop) -> String {

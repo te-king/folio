@@ -11,11 +11,6 @@ base64 = "0.22"
 rustix = { version = "1", features = ["fs"] }
 image = { version = "0.25.9", default-features = false, features = ["png","jpeg"] }
 folio-interaction.workspace = true
-maud = { workspace = true, optional = true }
-folio-ui = { path = "../../crates/ui", optional = true }
-
-[features]
-ui = ["dep:maud", "dep:folio-ui"]
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -32,7 +32,7 @@ fn decode(bytes: &[u8]) -> Result<Snapshot> {
     for entry in &snapshot.windows {
         if let Key::Files(n) = entry.window {
             ensure!(
-                (1..=crate::MAX_FILES_WINDOWS).contains(&n),
+                (1..=super::MAX_FILES_WINDOWS).contains(&n),
                 "Invalid Files window number"
             );
         }

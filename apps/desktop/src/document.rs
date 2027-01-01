@@ -21,7 +21,7 @@ impl blitz_dom::Widget for Mark {
     ) -> anyrender::Scene {
         let mut scene = anyrender::Scene::new();
         let transform = kurbo::Affine::scale_non_uniform(w as f64 / 24., h as f64 / 24.);
-        let path = kurbo::BezPath::from_svg(folio_ui::BIRD).expect("static bird path");
+        let path = kurbo::BezPath::from_svg(crate::widgets::BIRD).expect("static bird path");
         scene.fill(
             peniko::Fill::NonZero,
             transform,

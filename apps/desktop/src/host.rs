@@ -13,6 +13,7 @@ use embedded::Session;
 use folio_wayland::{Changes, Update, WindowId};
 use input::{Intent, Trigger};
 
+use crate::document::{attach, parse, render};
 use crate::{
     App,
     state::{Desktop, Effect, actions::Action},
@@ -20,7 +21,6 @@ use crate::{
 };
 use anyhow::Result;
 use anyrender_vello::VelloWindowRenderer;
-use folio_renderer::{attach, parse, render};
 
 use blitz_dom::{BaseDocument, DocGuard, DocGuardMut, Document, NodeId};
 use blitz_html::HtmlDocument;

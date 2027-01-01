@@ -11,8 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use folio_plugins::Registrations;
-use folio_plugins::{Connection, Endpoint};
+pub use crate::plugins::Registrations;
+use crate::plugins::{Connection, Endpoint};
 pub struct Plugin {
     pid: u32,
     connection: Connection,

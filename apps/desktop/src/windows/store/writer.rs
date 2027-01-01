@@ -13,7 +13,8 @@ use std::{
 enum Signal {
     Changed,
     Stop,
-
+    /// Tests wait for the file this way.
+    #[cfg(test)]
     Flush(SyncSender<()>),
 }
 
@@ -43,7 +44,7 @@ impl Writer {
                     match signal {
                         Signal::Changed => {}
                         Signal::Stop => break,
-
+                        #[cfg(test)]
                         Signal::Flush(done) => {
                             let _ = done.send(());
                         }
@@ -64,6 +65,7 @@ impl Writer {
         let _ = self.signal.try_send(Signal::Changed);
     }
 
+    #[cfg(test)]
     pub fn flush(&self) -> Result<()> {
         let (tx, rx) = mpsc::sync_channel(0);
         self.signal.send(Signal::Flush(tx))?;

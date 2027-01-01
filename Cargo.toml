@@ -2,16 +2,11 @@
 resolver = "3"
 members = [
     "apps/desktop",
-    "apps/files",
     "crates/assistant",
+    "crates/files",
     "crates/html",
     "crates/interaction",
-    "crates/layout",
-    "crates/plugin-sdk",
-    "crates/plugins",
-    "crates/renderer",
     "crates/shell",
-    "crates/ui",
     "crates/wayland",
     "tools/eval",
 ]

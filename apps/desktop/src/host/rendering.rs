@@ -1,8 +1,8 @@
 //! Keep one DOM subtree per presented shell window. Only host-authored,
 //! single-root Maud fragments go through the incremental HTML parser.
 use super::{BaseDocument, Client, NodeId, attach, view};
+use crate::document::{append, attr, child, patch_children, place};
 use crate::{App, windows::Content};
-use folio_renderer::{append, attr, child, patch_children, place};
 fn patch_window(
     dom: &mut BaseDocument,
     node: NodeId,
