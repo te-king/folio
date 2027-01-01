@@ -1,10 +1,11 @@
 mod input;
 use super::{
-    Input, Mailbox, ManagedProcess, PressId, Request, Size, Update, WindowDrag, shm,
+    Input, Mailbox, ManagedProcess, PressId, Request, Size, Update, shm,
     tree::{Tree, belongs_to},
 };
 use super::{WindowId, popup::Popups};
 use anyhow::{Context, Result};
+use folio_shell::Drag;
 use smithay::{
     backend::input::{Axis, AxisSource, ButtonState, KeyState},
     delegate_compositor, delegate_data_device, delegate_output, delegate_seat, delegate_shm,
@@ -479,7 +480,7 @@ impl XdgShellHandler for Server {
         }
     }
     fn move_request(&mut self, top: ToplevelSurface, seat: WlSeat, serial: Serial) {
-        self.window_drag(top, seat, serial, WindowDrag::Move);
+        self.window_drag(top, seat, serial, Drag::Move);
     }
     fn resize_request(
         &mut self,
@@ -490,14 +491,14 @@ impl XdgShellHandler for Server {
     ) {
         use xdg_toplevel::ResizeEdge::*;
         let kind = match edges {
-            Top => WindowDrag::Top,
-            Bottom => WindowDrag::Bottom,
-            Left => WindowDrag::Left,
-            Right => WindowDrag::Right,
-            TopLeft => WindowDrag::TopLeft,
-            TopRight => WindowDrag::TopRight,
-            BottomLeft => WindowDrag::BottomLeft,
-            BottomRight => WindowDrag::BottomRight,
+            Top => Drag::Top,
+            Bottom => Drag::Bottom,
+            Left => Drag::Left,
+            Right => Drag::Right,
+            TopLeft => Drag::TopLeft,
+            TopRight => Drag::TopRight,
+            BottomLeft => Drag::BottomLeft,
+            BottomRight => Drag::BottomRight,
             _ => return,
         };
         self.window_drag(top, seat, serial, kind);

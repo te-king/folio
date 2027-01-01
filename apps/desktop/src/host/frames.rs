@@ -69,7 +69,7 @@ impl Client {
         &mut self,
         id: folio_wayland::WindowId,
         press: folio_wayland::PressId,
-        kind: folio_wayland::WindowDrag,
+        kind: Drag,
     ) -> bool {
         if self.state.windows.guest() == Some(id)
             && self.state.dialog.is_none()
@@ -79,18 +79,6 @@ impl Client {
             && let Some(session) = &mut self.session
             && let Some(p) = session.take_press(id, press)
         {
-            use folio_wayland::WindowDrag as D;
-            let kind = match kind {
-                D::Move => Drag::Move,
-                D::Top => Drag::Top,
-                D::Bottom => Drag::Bottom,
-                D::Left => Drag::Left,
-                D::Right => Drag::Right,
-                D::TopLeft => Drag::TopLeft,
-                D::TopRight => Drag::TopRight,
-                D::BottomLeft => Drag::BottomLeft,
-                D::BottomRight => Drag::BottomRight,
-            };
             return self.start_grab(&p, key, kind);
         }
         false

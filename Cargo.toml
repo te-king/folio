@@ -35,6 +35,8 @@ serde_json = "1"
 jiff = "1.1"
 html5ever = "0.40.1"
 folio-html = { path = "crates/html" }
+folio-interaction = { path = "crates/interaction" }
+folio-shell = { path = "crates/shell" }
 folio-ollama = { path = "crates/ollama" }
 maud = "0.27"
 tempfile = "3"

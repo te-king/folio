@@ -1,5 +1,5 @@
 //! Data a provider grants to one window. The wire format contains no HTML.
-use crate::{Request, text};
+use crate::{Range, Request, text, valid_name};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -110,13 +110,6 @@ pub struct Action {
     pub inputs: Vec<String>,
 }
 
-fn key(s: &str) -> bool {
-    (1..=24).contains(&s.len())
-        && s.as_bytes()[0].is_ascii_lowercase()
-        && s.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        && !matches!(s, "query" | "prefix" | "title")
-}
 fn valid_items(items: &[Item]) -> bool {
     let mut ids = HashSet::new();
     let mut labels = HashSet::new();
@@ -138,14 +131,8 @@ impl Kind {
     }
     pub fn accepts(&self, input: &Value) -> bool {
         match (self, input) {
-            (Self::Integer { min, max, step, .. }, Value::Integer(v)) => {
-                *min >= -1_000_000
-                    && *max <= 1_000_000
-                    && min < max
-                    && *step > 0
-                    && (min..=max).contains(&v)
-                    && (max - min) % step == 0
-                    && (v - min) % step == 0
+            (&Self::Integer { min, max, step, .. }, Value::Integer(v)) => {
+                Range { min, max, step }.accepts(*v)
             }
             (Self::Boolean { .. }, Value::Boolean(_)) => true,
             (Self::Text { max_length, .. }, Value::Text(v)) => {
@@ -245,7 +232,10 @@ impl Snapshot {
             .chain(self.actions.iter().map(|a| (&a.name, &a.label)))
         {
             ensure!(
-                key(name) && names.insert(name) && text(label, 40) && labels.insert(label.trim()),
+                valid_name(name)
+                    && names.insert(name)
+                    && text(label, 40)
+                    && labels.insert(label.trim()),
                 "Invalid or duplicate binding or label"
             );
         }

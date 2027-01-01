@@ -1,7 +1,8 @@
 //! Only provider keys enter model-facing HTML. The host keeps values, labels,
 //! row IDs and review tokens out of the source definition.
-use super::{Block, Instructions, Number, bindings};
+use super::{Block, Instructions, Number};
 use anyhow::{Result, ensure};
+use folio_interaction::valid_name;
 use std::collections::HashSet;
 
 pub enum Grant {
@@ -31,7 +32,7 @@ impl Grant {
         let mut names = HashSet::new();
         ensure!(
             grants.len() <= 16
-                && grants.iter().all(|g| bindings::valid_name(g.name())
+                && grants.iter().all(|g| valid_name(g.name())
                     && names.insert(g.name())
                     && !matches!(g,Self::Number(n) if !n.valid())),
             "Invalid controls"

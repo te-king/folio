@@ -109,7 +109,7 @@ Clicks over a guest reach Smithay only when Blitz hits the actual native surface
 
 ## Optional native interactions
 
-`crates/interaction` defines a versioned request/reply protocol. `crates/plugins` runs a bounded worker per channel. `crates/wayland` transfers an optional file descriptor when spawning a client, reports its PID and handles Wayland independently of the interaction protocol. The host can alternatively start an adapter executable connected over stdin and stdout. A launch has at most one provider. Only the first native window receives its grant.
+`crates/interaction` defines a versioned request/reply protocol. `crates/plugins` runs a bounded worker per channel. `crates/wayland` transfers an optional file descriptor when spawning a client, reports its PID and handles Wayland independently of the interaction protocol. It reports client move and resize requests with the shell's `Drag` type. The host can alternatively start an adapter executable connected over stdin and stdout. A launch has at most one provider. Only the first native window receives its grant.
 
 `apps/desktop/src/state/interaction.rs` binds the provider to that window. Its snapshot supplies data for validated `data-bind` fields. Model review and app review are separate. Inspection and preparation are cancellable. Late responses are ignored. Once the user confirms, the host waits for readback or reports an uncertain outcome. The app must revalidate its private target identity and values before writing. Undo uses the same path with the prior values.
 
@@ -120,7 +120,7 @@ A snapshot grants typed properties. It can also grant read-only or selectable co
 ## Service boundaries
 
 - `folio-layout` owns the versioned file types, validation, atomic storage and coalescing writer. The desktop maps live windows and launch arguments to durable keys and reconciles late arrivals.
-- `folio-interaction` defines the wire contract. `folio-plugins` manages registration, sockets, worker deadlines and sidecar processes. An optional sidecar that cannot start leaves the client available. An explicit startup inspection still reports a failure.
+- `folio-interaction` defines the wire contract and the name and integer range rules that `folio-html` also applies to generated panels. Files uses its unsafe character rule for displayed names. `folio-plugins` manages registration, sockets, worker deadlines and sidecar processes. An optional sidecar that cannot start leaves the client available. An explicit startup inspection still reports a failure.
 - `folio-assistant` accepts a provider and a prepared request. Its single worker retains only the latest waiting request. Cancellation drops queued work and suppresses stale responses. In-flight blocking Ollama calls can run until their existing timeout. The desktop also checks the owner and request ID on delivery.
 
 Run `sh scripts/check-boundaries.sh` to verify the non-graphical dependency boundaries.

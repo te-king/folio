@@ -1236,6 +1236,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "folio-app",
+ "folio-interaction",
  "folio-ui",
  "image",
  "jiff",
@@ -1248,6 +1249,7 @@ name = "folio-html"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "folio-interaction",
  "html5ever",
 ]
 
@@ -1365,6 +1367,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "command-fds",
+ "folio-shell",
  "smithay",
 ]
 
