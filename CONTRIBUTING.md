@@ -30,9 +30,9 @@ These exercise multiple independent programs, two windows from one process, anim
 
 With Weston 14, `cargo test --locked -p folio-wayland --test weston_menu -- --ignored` also selects **Open Terminal** in the real popup and waits for the new toplevel. Use `cargo test --locked -p folio-desktop --lib weston_title_bar -- --ignored` to check drag transfer from a client-side header. Both checks depend on that version’s decoration or menu layout.
 
-The loopback test starts a temporary HTTP listener. It needs no installed model. The render checks write to `target/render-check`. Use `FOLIO_BIN=target/release/folio` for a release binary and `FOLIO_OUT` to change the output directory. Keep previews based on demo data.
+The loopback test starts a temporary HTTP listener. It needs no installed model. The render checks write to `target/render-check`. Use `FOLIO_BIN=target/release/folio` for a release binary and `FOLIO_OUT` to change the output directory. Make previews with `--root examples/launch` so they show no personal files.
 
-- Keep Calendar and Files domain logic independent of the window and rendering stack.
+- Keep Files domain logic independent of the window and rendering stack.
 - Put shared visual rules in `apps/desktop/ui/desktop.css`. Test a single window, paired windows, `--cascade`, the saved `examples/side-by-side.json` layout and a 390 × 844 viewport. Use `--no-layout` for isolated live tests, or point `--layout` at a temporary copy to test saving.
 - Keep trusted raw HTML confined to built-in markup and CSS. Use escaped interpolation for labels, paths, user data and model text.
 - For a new model feature, update the typed contract, guide, tests and examples together. Test a rejected fragment and a successful interaction.

@@ -4,20 +4,20 @@ A model sends a complete HTML fragment for the active app. The desktop owns the 
 
 ## Add, change and remove
 
-Start with a Calendar panel.
+Start with a Files panel.
 
 ```html
-<aside aria-label="Focus time" data-highlight="gaps">
-  <output data-count="gaps">Open blocks</output>
-  <ol data-feed="gaps" data-limit="3"></ol>
+<aside aria-label="Images" data-highlight="images">
+  <output data-count="images">Images</output>
+  <ol data-feed="images" data-limit="3"></ol>
 </aside>
 ```
 
 For a follow-up such as “Keep the highlights and hide the list”, return the replacement.
 
 ```html
-<aside aria-label="Focus time" data-highlight="gaps">
-  <output data-count="gaps">Open blocks</output>
+<aside aria-label="Images" data-highlight="images">
+  <output data-count="images">Images</output>
 </aside>
 ```
 
@@ -32,12 +32,11 @@ The maximum size is 4,096 UTF-8 bytes. An aside needs a nonempty accessible name
 | `<p>Short note</p>` | Plain description, up to 160 characters |
 | `<output data-count="entries">Items</output>` | Full count for a collection and a short caption |
 | `<ol data-feed="entries" data-limit="3"></ol>` | Up to 1–10 app-supplied rows with host-owned targets |
-| `<form data-action="filter">…</form>` | Search both apps using a query field |
-| `<form data-action="draft">…</form>` | Calendar only. Prepare an event for review |
+| `<form data-action="filter">…</form>` | Files only. Filter the listing by name |
 
-Calendar exposes `gaps` for available two-hour blocks and `events` for matching events in the current view. Files exposes `entries`, `folders`, `images` and `largest` under the current filter. The optional `data-highlight` attribute on the aside accepts `gaps` for Calendar and `images` or `folders` for Files.
+Files exposes `entries`, `folders`, `images` and `largest` under the current filter. The optional `data-highlight` attribute on the aside accepts `images` or `folders`.
 
-A form contains exactly one input followed by one button. A filter input has `name="query"` and a nonempty placeholder. A draft has `name="title"`, a placeholder and `required`. Button text is required. The only optional button attribute is `type="submit"`. The host owns each input value, identified by window and field name.
+A form contains exactly one input followed by one button. A filter input has `name="query"` and a nonempty placeholder. Button text is required. The only optional button attribute is `type="submit"`. The host owns each input value, identified by window and field name.
 
 ```html
 <aside aria-label="Find a file">
@@ -69,7 +68,7 @@ Calculations accept integer literals, earlier numeric fields, granted collection
 
 ## Number photos
 
-[The Files example](../examples/rename.html) uses a rename form with a prefix and a reference to a positive starting number. It previews the first ten filtered images in one folder. Toggle a photo to exclude it from numbering. Review checks names against the current listing. The only available apply operation changes display names in the current demo browser. Undo is available until the listing changes. The demo keeps the original paths as asset keys. A disk root offers a read-only plan and rejects apply even if invoked directly.
+[The Files example](../examples/rename.html) uses a rename form with a prefix and a reference to a positive starting number. It previews the first ten filtered images in one folder. Toggle a photo to exclude it from numbering. Review checks names against the current listing. Files is read-only, so this is a preview with no apply step.
 
 ## Presentation
 
@@ -77,10 +76,10 @@ The host supplies the target and placement independently of the fragment.
 
 | Launch | Target |
 | --- | --- |
-| A built-in with the default inline placement | The selected Calendar or Files window |
-| An explicit built-in plus --panel-placement popup or window | Same grants, shown over the window or detached |
-| --embed without --app and a popup or window panel | The first embedded client with local controls only |
-| folio --panel FILE --panel-placement window without --app or --embed | A standalone local tool with workspace persistence disabled |
+| Files with the default inline placement | The Files window |
+| --files plus --panel-placement popup or window | Same grants, shown over the window or detached |
+| --embed without --files and a popup or window panel | The first embedded client with local controls only |
+| folio --panel FILE --panel-placement window without --files or --embed | A standalone local tool with workspace persistence disabled |
 
 Choose a corner with --anchor top-left, top-right, bottom-left or bottom-right. Top right is the default. In a running session, invoke Ask Folio on the desired client. The local profile supports plain and conditional paragraphs, labeled numeric fields and calculated outputs. [Print estimate](../examples/print.html) works over an unmodified Wayland client. Its values are supplied directly in the panel.
 

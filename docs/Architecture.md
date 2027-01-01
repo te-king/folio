@@ -2,13 +2,13 @@
 
 ## Rendering
 
-`apps/desktop` hosts one Blitz document. The live desktop and static export share a `view::Scene` with frame bounds, stacking order, window content and three shell regions for the dock, modal and notice. The registered view adapters supply toolbars, rails and sections. Calendar and Files own their templates behind optional `ui` features. Shared Maud controls and icons live in `folio-ui`. The desktop still composes window frames, the dock and overlays. All screen sizes share `ui/desktop.css`.
+`apps/desktop` hosts one Blitz document. The live desktop and static export share a `view::Scene` with frame bounds, stacking order, window content and three shell regions for the dock, modal and notice. The registered view adapters supply toolbars, rails and sections. Files owns its templates behind an optional `ui` feature. Shared Maud controls and icons live in `folio-ui`. The desktop still composes window frames, the dock and overlays. All screen sizes share `ui/desktop.css`.
 
-`host/rendering.rs` matches visible windows by shell `WindowId`. It removes departed windows before inserting or reordering the remaining frames. Each continuously visible app window keeps its `folio-window` and `folio-surface` nodes. Activation and placement change attributes in place. Changing a header, sidebar, search label, app section or assistant panel leaves the other parts mounted. A changed Calendar grid is rendered as a unit. Drag motion updates one frame directly and records its bounds in the retained scene.
+`host/rendering.rs` matches visible windows by shell `WindowId`. It removes departed windows before inserting or reordering the remaining frames. Each continuously visible app window keeps its `folio-window` and `folio-surface` nodes. Activation and placement change attributes in place. Changing a header, sidebar, search label, app section or assistant panel leaves the other parts mounted. Drag motion updates one frame directly and records its bounds in the retained scene.
 
 The host compares the resolved blocks of a panel and moves or replaces individual children. Each previous occurrence can be claimed once, even when multiple expressions yield identical results. An unchanged form keeps the same Blitz editor and selection across feed updates and block reordering. An input event updates both the app draft and the retained form value. If the form itself changes, the new control receives the saved draft under the same-field rule. A window that leaves the presentation loses its DOM nodes, so scroll position and text selection are local to a continuous mount.
 
-Before rendering, `Desktop::prepare_previews` collects completed thumbnail jobs and requests the visible Files page and any image open in Quick Look. Live disk browsing uses the bounded worker queue. Demo data and exports resolve images synchronously. The view shares cached image data across scenes. File rows carry snapshot and entry IDs, so a thumbnail or highlight can update an individual row while the scroll container stays in place. A different listing or page starts at the top.
+Before rendering, `Desktop::prepare_previews` collects completed thumbnail jobs and requests the visible Files page and any image open in Quick Look. Live browsing uses the bounded worker queue. Exports resolve images synchronously. The view shares cached image data across scenes. File rows carry snapshot and entry IDs, so a thumbnail or highlight can update an individual row while the scroll container stays in place. A different listing or page starts at the top.
 
 Blitz uses Stylo for styles and Taffy for layout. The interactive client uses blitz-shell, winit, AccessKit and AnyRender's GPU Vello renderer. The snapshot command resolves the same document and sends the same paint operations to Vello CPU. It uses an explicit viewport and needs no outer display server. Fonts and rasterization can vary between machines.
 
@@ -19,14 +19,14 @@ The HTML export contains the complete stylesheet, inline SVG and data images. Th
 ## Native integration
 
 - `folio-window` contains a client-specific header and sidebar on a common translucent frame. CSS sets the insets, proportions, active state and narrow layout.
-- `folio-surface` hosts either first-party HTML or a native Wayland widget. CSS flex sizing determines the free space after adding an inline panel.
+- `folio-surface` hosts either built-in HTML or a native Wayland widget. CSS flex sizing determines the free space after adding an inline panel.
 - `folio-mark` is a real Blitz custom widget. The host substitutes an AnyRender scene for its SVG fallback using `set_custom_widget`. CSS determines the widget bounds. The dock remains a standard button with an accessible label.
 
 ## Window management
 
 `crates/shell` owns window lifetime, active selection, keyboard destination, stacking, visibility and frame geometry. Its only direct dependency is Serde for geometry values. The shell can run with no display, filesystem access, app model or client protocol. CI checks its dependency tree.
 
-Each shell `WindowId` is unique for the lifetime of its workspace. Closing and reopening an app creates a new ID. Desktop `WindowBindings` in `apps/desktop/src/windows.rs` maps those IDs to built-in content or Wayland surfaces and supplies each window's minimum size. Built-in descriptors live in each app’s application module. The desktop registry pairs each descriptor with a capability profile and typed command decoder. AppId names the application and InstanceId adds a reusable slot. Calendar has one slot and Files has eight. Disk completions additionally carry an incarnation so a reopened slot ignores earlier reads. Native IDs pair a launch index with a monotonically increasing toplevel number on that connection. Neither ID is a disk identity.
+Each shell `WindowId` is unique for the lifetime of its workspace. Closing and reopening an app creates a new ID. Desktop `WindowBindings` in `apps/desktop/src/windows.rs` maps those IDs to built-in content or Wayland surfaces and supplies each window's minimum size. Built-in descriptors live in each app’s application module. The desktop registry pairs each descriptor with a capability profile and typed command decoder. AppId names the application and InstanceId adds a reusable slot. Files has eight slots. Disk completions additionally carry an incarnation so a reopened slot ignores earlier reads. Native IDs pair a launch index with a monotonically increasing toplevel number on that connection. Neither ID is a disk identity.
 
 The trusted template creates one `<folio-surface id="wayland-0-0" tabindex="0" role="application">` per native window, with a distinct ID for each. The assistant HTML contract rejects shell elements. The CLI supplies programs and argument lists. Nothing in the DOM grants process or socket access.
 
@@ -83,7 +83,7 @@ This is a nested compositor. Shared-memory copies, default XKB input and clippin
 
 ## State and trust
 
-The calendar library owns civil dates, event IDs, availability and conflict checks. Hidden events still block time. The files library owns listing snapshots, navigation, bounded feeds and preview workers. Disk paths are relative to a directory descriptor and resolved with Linux openat2 beneath the root, excluding symlinks and other mounts. Text and image previews have byte limits. A failed directory load leaves the old listing in place. File commands carry a snapshot ID so an old click cannot address a different listing.
+`clock.rs` formats local time and wakes the host on each minute. The files library owns listing snapshots, navigation, bounded feeds and preview workers. Disk paths are relative to a directory descriptor and resolved with Linux openat2 beneath the root, excluding symlinks and other mounts. Text and image previews have byte limits. A failed directory load leaves the old listing in place. File commands carry a snapshot ID so an old click cannot address a different listing.
 
 The desktop maps trusted controls to commands, reads text from the Blitz editor and drives the app libraries. Each target has one replaceable assistant panel. Drafts live with the target's panel and survive same-field edits. A generation is scoped to its requesting app and revision. Cancelled or superseded responses cannot replace the user's current panel. Cancelling an in-flight HTTP request discards the response when it arrives.
 
@@ -95,7 +95,7 @@ See [the panel contract](HTML.md) and [evaluation](Evaluation.md).
 
 The shell allocates a new window ID on every open. The desktop maps that ID to a native client, built-in slot or generated tool. Files supports eight slots including the primary launch target. Each slot has its own location, history, filter, page, selection, previews and worker queues. Reopening a slot creates a new incarnation. Saved layouts remember slots and geometry and omit paths, drafts and panel content.
 
-The desktop decodes trusted controls into typed actions at the input boundary. Calendar handles event operations and Files handles browsing. Both app crates are independent of HTML and the model transport. The host selects a capability profile for each target and validates generated fragments against its collection and form grants. The same profile supplies model instructions. A generated fragment cannot supply a window ID or a desktop command.
+The desktop decodes trusted controls into typed actions at the input boundary. Files handles browsing and is independent of HTML and the model transport. The host selects a capability profile for each target and validates generated fragments against its collection and form grants. The same profile supplies model instructions. A generated fragment cannot supply a window ID or a desktop command.
 
 Panel values belong to their owner. A single shell modal owns the current review, with one outstanding request identified by owner and request number. Cancellation invalidates that request. Disk completions must match the controller incarnation and the browser's current read serial. Thumbnail notifications only wake the presenter, which drains each controller's own cache.
 
@@ -125,14 +125,3 @@ A snapshot grants typed properties. It can also grant read-only or selectable co
 - `folio-assistant` accepts a provider and a prepared request. Its single worker retains only the latest waiting request. Cancellation drops queued work and suppresses stale responses. In-flight blocking Ollama calls can run until their existing timeout. The desktop also checks the owner and request ID on delivery.
 
 Run `sh scripts/check-boundaries.sh` to verify the non-graphical dependency boundaries.
-
-## Registered session apps
-
-[Notes](../apps/notes/src/lib.rs) shows how to add a single-window app that owns its state. These are trusted Rust components compiled with Folio. External integrations use the separate [provider protocol](Interactions.md).
-
-1. Give the app a unique `folio_app::Descriptor` with one slot. Use lowercase ASCII letters and underscores. Reserve `calendar`, `files`, `both`, `guest` and `local` for the desktop.
-2. Implement `folio_ui::SessionApp`. Return trusted Maud markup with a toolbar, rail and one root section. Use escaped interpolation for user content. The host supplies window controls, placement and the dock.
-3. Send commands as `app:NAME` from trusted controls. Return an editor request to open the shared modal. Validate the submitted value and the referenced record before committing. The desktop scopes submission to the owning window and handles cancellation.
-4. Add a workspace member, a desktop dependency and a `session` entry in [applications.rs](../apps/desktop/src/applications.rs). The registry handles CLI resolution, view selection and local-only assistant capabilities. Launch with `--app NAME`.
-
-Session apps keep their model when the window closes. They do not persist content or geometry and have no automatic workspace profile. The existing Calendar and Files adapters retain specialized models, multi-window Files behavior, panel feeds, and layout migration.

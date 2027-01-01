@@ -1,10 +1,10 @@
 # HTML model evaluation
 
-`folio-html-v1` keeps the eight conversations and 15 prompts from the earlier study. Seven turns are follow-ups. They cover largest files, image highlighting, search, free time, agenda, event drafts and two unsupported actions.
+`folio-html-v2` has the Files conversations from the earlier study. They cover largest files, image highlighting, search and an unsupported action. Results from `folio-html-v1`, which also covered Calendar, are not comparable.
 
 ```sh
 cargo run --locked -p folio-eval -- list
-cargo run --locked -p folio-eval -- capabilities calendar
+cargo run --locked -p folio-eval -- capabilities files
 cargo run --locked -p folio-eval -- replay tools/eval/reference.json
 cargo run --locked -p folio-eval -- run --ollama MODEL_NAME --json target/html-run.json
 cargo run --locked -p folio-eval -- replay target/html-run.json

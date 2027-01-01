@@ -1,8 +1,8 @@
 # Folio
 
-A Rust desktop experiment for Linux. Calendar, Files, the floating dock and Ask Folio share one HTML document and a responsive stylesheet. [Blitz](https://github.com/DioxusLabs/blitz) handles HTML, CSS, input and layout. Vello paints the native window and headless snapshots.
+A Rust desktop for running native Linux apps in one window. Wayland programs, a Files browser, the floating dock and Ask Folio share one HTML document and a responsive stylesheet. [Blitz](https://github.com/DioxusLabs/blitz) handles HTML, CSS, input and layout. Vello paints the native window and headless snapshots.
 
-![Calendar in front of Files with the floating dock below](previews/floating.png)
+![Weston Terminal in front of Files with the floating dock below](previews/floating.png)
 
 ## Try it
 
@@ -11,47 +11,40 @@ The workspace pins Rust 1.96.0. On Linux, install a native build toolchain, pkg-
 ```sh
 cargo run --locked -p folio-desktop
 cargo run --locked -p folio-desktop -- --cascade
-cargo run --locked -p folio-desktop -- --app calendar --panel examples/focus.html
-cargo run --locked -p folio-desktop -- --app files --root "$HOME/Documents"
+cargo run --locked -p folio-desktop -- --root "$HOME/Documents"
+cargo run --locked -p folio-desktop -- --embed weston-terminal
 ```
 
-The first launch starts [tiled](previews/desktop.png). Drag a title or a blank part of a header to move a window. Drag an edge or corner to resize. The first drag detaches the windows at their current positions. Start with `--cascade` for a fresh overlapping arrangement.
+Without `--embed`, Folio opens Files on your home folder. Windows start [tiled](previews/desktop.png). Drag a title or a blank part of a header to move a window. Drag an edge or corner to resize. The first drag detaches the windows at their current positions. Start with `--cascade` for a fresh overlapping arrangement.
 
 - Click a window or its dock icon to bring it forward. Each window remembers its maximized state across switches. Restoring it brings back its previous placement.
 - Drag to the left or right edge for a half, a corner for a quarter, or the top to maximize. Release when the outline appears. Hold **Shift** to bypass snapping. Drag away to restore the previous size.
 - Press **Escape** during a drag to undo it. **Tile windows** in the dock resets the arrangement.
-- At 720 logical pixels wide or less, only the active window is shown. Widening the desktop restores the floating arrangement. Two snapped built-ins fit side by side from 1112 pixels.
+- At 720 logical pixels wide or less, only the active window is shown. Widening the desktop restores the floating arrangement. Two snapped Files windows fit side by side from 1112 pixels.
 
-In Calendar, pick **Focus time**, choose an open block and review it before saving. In Files, use **+** to open another independent Files window. Use **Ask Folio** to try **Quick search**, **Images**, **Largest files** or **Number photos**. **Ticket forecast** demonstrates live local calculations. Dismiss a panel with its × button. Calendar changes last for the session. Files defaults to sample content and browses an explicit root read-only. The demo date defaults to 13 May 2026 and accepts `--date YYYY-MM-DD`.
+In Files, use **+** to open another independent window. Use **Ask Folio** to try **Quick search**, **Images**, **Largest files** or **Number photos**. **Ticket forecast** demonstrates live local calculations. Dismiss a panel with its × button. Files is read-only and hides dotfiles. Use `--root` to start from another folder. [examples/launch](examples/launch) holds sample files for trying it out.
 
-| Calendar | Files |
+| Files | Image suggestions |
 | --- | --- |
-| ![Calendar](previews/calendar.png) | ![Files](previews/files.png) |
-| ![Calendar with focus suggestions](previews/focus.png) | ![Files with image suggestions](previews/files-images.png) |
+| ![Files](previews/files.png) | ![Files with image suggestions](previews/files-images.png) |
 
-See the narrow [Calendar](previews/narrow.png) and [Files](previews/files-narrow.png) previews.
-
-## Try a registered session app
-
-Run `cargo run --locked -p folio-desktop -- --app notes` to open [Notes](apps/notes/src/lib.rs). Select **Write your first note**, enter text and press Enter. Select a saved note to edit it. The Notes dock entry reopens the same session after closing the window. Quitting Folio discards all notes. The default desktop still starts with Calendar and Files.
-
-See [application registration](docs/Architecture.md#registered-session-apps) for trusted built-ins and [provider packaging](docs/Interactions.md#package-a-provider) for external plugins.
+See the [narrow layout](previews/files-narrow.png).
 
 ## Try generated controls
 
 These examples run locally with the same validator, renderer and actions used for model proposals. They work offline without Ollama.
 
 ~~~sh
-target/debug/folio --app files --panel examples/rename.html --panel-placement popup
+target/debug/folio --root examples/launch --panel examples/rename.html --panel-placement popup
 target/debug/folio --panel examples/tickets.html --panel-placement window --size 800x620
-target/debug/folio --panel examples/print.html --panel-placement popup --anchor bottom-right --embed weston-image apps/files/assets/Hills.jpg
+target/debug/folio --panel examples/print.html --panel-placement popup --anchor bottom-right --embed weston-image examples/launch/Hills.jpg
 ~~~
 
-| [Review demo photo names](previews/rename-popup.png) | [Estimate print costs over a Wayland client](previews/print-popup.png) |
+| [Preview photo names](previews/rename-popup.png) | [Estimate print costs over a Wayland client](previews/print-popup.png) |
 | --- | --- |
 | ![Files with a rename preview](previews/rename-popup.png) | ![Weston Image and a local calculator](previews/print-popup.png) |
 
-In Files, change the prefix, increment the starting number or toggle a row to exclude it. Review the full list before applying to the demo. Undo restores the demo names. Disk folders stay read-only.
+In Files, change the prefix, increment the starting number or toggle a row to exclude it. This is a preview. Folio cannot rename files yet.
 
 Use the panel heading to float it over the content, change corners, detach it into a separate window or close it. A detached tool has its own dock icon and window controls. The split icon returns it to its owner. Press Escape while the popup has focus to dismiss it.
 
@@ -82,13 +75,11 @@ See [dependencies, protocol and examples](docs/Interactions.md). Omit `--inspect
 
 ## Switch windows and keep your layout
 
-![The window switcher above a snapped Calendar and Files](previews/switcher.png)
-
 Hold **Alt** and press **Tab** to cycle through open windows in most-recently-used order. Add **Shift** to reverse. Release **Alt** to switch, or press **Escape** to cancel. If the host desktop takes Alt+Tab, use **Ctrl+Backquote** and release **Ctrl**. Minimized windows stay in the list. Ask Folio temporarily takes keyboard input. Cancel to return to the previous window, including a native client.
 
-Live sessions automatically save window placement under `$XDG_STATE_HOME/folio` (normally `~/.local/state/folio`). The desktop, individual apps and embedded sessions use separate profiles. Use `--no-layout` to bypass loading and saving, or `--layout FILE` to keep a named workspace. Session-only apps such as Notes treat named workspaces as read-only. The tile button clears manual positions in the current layout.
+Live sessions automatically save window placement under `$XDG_STATE_HOME/folio` (normally `~/.local/state/folio`). Files on its own, embedded sessions, and embedded sessions with Files use separate profiles. Use `--no-layout` to bypass loading and saving, or `--layout FILE` to keep a named workspace. The tile button clears manual positions in the current layout.
 
-Folio remembers sizes, snap regions, stacking, focus, minimization and maximization. A built-in you close stays closed on the next default launch. Use its dock icon or `--app` to reopen it. To restore native windows, launch their programs again with `--embed`. Layout files never start programs.
+Folio remembers sizes, snap regions, stacking, focus, minimization and maximization. If you close Files it stays closed on the next default launch. Use its dock icon or `--files` to reopen it. To restore native windows, launch their programs again with `--embed`. Layout files never start programs.
 
 Native windows that open later keep their saved places across restarts. Switching to another window while waiting keeps your newer focus choice. **Tile windows** and a fresh `--cascade` clear pending placements.
 
@@ -109,17 +100,17 @@ target/debug/folio --layout my-workspace.json
 
 ## Run Wayland apps together
 
-Each native window lives in its own `<folio-surface>` and shares the dock with Calendar and Files. Install the `weston` package for these examples. Smithay supplies the display, so you can leave Weston itself stopped.
+Each native window lives in its own `<folio-surface>` and shares the dock with Files. Install the `weston` package for these examples. Smithay supplies the display, so you can leave Weston itself stopped.
 
 ```sh
-cargo run --locked -p folio-desktop -- --embed weston-image apps/files/assets/Hills.jpg --embed weston-terminal
-cargo run --locked -p folio-desktop -- --cascade --app files --embed weston-image apps/files/assets/Hills.jpg
-cargo run --locked -p folio-desktop -- --embed weston-image apps/files/assets/Hills.jpg apps/files/assets/Coast.jpg
+cargo run --locked -p folio-desktop -- --embed weston-image examples/launch/Hills.jpg --embed weston-terminal
+cargo run --locked -p folio-desktop -- --cascade --files --embed weston-image examples/launch/Hills.jpg
+cargo run --locked -p folio-desktop -- --embed weston-image examples/launch/Hills.jpg examples/launch/Coast.jpg
 ```
 
-![Weston Image and Weston Terminal running together with the terminal context menu open](previews/windows.png)
+![Weston Image and Weston Terminal running together](previews/windows.png)
 
-Put all Folio options first. Each `--embed` starts a separate program and owns its arguments up to the next `--embed`. The launcher passes arguments directly without a shell. Use `--app calendar`, `--app files` or `--app both` to include built-in windows. An app can open more windows on its existing connection.
+Put all Folio options first. Each `--embed` starts a separate program and owns its arguments up to the next `--embed`. The launcher passes arguments directly without a shell. Use `--files` to open Files alongside them. When the last program exits, the desktop stays empty until you open something from the dock. An app can open more windows on its existing connection.
 
 - Click a window to type there. Right-click in Weston Terminal to try its menu. Escape, an outside click or switching windows dismisses a grabbed menu.
 - Use the title bar to minimize, maximize, restore or request close. In tiled mode, select an app in the dock to show it alone. The tile button restores the open windows and clears their manual placements. Up to four tiles fit on a page. Floating windows share a single stack.
@@ -129,33 +120,36 @@ Put all Folio options first. Each `--embed` starts a separate program and owns i
 
 ## Change an interface with HTML
 
-Edit [examples/focus.html](examples/focus.html) and rerun the command above. For example, reduce the limit to show only two suggestions.
+Edit [examples/images.html](examples/images.html) and rerun Folio with it. For example, reduce the limit to show only two suggestions.
+
+```sh
+target/debug/folio --root examples/launch --panel examples/images.html
+```
 
 ```html
-<aside aria-label="Focus time" data-highlight="gaps">
-  <output data-count="gaps">Open blocks</output>
-  <ol data-feed="gaps" data-limit="2"></ol>
+<aside aria-label="Images" data-highlight="images">
+  <output data-count="images">Images</output>
+  <ol data-feed="images" data-limit="2"></ol>
 </aside>
 ```
 
-With an installed local Ollama model, add `--model MODEL_NAME`. Ask Folio proposes a complete HTML fragment. The host validates the proposed elements and attributes, shows the source for review and applies it only after confirmation. The prompt, app instructions and previous panel definition go to loopback. File contents, calendar entries and live input values stay in the host. Data typed into a prompt is part of the prompt.
+With an installed local Ollama model, add `--model MODEL_NAME`. Ask Folio proposes a complete HTML fragment. The host validates the proposed elements and attributes, shows the source for review and applies it only after confirmation. The prompt, app instructions and previous panel definition go to loopback. File names, file contents and live input values stay in the host. Data typed into a prompt is part of the prompt.
 
 ## Export or test
 
 ```sh
 cargo build --locked --workspace
-target/debug/folio --html desktop.html --snapshot desktop.png
-target/debug/folio-calendar --size 390x844 --panel examples/focus.html --snapshot phone.png
-target/debug/folio-files --panel examples/search.html --html search.html
+target/debug/folio --root examples/launch --html desktop.html --snapshot desktop.png
+target/debug/folio --root examples/launch --size 390x844 --panel examples/search.html --snapshot phone.png
 target/debug/folio-eval replay tools/eval/reference.json
 ./scripts/check-render.sh
 ```
 
-HTML exports are static, self-contained documents. Use the native binary for actions. Inspect exports before sharing them, especially when using `--root`. They include visible file names and previews. `folio-preview` also opens the paired view.
+HTML exports are static, self-contained documents. Use the native binary for actions. Inspect exports before sharing them. They include visible file names and image previews, and show your home folder unless you pass `--root`.
 
 ## Current boundary
 
-Folio runs inside one native window. Its nested compositor supports xdg-shell windows, subsurfaces and popups using shared-memory buffers. Menus stay inside their parent work area. Some toolkits draw their own title bars inside the Folio frame. GPU-only buffers, clipboard sharing, IME integration and a standalone desktop session remain future work. The status indicators and clock are illustrative.
+Folio runs inside one native window. Its nested compositor supports xdg-shell windows, subsurfaces and popups using shared-memory buffers. Menus stay inside their parent work area. Some toolkits draw their own title bars inside the Folio frame. GPU-only buffers, clipboard sharing, IME integration and a standalone desktop session remain future work.
 
 The earlier FIS implementation and measurements are preserved in [the pre-pivot revision](https://github.com/te-king/folio/tree/215ecc2). This workspace uses HTML throughout.
 

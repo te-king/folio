@@ -12,13 +12,13 @@ The [overlapping desktop](../previews/floating.png) keeps both titles visible at
 
 ## Floating dock
 
-[Calendar and floating dock](../previews/calendar.png) is the single-client baseline. The [two-client study](../previews/desktop.png) shows both apps and one active marker. Center one pale frosted capsule near the bottom edge with wallpaper visible on all sides. Use dark icons and two subtle dividers to separate these groups.
+[Files and the floating dock](../previews/files.png) is the single-window baseline. [Two windows](../previews/desktop.png) show one active marker. Center one pale frosted capsule near the bottom edge with wallpaper visible on all sides. Use dark icons and two subtle dividers to separate these groups.
 
 | Position | Contents |
 | --- | --- |
 | Left | Coral bird, Ask Folio and a chevron in one control |
 | Middle | Running apps with a coral dot under the active app |
-| Right | Wi-Fi, volume, battery and clock |
+| Right | Clock. Add Wi-Fi, volume and battery once they show real state |
 
 Proposed interaction — selecting Ask Folio opens one panel above the button with a focused prompt, app launcher and system menu. Keep app launching and system actions usable when the model is offline.
 
@@ -28,15 +28,13 @@ Proposed measurements are in logical pixels. They are starting values for a prot
 
 - Draw the client-side title bar and sidebar on one continuous glass surface. Omit the title bar’s bottom border, shadow and tint change. Use a 48 high title bar and a 16 outer corner radius. Reserve a clear drag region, even when the app adds controls.
 - Inset the white panel 12 from the right and bottom, with the same gap below the header and between the sidebar and panel. Round all four inner corners to 10. Use a quiet shadow to separate the panel from its frame.
-- Use white labels and icons across the header and sidebar, including the window controls. Keep dark text on the white calendar grid. In the prototype, adjust the tint behind white controls to maintain contrast as the wallpaper changes. Test normal text at 4.5 to 1 contrast or better and use an opaque fallback when transparency is reduced.
-- Use the title bar for app navigation and frequent actions. Keep minimize, maximize and close in stable positions. At narrow widths collapse secondary actions into a menu before hiding the sidebar. Keep Today in one place.
+- Use white labels and icons across the header and sidebar, including the window controls. Keep dark text on the white work surface. In the prototype, adjust the tint behind white controls to maintain contrast as the wallpaper changes. Test normal text at 4.5 to 1 contrast or better and use an opaque fallback when transparency is reduced.
+- Use the title bar for app navigation and frequent actions. Keep minimize, maximize and close in stable positions. At narrow widths collapse secondary actions into a menu before hiding the sidebar.
 - On mobile, keep the same app actions in a touch header and move secondary controls to a sheet. Drop desktop window buttons.
 
 | App | Navigation | Primary actions |
 | --- | --- | --- |
-| Calendar | Previous, month, next, Today | New event, search |
 | Files | Back, forward, path | Search, view |
-| Notes | Document title, save state | Format, share |
 
 ## Wayland and Rust
 
