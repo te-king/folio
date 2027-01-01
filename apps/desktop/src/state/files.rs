@@ -1,7 +1,7 @@
 use super::{App, Dialog, Message, actions::FilesAction as F};
 use anyhow::{Context, Result};
 use folio_files::{
-    model::{Browser, Location, Place, Travel, View as FileView},
+    model::{Browser, EntryId, Location, Place, Travel, View as FileView},
     previews::Previews,
     reads::{Data, Read, Reads},
     storage::{Kind, Source},
@@ -15,7 +15,7 @@ pub struct FilesController {
     pub reads: Reads,
     pub page: usize,
     pub(super) incarnation: u64,
-    pub text: Option<String>,
+    text: Option<(EntryId, String)>,
 }
 impl FilesController {
     pub(super) fn new(
@@ -98,11 +98,15 @@ impl FilesController {
             }
             Data::Text(id, text) => {
                 if self.files.entry(id).is_some() {
-                    self.text = text;
+                    self.text = text.map(|body| (id, body));
                 }
             }
         }
         Ok(())
+    }
+    pub fn preview_text(&self, id: EntryId) -> Option<&str> {
+        let (entry, body) = self.text.as_ref()?;
+        (*entry == id).then_some(body)
     }
     pub fn page_size(&self) -> usize {
         if self.files.view == FileView::Grid {

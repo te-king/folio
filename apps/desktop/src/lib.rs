@@ -43,7 +43,7 @@ struct Options {
     /// Start with overlapping windows instead of responsive tiles.
     #[arg(long)]
     cascade: bool,
-    /// Load and save this workspace file. Exports only read it.
+    /// Load and save this workspace file. Exports and session apps such as Notes only read it.
     #[arg(long, value_name = "FILE")]
     layout: Option<PathBuf>,
     /// Disable automatic workspace restore and saving.
@@ -180,7 +180,8 @@ pub fn run(default: Mode) -> Result<()> {
     let mut layout = if standalone {
         None
     } else if let Some(path) = options.layout {
-        Some(windows::LayoutSession::open(
+        Some(windows::LayoutSession::explicit(
+            mode,
             path,
             launches,
             live,

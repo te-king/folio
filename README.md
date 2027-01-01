@@ -86,7 +86,7 @@ See [dependencies, protocol and examples](docs/Interactions.md). Omit `--inspect
 
 Hold **Alt** and press **Tab** to cycle through open windows in most-recently-used order. Add **Shift** to reverse. Release **Alt** to switch, or press **Escape** to cancel. If the host desktop takes Alt+Tab, use **Ctrl+Backquote** and release **Ctrl**. Minimized windows stay in the list. Ask Folio temporarily takes keyboard input. Cancel to return to the previous window, including a native client.
 
-Live sessions automatically save window placement under `$XDG_STATE_HOME/folio` (normally `~/.local/state/folio`). The desktop, individual apps and embedded sessions use separate profiles. Use `--no-layout` to bypass loading and saving, or `--layout FILE` to keep a named workspace. The tile button clears manual positions in the current layout.
+Live sessions automatically save window placement under `$XDG_STATE_HOME/folio` (normally `~/.local/state/folio`). The desktop, individual apps and embedded sessions use separate profiles. Use `--no-layout` to bypass loading and saving, or `--layout FILE` to keep a named workspace. Session-only apps such as Notes treat named workspaces as read-only. The tile button clears manual positions in the current layout.
 
 Folio remembers sizes, snap regions, stacking, focus, minimization and maximization. A built-in you close stays closed on the next default launch. Use its dock icon or `--app` to reopen it. To restore native windows, launch their programs again with `--embed`. Layout files never start programs.
 

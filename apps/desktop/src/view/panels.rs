@@ -391,6 +391,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         Dialog::Property{label,..}=>{(label)}
                         Dialog::Session(_,form)=>{(form.title)}
                         Dialog::Closed=>{"Window closed"}
+                        Dialog::OutcomeUnknown=>{"Change unconfirmed"}
                         Dialog::Ask=>{"Ask Folio"}
                         Dialog::Search=>{"Search " (if cal{"Calendar"}else{"Files"})}
                         Dialog::Draft(..)=>{"New event"}
@@ -421,6 +422,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     (editor(value,"Enter text","save-property","Update draft"))
                 }
                 Dialog::Closed=>{p{"This request ended when its window closed."}}
+                Dialog::OutcomeUnknown=>{p{"The window closed before we could confirm the result. The change may have taken effect. Check the app before retrying."}}
                 Dialog::Ask=>{
                     @if let App::Guest(id)=s.context{
                         p{"For "(s.windows.names[&id]) (if s.plugins.contains_key(&s.context){" · integration enabled"}else{" · local controls only"})}
@@ -452,7 +454,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     h2{(e.name)}
                     p{(e.kind.label())" · "(e.size())" · "(e.date())}
                     @if e.kind==Kind::Image && let Some(src)=browser.previews.get(&e.path){img src=(src.as_ref()) alt=(e.name);}
-                    @if let Some(body)=&browser.text{pre{(body)}}@else if e.kind==Kind::Text{p{(if browser.reads.busy(){"Loading…"}else{"Preview unavailable"})}}
+                    @if let Some(body)=browser.preview_text(*id){pre{(body)}}@else if e.kind==Kind::Text{p{(if browser.reads.busy(){"Loading…"}else{"Preview unavailable"})}}
                 }
                 Dialog::Names(plan)=>{
                     @for row in plan.rows(){

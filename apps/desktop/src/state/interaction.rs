@@ -446,4 +446,34 @@ mod tests {
         assert!(d.panel_command(owner, "invoke:proof", "").is_err());
         Ok(())
     }
+
+    #[test]
+    fn guest_exit_during_apply_warns_before_retry() -> Result<()> {
+        let (mut d, owner, socket) = setup()?;
+        d.inspect(owner)?;
+        exchange(&mut d, &socket, snapshot()?)?;
+        d.panel_command(owner, "increase:a1", "")?;
+        d.panel_command(owner, "preview-change", "")?;
+        exchange(
+            &mut d,
+            &socket,
+            Reply::Prepared {
+                revision: "secret_id".into(),
+                token: "one".into(),
+                note: "Review".into(),
+            },
+        )?;
+        d.command(owner, "confirm-change", "")?;
+        assert!(matches!(d.dialog, Some(Dialog::Waiting(_, Job::Apply(_)))));
+        let mut request = String::new();
+        use std::io::{BufRead, BufReader};
+        BufReader::new(&socket).read_line(&mut request)?;
+        assert!(request.contains("apply"));
+        d.guest_exited(WindowId::first(0));
+        assert!(matches!(d.dialog, Some(Dialog::OutcomeUnknown)));
+        assert!(crate::view::page(&d).contains("Check the app before retrying"));
+        d.command(d.context, "cancel", "")?;
+        assert!(d.dialog.is_none());
+        Ok(())
+    }
 }

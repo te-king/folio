@@ -77,6 +77,7 @@ pub enum Dialog {
     Waiting(u64, Job),
     Proposal(Proposal),
     Closed,
+    OutcomeUnknown,
     Search,
     Ask,
     Draft(Slot, String),
@@ -285,7 +286,13 @@ impl Desktop {
                     && browser.incarnation == incarnation
                     && let Some(data) = browser.reads.complete(c)?
                 {
-                    browser.apply_read(data)?
+                    browser.apply_read(data)?;
+                    if self.context == app
+                        && let Some(Dialog::File(id)) = self.dialog
+                        && browser.files.entry(id).is_none()
+                    {
+                        self.dialog = None;
+                    }
                 }
             }
             Message::Model(id, app, result)
@@ -732,6 +739,68 @@ mod tests {
         d.receive(Message::Model(id, other, Ok(IMAGES.into())))?;
         assert!(d.dialog.is_none());
         assert!(d.layer(other).is_none());
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod quick_look_tests {
+    use super::*;
+    use std::time::Duration;
+    fn next(d: &mut Desktop) -> Result<()> {
+        let m = d.rx.recv_timeout(Duration::from_secs(3))?;
+        d.receive(m)
+    }
+    fn setup() -> Result<(tempfile::TempDir, Desktop)> {
+        let temp = tempfile::tempdir()?;
+        std::fs::write(temp.path().join("a.txt"), "UNRELATED TEXT")?;
+        std::fs::write(temp.path().join("b.pdf"), "")?;
+        let mut d = Desktop::new(
+            Mode::Files,
+            "2026-05-13".parse()?,
+            Source::disk(temp.path())?,
+            None,
+            true,
+        )?;
+        next(&mut d)?;
+        Ok((temp, d))
+    }
+    fn open(d: &mut Desktop, name: &str) -> Result<()> {
+        let files = &d.browser(App::FILES).files;
+        let id = files.id(files.entries().iter().position(|e| e.name == name).unwrap());
+        d.command(
+            App::FILES,
+            &format!("entry:{}:{}", id.snapshot, id.index),
+            "",
+        )?;
+        Ok(())
+    }
+    #[test]
+    fn text_cannot_follow_selection() -> Result<()> {
+        let (_dir, mut d) = setup()?;
+        open(&mut d, "a.txt")?;
+        d.command(App::FILES, "cancel", "")?;
+        open(&mut d, "b.pdf")?;
+        next(&mut d)?;
+        let page = crate::view::page(&d);
+        assert!(page.contains("<h2>b.pdf</h2>"));
+        assert!(
+            !page.contains("UNRELATED TEXT"),
+            "b.pdf modal rendered a.txt contents"
+        );
+        d.command(App::FILES, "cancel", "")?;
+        open(&mut d, "a.txt")?;
+        next(&mut d)?;
+        assert!(crate::view::page(&d).contains("UNRELATED TEXT"));
+        Ok(())
+    }
+    #[test]
+    fn refresh_closes_invalid_preview() -> Result<()> {
+        let (_dir, mut d) = setup()?;
+        d.command(App::FILES, "refresh", "")?;
+        open(&mut d, "b.pdf")?;
+        next(&mut d)?;
+        assert!(d.dialog.is_none());
         Ok(())
     }
 }
