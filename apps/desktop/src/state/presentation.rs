@@ -24,6 +24,16 @@ impl Desktop {
         self.windows.close(Content::Tool(app));
         self.panels.remove(app);
     }
+    pub fn guest_opened(&mut self, id: folio_wayland::WindowId, title: String) {
+        self.windows.open(id, title, false);
+        if let Some(Modal {
+            kind: Dialog::Quit(quit),
+            ..
+        }) = &mut self.dialog
+        {
+            quit.opened(id);
+        }
+    }
     pub fn guest_exited(&mut self, id: folio_wayland::WindowId) {
         let app = App::Guest(id);
         self.plugins.disconnect(app);
@@ -42,6 +52,13 @@ impl Desktop {
                     Dialog::Closed
                 },
             );
+        }
+        if let Some(Modal {
+            kind: Dialog::Quit(quit),
+            ..
+        }) = &mut self.dialog
+        {
+            quit.exited(id);
         }
         self.windows.closed(id);
     }

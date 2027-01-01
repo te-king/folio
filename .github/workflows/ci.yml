@@ -31,6 +31,12 @@ jobs:
           unset NO_AT_BRIDGE
           /usr/bin/python3 tests/interaction/providers.py
           dbus-run-session -- cargo test --locked -p folio-desktop --lib interaction_ -- --ignored --test-threads=1
+      - name: Run the real window on a software GPU
+        run: |
+          sudo apt-get install -y mesa-vulkan-drivers
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          export GSETTINGS_BACKEND=memory WGPU_BACKEND=vulkan LIBGL_ALWAYS_SOFTWARE=1
+          dbus-run-session -- cargo test --locked -p folio-desktop --test host_quit -- --ignored
       - name: Test local model protocol on loopback
         run: cargo test --locked -p folio-assistant loopback_protocol -- --ignored
       - name: Check the HTML evaluator without a display or model server

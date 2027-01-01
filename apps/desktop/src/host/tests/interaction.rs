@@ -25,8 +25,7 @@ fn exercise(program: &str, plugin: &str, key: &str, initial: i64) -> Result<()> 
     c.state.windows.launch(["Client".into()], false);
     c.state.plugins.registrations = Registrations::parse(vec![format!("1={plugin}")], None, 1)?;
     c.update();
-    c.embed(&[&[root.join(program).into()]])?;
-    c.session.as_ref().unwrap().snapshot()?;
+    c.embed_ready(&[&[root.join(program).into()]])?;
     c.read_guest();
     c.dom.resolve_at_time_origin();
     let owner = App::Guest(FIRST);
@@ -134,8 +133,7 @@ fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
     c.state.plugins.registrations = Registrations::parse(vec!["1=app".into()], None, 1)?;
     c.update();
     let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/print-studio");
-    c.embed(&[&[program.into()]])?;
-    c.session.as_ref().unwrap().snapshot()?;
+    c.embed_ready(&[&[program.into()]])?;
     c.read_guest();
     c.dom.resolve_at_time_origin();
     let app = App::Guest(FIRST);

@@ -54,4 +54,12 @@ dbus-run-session -- cargo test --locked -p folio-desktop --lib interaction_ -- -
 
 These tests exercise real GTK and LibreOffice windows through the popup, reject an ambiguous accessibility target, verify stale proposals and read back the spreadsheet formula. They use disposable documents.
 
+To run the real window without a screen, install a software Vulkan driver such as `mesa-vulkan-drivers`:
+
+```sh
+export XDG_RUNTIME_DIR="$(mktemp -d)"
+WGPU_BACKEND=vulkan LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- \
+    cargo test --locked -p folio-desktop --test host_quit -- --ignored
+```
+
 `crates/interaction/tests/typed.rs` tests schema validation and matching receipts. The Print Studio test exercises typed drafts, selection, undo and action cancellation. Set `FOLIO_PROOF_PREVIEW` to an absolute PNG output path when running that integration test to export the review dialog.

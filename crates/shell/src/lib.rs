@@ -1,9 +1,11 @@
 //! Window policy in logical pixels. The host owns content, input devices and storage.
 mod geometry;
 mod gesture;
+mod navigation;
 mod switcher;
 pub use geometry::{Area, Drag, HANDLES, Minimum, Placement, Rect, Snap, Target};
 pub use gesture::Gesture;
+pub use navigation::Navigation;
 pub use switcher::Switcher;
 
 /// Unique for the life of a workspace, including across close and reopen.
@@ -61,6 +63,7 @@ pub struct Workspace {
     // Stable tile order, independent of the current page and compact presentation.
     tiles: Vec<WindowId>,
     active: Option<WindowId>,
+    navigation: std::collections::BTreeMap<WindowId, Navigation>,
 }
 
 impl Workspace {
@@ -73,6 +76,7 @@ impl Workspace {
             stack: vec![],
             tiles: vec![],
             active: None,
+            navigation: Default::default(),
         }
     }
 
@@ -118,7 +122,9 @@ impl Workspace {
         } else if switching {
             Keyboard::Switcher
         } else {
-            self.active.map_or(Keyboard::Desktop, Keyboard::Window)
+            self.active
+                .filter(|&id| !self.waiting(id))
+                .map_or(Keyboard::Desktop, Keyboard::Window)
         }
     }
 
@@ -135,34 +141,57 @@ impl Workspace {
 
     /// A dock selection in tiled mode presents one window without minimizing its siblings.
     pub fn show(&mut self, id: WindowId) {
-        if !self.recent().any(|w| w == id) {
-            return;
+        if self.navigate(id) {
+            self.solo = !self.floating;
         }
-        self.solo = !self.floating;
-        self.activate(id);
     }
 
     pub fn hide(&mut self, id: WindowId) {
-        self.tiles.retain(|&w| w != id);
-        if self.active == Some(id) {
+        self.hide_where(|w| w == id);
+    }
+
+    /// Apply one batch before choosing a successor. Otherwise a window
+    /// about to be minimized can take a turn at the front of the stack.
+    /// Returns whether any window actually left the tile order.
+    pub fn hide_where(&mut self, hidden: impl Fn(WindowId) -> bool) -> bool {
+        let previous = self.tiles.len();
+        let mut needs_focus = false;
+        self.tiles.retain(|&id| {
+            let remove = hidden(id);
+            needs_focus |= remove && self.active == Some(id);
+            !remove
+        });
+        if needs_focus {
             self.fallback();
         }
+        self.tiles.len() != previous
     }
 
     fn front_visible(&self) -> Option<WindowId> {
         self.recent().find(|id| self.tiles.contains(id))
     }
 
-    fn fallback(&mut self) {
-        self.active = self.front_visible();
-        if let Some(id) = self.active {
-            self.activate(id);
+    /// Prefer a window that can take input. If all remaining tiles are
+    /// waiting, keep one presented so it can finish configuring.
+    pub fn fallback(&mut self) -> bool {
+        let previous = self.active;
+        let next = self
+            .recent()
+            .find(|&id| !self.waiting(id) && !self.minimized(id))
+            .or_else(|| self.front_visible());
+        if let Some(id) = next {
+            self.navigate(id);
+        } else {
+            self.active = None;
         }
+        self.active != previous
     }
 
     pub fn close(&mut self, id: WindowId) {
         self.hide(id);
         self.stack.retain(|w| w.id != id);
+        self.navigation
+            .retain(|&child, rule| child != id && *rule != Navigation::Modal(id));
     }
 
     pub fn minimized(&self, id: WindowId) -> bool {

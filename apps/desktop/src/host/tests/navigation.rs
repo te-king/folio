@@ -12,11 +12,12 @@ impl Client {
         self.send(UiEventData::PointerUp(p));
     }
 
-    fn key_event(&mut self, code: Code, mods: Modifiers, down: bool) {
+    pub(super) fn key_event(&mut self, code: Code, mods: Modifiers, down: bool) {
         let key = match code {
             Code::AltLeft => Key::Named(NamedKey::Alt),
             Code::ControlLeft => Key::Named(NamedKey::Control),
             Code::Tab => Key::Named(NamedKey::Tab),
+            Code::Enter => Key::Named(NamedKey::Enter),
             Code::Escape => Key::Named(NamedKey::Escape),
             Code::Backquote => Key::Character("`".into()),
             _ => unreachable!(),
@@ -228,11 +229,10 @@ fn embedded_switching_releases_the_old_seat_and_snaps_the_new_client() -> Result
     c.update();
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/launch/Coast.jpg");
-    c.embed(&[
+    c.embed_ready(&[
         &["weston-image".into(), path.into_os_string()],
         &["weston-terminal".into(), "--shell=/bin/cat".into()],
     ])?;
-    c.session.as_ref().unwrap().snapshot()?;
     c.dom.resolve_at_time_origin();
     let second = WindowId::first(1);
     assert_eq!(c.session.as_ref().unwrap().focused, Some(second));
@@ -553,8 +553,7 @@ fn embedded_terminals_reopen_where_they_were() -> Result<()> {
         layout.restore(&mut c.state.windows);
         c.layout = Some(layout);
         c.update();
-        c.embed(&clients)?;
-        c.session.as_ref().unwrap().snapshot()?;
+        c.embed_ready(&clients)?;
         c.dom.resolve_at_time_origin();
         Ok(c)
     };
@@ -641,8 +640,7 @@ fn embedded_popup_uses_blitz_then_returns_keyboard_to_the_same_guest() -> Result
     let mut c = client(1280, 800);
     c.state.windows.launch(["Terminal".into()], false);
     c.update();
-    c.embed(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
-    c.session.as_ref().unwrap().snapshot()?;
+    c.embed_ready(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
     c.read_guest();
     c.dom.resolve_at_time_origin();
     let owner = App::Guest(FIRST);
@@ -699,5 +697,33 @@ fn standalone_calculator_has_no_implicit_provider_or_parent() -> Result<()> {
     assert!(c.state.windows.shown().is_empty());
     c.click("[data-action='show:files']");
     assert_eq!(c.state.windows.shown(), [Content::Window(App::FILES)]);
+    Ok(())
+}
+
+#[test]
+fn waiting_guest_keeps_the_dock_and_its_local_popup_keyboard_accessible() -> Result<()> {
+    let mut c = client(390, 844);
+    c.state.windows.launch(["Editor".into()], false);
+    c.state.windows.sync_navigation(|_| false);
+    c.update();
+    c.dom.resolve_at_time_origin();
+    let key = c.state.windows.shell.active().unwrap();
+    assert_eq!(c.keyboard(), folio_shell::Keyboard::Desktop);
+    c.key_event(Code::Tab, Modifiers::empty(), true);
+    assert!(c.within(c.dom.get_focussed_node_id().unwrap(), "dock"));
+
+    c.state
+        .install(App::Guest(FIRST), crate::state::TICKETS.into())?;
+    c.update();
+    c.dom.resolve_at_time_origin();
+    assert_eq!(c.keyboard(), folio_shell::Keyboard::Window(key));
+    c.key_event(Code::Tab, Modifiers::empty(), true);
+    assert!(c.within(c.dom.get_focussed_node_id().unwrap(), "panel-guest-0-0"));
+    c.key_event(Code::Escape, Modifiers::empty(), true);
+    assert_eq!(c.keyboard(), folio_shell::Keyboard::Desktop);
+
+    c.state.windows.sync_navigation(|_| true);
+    c.update();
+    assert_eq!(c.keyboard(), folio_shell::Keyboard::Window(key));
     Ok(())
 }

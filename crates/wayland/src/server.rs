@@ -1,6 +1,7 @@
+mod dialog;
 mod input;
 use super::{
-    Input, Mailbox, ManagedProcess, PressId, Request, Size, Update, shm,
+    Changes, Input, Mailbox, ManagedProcess, ParentChange, PressId, Request, Size, Update, shm,
     tree::{Tree, belongs_to},
 };
 use super::{WindowId, popup::Popups};
@@ -51,8 +52,9 @@ use smithay::{
         },
         shell::xdg::{
             PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler,
-            XdgShellState,
+            XdgShellState, XdgToplevelSurfaceData,
             decoration::{XdgDecorationHandler, XdgDecorationState},
+            dialog::XdgDialogState,
         },
         shm::{ShmHandler, ShmState},
     },
@@ -103,6 +105,9 @@ impl Window {
     fn root(&self) -> Option<&WlSurface> {
         self.top.as_ref().map(|t| t.wl_surface())
     }
+    fn mapped(&self) -> bool {
+        self.root().is_some_and(|root| self.tree.mapped(root))
+    }
     fn owns(&self, s: &WlSurface) -> bool {
         self.root().is_some_and(|r| belongs_to(s.clone(), r)) || self.popups.find(s).is_some()
     }
@@ -147,12 +152,12 @@ struct Server {
     output: Output,
     peers: BTreeMap<usize, Peer>,
     windows: BTreeMap<WindowId, Window>,
-    mailbox: Arc<Mailbox>,
+    pending: Changes,
     start: Instant,
     focused: Option<WindowId>,
     hovering: Option<WindowId>,
-    buttons: Vec<u32>,
-    primary: Option<(Serial, PressId)>,
+    buttons: BTreeMap<u32, PressId>,
+    primary: Option<Serial>,
     serials: VecDeque<Serial>,
     stop: bool,
 }
@@ -170,6 +175,7 @@ pub(super) fn run(
     seat.add_keyboard(Default::default(), 400, 30)
         .context("Initializing XKB keyboard")?;
     let _decorations = XdgDecorationState::new::<Server>(&dh);
+    let _dialogs = XdgDialogState::new::<Server>(&dh);
     let _outputs = OutputManagerState::new_with_xdg_output::<Server>(&dh);
     let output = Output::new(
         "Folio-1".into(),
@@ -232,11 +238,11 @@ pub(super) fn run(
         output,
         windows,
         peers,
-        mailbox,
+        pending: Changes::default(),
         start: Instant::now(),
         focused: None,
         hovering: None,
-        buttons: vec![],
+        buttons: BTreeMap::new(),
         primary: None,
         serials: VecDeque::new(),
         stop: false,
@@ -285,10 +291,6 @@ pub(super) fn run(
             display.flush_clients()?;
             break;
         }
-        if server.peers.values().all(|p| p.process.is_none()) {
-            return Ok(());
-        }
-        server.sync_keyboard();
         let mut advanced = false;
         let now = server.time();
         let due = Instant::now() >= frame_at;
@@ -297,7 +299,7 @@ pub(super) fn run(
                 && let Some(top) = &w.top
             {
                 let frame = w.tree.frame(top.wl_surface(), w.popups.layers());
-                server.mailbox.update(id, Update::Present(frame));
+                server.pending.windows.insert(id, Update::Present(frame));
             }
             if due && w.visible && !w.callbacks.is_empty() {
                 for cb in w.callbacks.drain(..) {
@@ -305,6 +307,11 @@ pub(super) fn run(
                 }
                 advanced = true;
             }
+        }
+        server.sync_input();
+        mailbox.publish(std::mem::take(&mut server.pending));
+        if server.peers.values().all(|p| p.process.is_none()) {
+            return Ok(());
         }
         if advanced {
             frame_at = Instant::now() + Duration::from_micros(16_667);
@@ -354,8 +361,11 @@ impl Server {
             };
             peer.process = None;
             self.windows.retain(|id, _| id.client != index);
-            self.mailbox.exited(index, result);
+            self.pending.exits.insert(index, result);
         }
+        self.release_missing_focus();
+    }
+    fn release_missing_focus(&mut self) {
         if self
             .focused
             .is_some_and(|id| !self.windows.contains_key(&id))
@@ -375,6 +385,73 @@ impl Server {
             .find(|(_, w)| w.owns(surface))
             .map(|(&id, _)| id)
     }
+    // A dialog can outlive its role. Smithay compares ToplevelSurface
+    // handles by wl_surface, which a client can reuse for a new role.
+    fn toplevel_id(&self, top: &ToplevelSurface) -> Option<WindowId> {
+        self.windows.iter().find_map(|(&id, window)| {
+            (window.top.as_ref()?.xdg_toplevel() == top.xdg_toplevel()).then_some(id)
+        })
+    }
+
+    fn mapped_parent(&self, id: WindowId, surface: &WlSurface) -> Option<WindowId> {
+        self.windows.iter().find_map(|(&key, window)| {
+            (key.client == id.client
+                && key != id
+                && window.root() == Some(surface)
+                && window.tree.mapped(surface))
+            .then_some(key)
+        })
+    }
+
+    // Smithay calls parent_changed for explicit requests. Keep its role
+    // data authoritative for implicit changes too, including the comparison
+    // it makes when a client later sets the same parent again.
+    fn set_parent(top: &ToplevelSurface, parent: Option<WlSurface>) {
+        with_states(top.wl_surface(), |states| {
+            let role = states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()
+                .expect("xdg toplevel");
+            role.lock().unwrap().parent = parent;
+        });
+    }
+
+    fn unmap_toplevel(&mut self, id: WindowId) {
+        // Activation can survive a rapid remap. The input sequence cannot.
+        if self.focused == Some(id) {
+            self.release_input();
+        }
+        if self.hovering == Some(id) {
+            self.leave();
+        }
+        let top = self.windows[&id].top.as_ref().unwrap();
+        let parent = if let Some(surface) = top.parent() {
+            Self::set_parent(top, None);
+            let parent = self.mapped_parent(id, &surface);
+            // Preserve the last link even when set_parent, buffer removal
+            // and destruction all reach the host in the same dispatch.
+            let change = parent.map_or(ParentChange::Set(None), ParentChange::Unmapped);
+            self.pending.parents.insert(id, change);
+            parent.map(|key| (key, surface))
+        } else {
+            None
+        };
+        // xdg-shell transfers a departing parent's children to its own
+        // parent, or detaches them if no mapped ancestor remains.
+        for (&child, window) in &self.windows {
+            if child.client == id.client
+                && let Some(other) = &window.top
+                && other.parent().as_ref() == Some(top.wl_surface())
+            {
+                Self::set_parent(other, parent.as_ref().map(|(_, root)| root.clone()));
+                self.pending.parents.insert(
+                    child,
+                    ParentChange::Set(parent.as_ref().map(|(key, _)| *key)),
+                );
+            }
+        }
+    }
+
     fn request(&mut self, req: Request) {
         match req {
             Request::Input(id, input, press) => self.input(id, input, press),
@@ -421,6 +498,7 @@ impl Server {
             Request::Close(id) => {
                 if let Some(w) = self.windows.get_mut(&id) {
                     w.close();
+                    self.sync_input();
                 }
             }
             Request::Shutdown => self.stop = true,
@@ -442,6 +520,7 @@ impl XdgDecorationHandler for Server {
         }
     }
 }
+
 impl XdgShellHandler for Server {
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.shell
@@ -461,22 +540,37 @@ impl XdgShellHandler for Server {
             .windows
             .entry(id)
             .or_insert_with(|| Window::new(peer.size));
+        // Creation precedes the first buffer, which can require another
+        // configure round trip. A frame in this dispatch replaces None.
+        self.pending.windows.insert(id, Update::Present(None));
         w.top = Some(top);
         w.configure(self.focused == Some(id));
         if w.closing {
             w.close();
         }
     }
+    fn parent_changed(&mut self, top: ToplevelSurface) {
+        let Some(id) = self.toplevel_id(&top) else {
+            return;
+        };
+        let parent = top.parent().and_then(|surface| {
+            let key = self.mapped_parent(id, &surface);
+            if key.is_none() {
+                Self::set_parent(&top, None);
+            }
+            key
+        });
+        self.pending.parents.insert(id, ParentChange::Set(parent));
+    }
     fn toplevel_destroyed(&mut self, top: ToplevelSurface) {
-        if let Some(id) = self.owner(top.wl_surface()) {
-            if self.focused == Some(id) {
-                self.focus(None);
-            }
-            if self.hovering == Some(id) {
-                self.leave();
-            }
-            self.windows.remove(&id);
-            self.mailbox.update(id, Update::Closed);
+        if let Some(id) = self.toplevel_id(&top) {
+            self.unmap_toplevel(id);
+            // Remove the role before clearing seat focus. Deactivating a
+            // dead role would send a configure its client cannot acknowledge.
+            let mut window = self.windows.remove(&id).unwrap();
+            window.popups.dismiss(&mut window.tree);
+            self.release_missing_focus();
+            self.pending.windows.insert(id, Update::Closed);
         }
     }
     fn move_request(&mut self, top: ToplevelSurface, seat: WlSeat, serial: Serial) {
@@ -504,10 +598,8 @@ impl XdgShellHandler for Server {
         self.window_drag(top, seat, serial, kind);
     }
     fn minimize_request(&mut self, top: ToplevelSurface) {
-        if let Some(id) = self.owner(top.wl_surface()) {
-            self.mailbox.publish(|c| {
-                c.minimized.insert(id);
-            });
+        if let Some(id) = self.toplevel_id(&top) {
+            self.pending.minimized.insert(id);
         }
     }
     fn new_popup(&mut self, popup: PopupSurface, positioner: PositionerState) {
@@ -624,10 +716,14 @@ impl CompositorHandler for Server {
             }
             Some(BufferAssignment::Removed) => {
                 self.output.leave(surface);
+                let mapped = w.tree.mapped(surface);
                 w.tree.remove(surface);
                 if surface == top.wl_surface() {
                     w.popups.dismiss(&mut w.tree);
                     top.reset_initial_configure_sent();
+                    if mapped {
+                        self.unmap_toplevel(id);
+                    }
                 } else if let Some(p) = popup
                     && p.wl_surface() == surface
                 {

@@ -39,16 +39,39 @@ impl Client {
     fn click(&mut self, selector: &str) {
         self.click_button(selector, MouseEventButton::Main)
     }
-    fn click_button(&mut self, selector: &str, button: MouseEventButton) {
+    fn tap(&mut self, selector: &str) {
+        let r = self.rect(selector);
+        assert!(
+            r.width >= 44. && r.height >= 44.,
+            "Small target {selector} {r:?}"
+        );
+        let mut p = self.pointer_at(selector, MouseEventButton::Main);
+        p.id = BlitzPointerId::finger(1);
+        p.buttons = MouseEventButtons::Primary;
+        self.send(UiEventData::PointerMove(p.clone()));
+        self.send(UiEventData::PointerDown(p.clone()));
+        p.buttons = MouseEventButtons::None;
+        self.send(UiEventData::PointerMove(p.clone()));
+        self.send(UiEventData::PointerUp(p.clone()));
+        self.send(UiEventData::PointerLeave(p));
+    }
+    fn pointer_at(&self, selector: &str, button: MouseEventButton) -> BlitzPointerEvent {
         let r = self.rect(selector);
         assert!(r.width > 0. && r.height > 0., "No bounds for {selector}");
         let (x, y) = ((r.x + r.width / 2.) as f32, (r.y + r.height / 2.) as f32);
-        let mut e = Self::pointer(x, y, button);
+        Self::pointer(x, y, button)
+    }
+    fn press_control(&mut self, selector: &str, button: MouseEventButton) -> BlitzPointerEvent {
+        let mut e = self.pointer_at(selector, button);
         self.send(UiEventData::PointerMove(e.clone()));
         e.buttons = MouseEventButtons::Primary;
         self.send(UiEventData::PointerDown(e.clone()));
         e.buttons = MouseEventButtons::None;
-        self.send(UiEventData::PointerUp(e));
+        e
+    }
+    fn click_button(&mut self, selector: &str, button: MouseEventButton) {
+        let release = self.press_control(selector, button);
+        self.send(UiEventData::PointerUp(release));
     }
     fn pointer(x: f32, y: f32, button: MouseEventButton) -> BlitzPointerEvent {
         BlitzPointerEvent {
@@ -110,7 +133,7 @@ impl Client {
         self.handle_ui_event(UiEvent::untimed(data));
         self.dom.resolve_at_time_origin();
         if let Some(session) = &mut self.session {
-            session.sync_layout(&self.dom, &self.state.windows);
+            session.sync_layout(&self.dom);
         }
     }
     fn enter(&mut self) {
@@ -126,6 +149,69 @@ impl Client {
         }));
     }
 }
+
+#[test]
+fn html_press_requires_a_matching_pointer_and_control() {
+    use MouseEventButton::Main;
+    use UiEventData::*;
+    let mut c = client(1280, 800);
+    let view = |c: &Client| c.state.browser(App::FILES).files.view;
+    let list = "[data-action=list]";
+    let release = c.pointer_at(list, Main);
+    c.send(PointerUp(release.clone()));
+    assert_eq!(view(&c), View::Grid);
+    let grid = c.press_control("[data-action=grid]", Main);
+    c.send(PointerUp(release));
+    c.send(PointerUp(grid));
+    assert_eq!(view(&c), View::Grid);
+
+    let release = c.press_control(list, Main);
+    let mut other = release.clone();
+    other.id = BlitzPointerId::finger(2);
+    c.send(PointerUp(other.clone()));
+    c.send(PointerCancel(other));
+    assert_eq!(view(&c), View::Grid);
+    c.send(PointerUp(release));
+    assert_eq!(view(&c), View::List);
+}
+
+#[test]
+fn html_press_cannot_cancel_a_reopened_dialog() {
+    let mut c = client(1280, 800);
+    c.click(".ask");
+    let cancel = ".modal [data-action=cancel]";
+    let release = c.press_control(cancel, MouseEventButton::Main);
+    c.key_event(Code::Escape, keyboard_types::Modifiers::empty(), true);
+    assert!(c.state.dialog.is_none());
+    let ask = c.dom.query_selector(".ask").unwrap().unwrap();
+    c.dom.set_focus_to(ask);
+    c.enter();
+    c.send(UiEventData::PointerUp(release));
+    assert!(matches!(
+        c.state.open(),
+        Some(crate::state::Dialog::Ask { .. })
+    ));
+    c.click(cancel);
+    assert!(c.state.dialog.is_none());
+}
+
+#[test]
+fn html_press_belongs_to_the_button_across_an_unrelated_update() {
+    let mut c = client(1280, 800);
+    let button = "[data-action=list]";
+    let mut release = c.press_control("[data-action=list] svg", MouseEventButton::Main);
+    c.state.error = Some("Unrelated notice".into());
+    c.update();
+    c.dom.resolve_at_time_origin();
+    // Release in the padding, outside the icon but inside the same button.
+    let x = c.rect(button).x as f32 + 5.;
+    release.coords.client_x = x;
+    release.coords.page_x = x;
+    release.coords.screen_x = x;
+    c.send(UiEventData::PointerUp(release));
+    assert_eq!(c.state.browser(App::FILES).files.view, View::List);
+}
+
 #[test]
 fn panel_rows_open_quick_look_and_views_switch() {
     let mut c = client(1280, 800);
@@ -284,7 +370,6 @@ fn guest_survives_remount_and_stays_out_of_model_dialogs() {
 #[test]
 #[ignore = "requires weston-terminal on PATH"]
 fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
-    use std::time::{Duration, Instant};
     const W: u32 = 1440;
     const H: u32 = 860;
     fn ink(c: &mut Client) -> usize {
@@ -304,25 +389,10 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
             })
             .sum()
     }
-    fn wait_until(c: &mut Client, mut predicate: impl FnMut(&mut Client) -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(15);
-        loop {
-            if c.read_guest() && predicate(c) {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "No client update: {:?}",
-                c.state.error
-            );
-            std::thread::sleep(Duration::from_millis(10));
-        }
-    }
     let mut c = client(W, H);
     c.state.windows.launch(["Terminal".into()], true);
     c.update();
-    c.embed(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
-    c.session.as_ref().unwrap().snapshot()?;
+    c.embed_ready(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
     let surface = c.dom.get_element_by_id("wayland-0-0").unwrap();
     c.state.browser_mut(App::FILES).files.zoom = 0;
     c.update();
@@ -444,11 +514,10 @@ fn embedded_windows_transfer_focus_and_dismiss_popup() -> Result<()> {
     c.update();
     let path =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/launch/Hills.jpg");
-    c.embed(&[
+    c.embed_ready(&[
         &["weston-image".into(), path.into_os_string()],
         &["weston-terminal".into(), "--shell=/bin/cat".into()],
     ])?;
-    c.session.as_ref().unwrap().snapshot()?;
     c.dom.resolve_at_time_origin();
     c.drag("#window-native-1-0 h1", -245., 36.);
     assert_eq!(c.window_at(690., 315.), Some("window-native-1-0"));
@@ -603,8 +672,7 @@ fn weston_title_bar_transfers_the_pointer_grab() -> Result<()> {
     let mut c = client(1400, 840);
     c.state.windows.launch(["Terminal".into()], false);
     c.update();
-    c.embed(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
-    c.session.as_ref().unwrap().snapshot()?;
+    c.embed_ready(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
     c.dom.resolve_at_time_origin();
     // Weston compares the first click time with zero for double-click detection.
     std::thread::sleep(Duration::from_millis(550));
@@ -689,6 +757,41 @@ fn cascade_can_raise_and_reopen_a_fifth_independent_window() {
     );
 }
 
+// A real client declines the first xdg_toplevel.close and minimizes
+// instead. Its minimize request synchronizes the test with that decision.
+const DECLINING_EDITOR: &str = r#"import gi
+gi.require_version("Gtk","3.0")
+from gi.repository import Gtk
+window = Gtk.Window(title="Editor")
+window.set_default_size(480, 300)
+def decline_once(window, event):
+    window.disconnect(handler)
+    window.iconify()
+    return True
+handler = window.connect("delete-event", decline_once)
+window.connect("destroy", Gtk.main_quit)
+window.show_all()
+Gtk.main()"#;
+
+fn wait_until(c: &mut Client, mut predicate: impl FnMut(&mut Client) -> bool) {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if c.read_guest() && predicate(c) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "No client update: {:?}",
+            c.state.error
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+mod dialogs;
 mod interaction;
 mod navigation;
+mod quit;
 mod rendering;
+mod wayland;

@@ -4,6 +4,7 @@ mod presentation;
 pub use crate::panels::{Anchor, Presentation};
 pub mod actions;
 mod dispatch;
+mod quit;
 #[cfg(test)]
 pub use crate::app::{IMAGES, LARGEST, PRINT, RENAME, SEARCH, TICKETS};
 use crate::{
@@ -17,6 +18,7 @@ use anyhow::{Context, Result, bail, ensure};
 use folio_files::{reads, storage::Source};
 use folio_html::Panel;
 use futures_util::task::AtomicWaker;
+pub use quit::Quit;
 use std::{
     collections::BTreeMap,
     sync::{Arc, mpsc},
@@ -39,6 +41,7 @@ pub enum Dialog {
     },
     Files(FilesDialog),
     Review(String, Option<Panel>),
+    Quit(Quit),
 }
 /// Only one dialog is open at a time. It accepts commands from its owner only.
 pub struct Modal {
@@ -74,6 +77,7 @@ pub enum Effect {
     /// The arrangement of windows was committed and may need saving.
     Commit,
     CloseClient(folio_wayland::WindowId),
+    Quit,
 }
 
 /// A local model, if one was chosen.

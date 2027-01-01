@@ -77,6 +77,9 @@ impl Scene {
 }
 
 pub fn scene(s: &Desktop) -> Scene {
+    if let Some(id) = s.quit_window() {
+        return closing(s, id);
+    }
     let shell = &s.windows.shell;
     let shown = shell.shown();
     let layout = match (shell.layout(), shown.len()) {
@@ -97,6 +100,46 @@ pub fn scene(s: &Desktop) -> Scene {
             ("notice", error),
         ],
     }
+}
+
+/// Show one native window until it closes. The arrangement behind it stays as it
+/// was, in case the user cancels.
+fn closing(s: &Desktop, id: folio_wayland::WindowId) -> Scene {
+    let content = Content::Window(App::Guest(id));
+    let shell = &s.windows.shell;
+    let title = &s.windows.names[&id];
+    let window = Window {
+        frame: Frame {
+            id: s.windows.lookup(content).expect("open window"),
+            bounds: folio_shell::Target::Maximize.preview(shell.area()),
+            z: 1,
+        },
+        title: title.clone(),
+        class: "guest active",
+        header: html! {h1{(icon(guest_icon(title))) (title)}},
+        content,
+        view: None,
+        panel: None,
+    };
+    let dock = html! {
+        nav.closing style=(dock_style(s)) aria-label="Close Folio" {
+            span role="status" {"Waiting for " (title) " to close"}
+            button data-action=(Action::Cancel) {"Keep working"}
+            button data-action=(Action::QuitNow) {"Quit now"}
+        }
+    };
+    Scene {
+        layout: "expanded",
+        windows: vec![window],
+        regions: [("dock", dock), ("overlay", html! {}), ("notice", html! {})],
+    }
+}
+fn dock_style(s: &Desktop) -> String {
+    let area = s.windows.shell.area();
+    format!(
+        "height:{}px;margin-bottom:{}px",
+        area.dock_height, area.dock_bottom
+    )
 }
 
 impl Window {
@@ -267,13 +310,12 @@ pub fn controls(maximized: bool) -> Markup {
     }
 }
 fn dock(s: &Desktop) -> Markup {
-    let area = s.windows.shell.area();
     let additional = s
         .windows
         .recent()
         .filter(|w| !matches!(w, Content::Window(App::FILES)))
         .count();
-    html! {nav style=(format!("height:{}px;margin-bottom:{}px",area.dock_height,area.dock_bottom)) .multiple[additional>1].crowded[additional>2] aria-label="Dock"{
+    html! {nav style=(dock_style(s)) .multiple[additional>1].crowded[additional>2] aria-label="Dock"{
         button.ask data-action=(Action::Ask) {(mark()) "Ask Folio" (dark("down"))}
         i.divider{}
         div.tasks.with-guest[additional>0]{

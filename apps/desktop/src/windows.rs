@@ -1,10 +1,12 @@
 //! Desktop content bindings. Shell IDs never encode an app, DOM node or Wayland ID.
 mod layout;
+mod native;
 use crate::App;
 pub use folio_shell::{Area, Drag, HANDLES, Rect, Target};
 use folio_shell::{Minimum, WindowId};
 use folio_wayland::WindowId as Surface;
 pub use layout::LayoutSession;
+pub use native::FocusBatch;
 use std::collections::BTreeMap;
 
 /// An app's own window, or a panel detached from it.
@@ -41,6 +43,7 @@ pub struct WindowBindings {
     pub shell: folio_shell::Workspace,
     contents: BTreeMap<WindowId, Content>,
     pub names: BTreeMap<Surface, String>,
+    pub native: native::NativeFocus,
 }
 
 impl WindowBindings {
@@ -57,6 +60,7 @@ impl WindowBindings {
             shell: folio_shell::Workspace::new(Area::new(1280, 800)),
             contents: BTreeMap::new(),
             names: BTreeMap::new(),
+            native: Default::default(),
         };
         ws.register(Window(App::FILES));
         ws
@@ -121,6 +125,7 @@ impl WindowBindings {
             }
             self.contents.clear();
             self.names.clear();
+            self.native = Default::default();
         }
         for (index, title) in titles.into_iter().enumerate() {
             self.open(Surface::first(index), title, true);
@@ -172,6 +177,7 @@ impl WindowBindings {
 
     pub fn closed(&mut self, id: Surface) {
         if self.names.remove(&id).is_some() {
+            self.native.closed(id);
             self.close(Window(App::Guest(id)));
         }
     }

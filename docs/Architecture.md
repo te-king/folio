@@ -74,7 +74,22 @@ The shell resolves one keyboard destination. Host blur suspends delivery. A moda
 
 Ask Folio targets the selected window. Opening or cancelling Ask preserves that window and its placement. A client exit invalidates its request, closes associated panels and leaves any open review with a window-closed message.
 
-The host maps pointer input through the inverse paint transform. Smithay hit-tests front to back, including client input regions. Hover and keyboard focus are independent. Pointer drags retain the pressed target. A focus transfer releases held keys and buttons, clears grab serials and updates xdg activation. Key events tagged for a different owner are discarded. Folio dialogs take priority over client input.
+`crates/wayland` reports each toplevel's parent, modal hint and first frame apart from its images. `windows/native.rs` turns them into focus changes once per batch of updates:
+
+- A new window comes forward only if its program was in front when it opened. Its own document's dialogs win over other windows of the same program.
+- Closing a dialog returns to its nearest open parent, or to the prompt that replaced it.
+- Choosing a document in the dock or switcher leads to the modal prompt that blocks it. A click still reaches the window under the pointer. Modal hints are advisory and grant nothing.
+- A window without an image keeps its place but cannot take keys.
+
+### Closing Folio
+
+`state/quit.rs` closes Folio by asking its programs to close, one window at a time and dialogs first. The display stays up, and the window being closed takes input so that it can show a save prompt. New prompts are not asked to close. Escape, **Keep working** or a second close request cancels. **Quit now** ends the remaining programs without waiting. The layout file keeps the arrangement from before.
+
+### Pointer input
+
+`host/input.rs` runs a command only when the pointer is released over the same control and owner that it pressed. A control that appears under the pointer cannot be triggered by accident.
+
+The host maps pointer input through the inverse paint transform. Smithay hit-tests front to back, including client input regions. Hover and keyboard focus are independent. Pointer drags retain the pressed target. A focus transfer or a disappearing surface releases held keys and buttons, clears grab serials and updates xdg activation. Key events tagged for a different owner are discarded. Folio dialogs take priority over client input.
 
 A client can initiate a drag from its own decorations with `xdg_toplevel.move` or `resize`. Smithay checks the seat, target, focus and implicit grab serial for the held primary button. A press token lets the host reject a delayed request after release or a subsequent press. On transfer the host releases the client button and takes over the gesture with the original pointer coordinates.
 

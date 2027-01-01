@@ -1196,6 +1196,8 @@ dependencies = [
  "peniko",
  "serde_json",
  "tempfile",
+ "wayland-client",
+ "wayland-protocols",
  "winit",
 ]
 

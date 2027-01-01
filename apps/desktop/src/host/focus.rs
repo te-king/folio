@@ -22,14 +22,34 @@ impl Focus {
 
 impl Client {
     pub(super) fn keyboard(&self) -> Keyboard {
-        self.state.windows.shell.keyboard(
+        if self.focused
+            && let Some(id) = self.state.quit_window()
+            && self.session.as_ref().is_none_or(|s| s.mapped(id))
+            && let Some(key) = self.state.windows.lookup(Content::Window(App::Guest(id)))
+        {
+            return Keyboard::Window(key);
+        }
+        let shell = &self.state.windows.shell;
+        let target = shell.keyboard(
             self.focused,
             self.state.dialog.is_some(),
             self.switcher.is_some(),
-        )
+        );
+        // A panel can take input even while the window it floats over has no
+        // buffer. Dialogs and the switcher still come first.
+        if target == Keyboard::Desktop
+            && let Some(key) = shell.active()
+            && self.focused_popup().is_some()
+        {
+            return Keyboard::Window(key);
+        }
+        target
     }
 
     pub(super) fn focused_popup(&self) -> Option<crate::App> {
+        if self.state.quitting() {
+            return None;
+        }
         let app = self.state.panels.focused?;
         (self.state.windows.active() == Some(app.owner()) && self.state.panels.popup(app))
             .then_some(app)

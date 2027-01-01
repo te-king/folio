@@ -30,6 +30,7 @@ pub enum Action {
     Accept,
     Preset(&'static Preset),
     Dismiss,
+    QuitNow,
     Files(FilesAction),
 }
 impl Action {
@@ -64,6 +65,7 @@ impl Action {
             ["accept"] => Accept,
             ["dismiss"] => Dismiss,
             ["new-files"] => NewFiles,
+            ["quit-now"] => QuitNow,
             args => {
                 if let Some(preset) = app.presets().iter().find(|p| p.command == cmd) {
                     Preset(preset)
@@ -107,6 +109,7 @@ impl fmt::Display for Action {
             Generate => "generate",
             Activate => "activate",
             Accept => "accept",
+            QuitNow => "quit-now",
             Dismiss => "dismiss",
             NewFiles => "new-files",
             Files(action) => return action.fmt(f),
@@ -127,6 +130,7 @@ impl Dialog {
                 Self::Proposal(_) => matches!(command, Confirm),
                 Self::Files(..) | Self::Closed | Self::OutcomeUnknown => false,
                 Self::Review(..) => matches!(command, Accept),
+                Self::Quit(_) => matches!(command, QuitNow),
             }
     }
 }
@@ -181,6 +185,7 @@ mod tests {
                     Generate,
                     Activate,
                     Accept,
+                    QuitNow,
                     Dismiss,
                 ],
             );

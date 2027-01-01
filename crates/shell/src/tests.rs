@@ -151,9 +151,146 @@ fn switch_commit_revalidates_the_frozen_order() {
     cycle.step(false);
     assert_eq!(cycle.selected(), 2);
     ws.close(c);
-    cycle.commit(&mut ws);
+    assert!(!cycle.commit(&mut ws));
     assert_eq!(ws.active(), Some(a));
-    ws.switcher(true).unwrap().commit(&mut ws);
+    assert!(ws.switcher(true).unwrap().commit(&mut ws));
     assert_eq!(ws.active(), Some(b));
     assert!(!ws.minimized(b));
+}
+
+#[test]
+fn switcher_groups_destinations_and_rechecks_even_hidden_owners() {
+    let (mut ws, owner, other) = pair();
+    let prompt = ws.open(MIN, false);
+    ws.set_navigation([(prompt, Navigation::Modal(owner))]);
+    let choice = ws.switcher(false).unwrap();
+    assert_eq!(choice.candidates(), [prompt, other]);
+    assert_eq!(choice.selected(), 0);
+    assert!(choice.commit(&mut ws));
+    assert_eq!(ws.active(), Some(prompt));
+    let choice = ws.switcher(false).unwrap();
+    assert_eq!(choice.selected(), 1);
+    ws.set_navigation([]);
+    assert!(!choice.commit(&mut ws));
+    assert_eq!(ws.active(), Some(prompt));
+    ws.set_navigation([(prompt, Navigation::Modal(owner))]);
+    let choice = ws.switcher(false).unwrap();
+    ws.close(owner);
+    assert!(!choice.commit(&mut ws));
+    assert_eq!(ws.active(), Some(prompt));
+
+    // A stale projection must never put a departed ID in the chooser.
+    ws.set_navigation([(owner, Navigation::Modal(other))]);
+    assert_eq!(ws.switcher(false).unwrap().candidates(), [prompt, other]);
+    ws.set_navigation([(other, Navigation::Modal(owner))]);
+    assert!(!ws.navigate(owner));
+    assert_eq!(ws.active(), Some(prompt));
+}
+
+#[test]
+fn fallback_promotes_only_the_final_prompt_and_preserves_window_state() {
+    for close in [false, true] {
+        let (mut ws, document, other) = pair();
+        let save = ws.open(MIN, false);
+        let folder = ws.open(MIN, false);
+        ws.set_navigation([
+            (save, Navigation::Modal(document)),
+            (folder, Navigation::Modal(save)),
+        ]);
+        ws.show(other);
+        assert_eq!(ws.shown(), [other]);
+        if close {
+            ws.close(other);
+        } else {
+            ws.hide(other);
+        }
+        assert_eq!(ws.keyboard(true, false, false), Keyboard::Window(folder));
+        assert_eq!(ws.shown(), [folder]);
+        assert_eq!(
+            ws.recent().nth(1),
+            Some(if close { document } else { other })
+        );
+        // Minimizing the active leaf can't immediately restore it.
+        ws.hide(folder);
+        assert_eq!(ws.active(), Some(save));
+        ws.close(save);
+        assert_eq!(ws.active(), Some(document));
+        ws.tile_all();
+        assert_eq!(ws.active(), Some(document));
+    }
+}
+
+#[test]
+fn batched_minimization_never_promotes_a_departing_sibling() {
+    let (mut ws, document, other) = pair();
+    let older = ws.open(MIN, false);
+    let newer = ws.open(MIN, false);
+    ws.set_navigation([
+        (older, Navigation::Modal(document)),
+        (newer, Navigation::Modal(document)),
+    ]);
+    ws.activate(other);
+    ws.hide_where(|id| [other, newer].contains(&id));
+    assert_eq!(ws.active(), Some(older));
+    assert_eq!(
+        ws.recent().collect::<Vec<_>>(),
+        [older, other, document, newer]
+    );
+    // Restoring the group re-enables the newer prompt, even though
+    // the older sibling is closer to the front of the stack.
+    ws.tile_all();
+    ws.show(document);
+    assert_eq!(ws.active(), Some(newer));
+    ws.close(newer);
+    ws.show(document);
+    assert_eq!(ws.active(), Some(older));
+}
+
+#[test]
+fn waiting_windows_preserve_layout_and_explicit_choices_but_yield_fallback() {
+    for close in [false, true] {
+        let (mut ws, document, waiting) = pair();
+        let prompt = ws.open(MIN, false);
+        let current = ws.open(MIN, false);
+        ws.float(&[]);
+        ws.activate(waiting);
+        ws.activate(current);
+        let placement = ws.placement(waiting);
+        ws.set_navigation([
+            (waiting, Navigation::Waiting),
+            (prompt, Navigation::Modal(document)),
+        ]);
+        assert_eq!(ws.active(), Some(current));
+        if close {
+            ws.close(current);
+        } else {
+            ws.hide(current);
+        }
+        assert_eq!(ws.active(), Some(prompt));
+        assert_eq!(ws.placement(waiting), placement);
+        assert!(!ws.minimized(waiting));
+        assert!(ws.switcher(false).unwrap().candidates().contains(&waiting));
+        ws.set_navigation([(prompt, Navigation::Modal(document))]);
+        assert_eq!(ws.active(), Some(prompt));
+        ws.close(prompt);
+        assert_eq!(ws.active(), Some(waiting));
+    }
+}
+
+#[test]
+fn a_waiting_tile_can_finish_startup_without_restoring_minimized_windows() {
+    let (mut ws, ready, waiting) = pair();
+    ws.resize(Area::new(390, 844));
+    ws.set_navigation([(waiting, Navigation::Waiting)]);
+    ws.hide(ready);
+    assert_eq!(ws.shown(), [waiting]);
+    assert_eq!(ws.keyboard(true, false, false), Keyboard::Desktop);
+    assert_eq!(ws.keyboard(true, true, false), Keyboard::Dialog);
+    assert_eq!(ws.keyboard(true, false, true), Keyboard::Switcher);
+    assert!(ws.minimized(ready));
+    ws.set_navigation([]);
+    assert_eq!(ws.active(), Some(waiting));
+    assert_eq!(ws.keyboard(true, false, false), Keyboard::Window(waiting));
+    ws.hide(waiting);
+    assert_eq!(ws.active(), None);
 }

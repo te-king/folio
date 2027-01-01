@@ -163,44 +163,88 @@ fn popup_is_composited_then_dismissed_on_focus_transfer() -> Result<()> {
     let base = display.wait_for_frame(FIRST, WAIT)?;
     let other = display.wait_for_frame(second, WAIT)?;
     terminal.input(Input::Focus(true));
-    for dismiss in ["escape", "outside", "switch"] {
+    for dismiss in ["escape", "outside", "pressed", "switch-held", "switch"] {
         terminal.input(Input::Motion(200., 170.));
-        terminal.input(Input::Button {
-            code: 0x111,
-            down: true,
-        });
+        let open = terminal
+            .input_with_token(Input::Button {
+                code: 0x111,
+                down: true,
+            })
+            .unwrap();
         let start = Instant::now();
-        loop {
+        let center = loop {
             let menu = display.wait_for_frame(FIRST, WAIT.saturating_sub(start.elapsed()))?;
             if menu.layers.len() > base.layers.len() {
                 let layer = menu.layers.last().unwrap();
                 assert!(layer.origin.0 > 0 && layer.origin.1 > 0);
-                break;
+                break Input::Motion(
+                    layer.origin.0 as f64 + layer.width as f64 / (2. * layer.scale as f64),
+                    layer.origin.1 as f64 + layer.height as f64 / (2. * layer.scale as f64),
+                );
             }
+        };
+        if dismiss != "switch-held" {
+            terminal.input(Input::Button {
+                code: 0x111,
+                down: false,
+            });
         }
-        terminal.input(Input::Button {
-            code: 0x111,
-            down: false,
-        });
+        let press = |motion| {
+            terminal.input(motion);
+            terminal
+                .input_with_token(Input::Button {
+                    code: 0x110,
+                    down: true,
+                })
+                .unwrap()
+        };
+        let mut cancelled = None;
         match dismiss {
-            "escape" => {
+            "escape" | "pressed" => {
+                if dismiss == "pressed" {
+                    cancelled = Some(press(center));
+                }
                 for down in [true, false] {
                     terminal.input(Input::Key { code: 1, down });
                 }
             }
             "outside" => {
-                terminal.input(Input::Motion(550., 410.));
-                for down in [true, false] {
-                    terminal.input(Input::Button { code: 0x110, down });
-                }
+                cancelled = Some(press(Input::Motion(550., 410.)));
+                terminal.input(Input::Button {
+                    code: 0x110,
+                    down: false,
+                });
             }
-            _ => display.control(second).input(Input::Focus(true)),
+            _ => {
+                if dismiss == "switch-held" {
+                    cancelled = Some(open);
+                }
+                display.control(second).input(Input::Focus(true));
+            }
         }
         loop {
             let next = display.wait_for_frame(FIRST, WAIT.saturating_sub(start.elapsed()))?;
             if next.layers.len() == base.layers.len() {
                 break;
             }
+        }
+        assert_eq!(
+            display.take().cancelled_presses,
+            cancelled.into_iter().collect(),
+            "{dismiss}"
+        );
+        if dismiss == "pressed" {
+            terminal.input(Input::Button {
+                code: 0x110,
+                down: false,
+            });
+        }
+        if dismiss == "switch-held" {
+            terminal.input(Input::Button {
+                code: 0x111,
+                down: false,
+            });
+            terminal.input(Input::Focus(true));
         }
     }
     let start = Instant::now();

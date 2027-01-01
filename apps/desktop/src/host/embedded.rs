@@ -1,13 +1,19 @@
 //! CSS owns the slot. The connection and latest image outlive individual DOM
 //! nodes, so switching windows never restarts the client.
+use super::frames::Press;
 use anyhow::Result;
 use anyrender::{PaintScene, Scene};
 use blitz_dom::{BaseDocument, BoundingRect, Widget};
-use blitz_traits::events::{BlitzPointerEvent, MouseEventButton, PointerCoords, UiEventData};
+use blitz_traits::events::{MouseEventButton, PointerCoords, UiEventData};
 use folio_wayland::{Compositor, Frame, Input, Launch, PressId, Size, WindowId};
 use kurbo::{Affine, Rect, RoundedRect};
 use peniko::{Blob, Fill, ImageAlphaType, ImageBrush, ImageData, ImageFormat};
-use std::{cell::RefCell, collections::BTreeMap, ffi::OsString, rc::Rc, time::Duration};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    ffi::OsString,
+    rc::Rc,
+};
 use winit::platform::scancode::PhysicalKeyExtScancode;
 
 fn element(id: WindowId) -> String {
@@ -81,7 +87,7 @@ impl Image {
 }
 
 struct Slot {
-    size: Size,
+    size: Option<Size>,
     visible: bool,
     image: Option<Image>,
 }
@@ -133,8 +139,7 @@ pub(super) struct Session {
     pub display: Compositor,
     slots: BTreeMap<WindowId, Rc<RefCell<Slot>>>,
     hovering: Option<WindowId>,
-    buttons: Vec<u32>,
-    primary: Option<(PressId, BlitzPointerEvent)>,
+    buttons: BTreeMap<u32, (PressId, Press)>,
     pub focused: Option<WindowId>,
 }
 
@@ -166,18 +171,17 @@ impl Session {
             display,
             slots: BTreeMap::new(),
             hovering: None,
-            buttons: vec![],
-            primary: None,
+            buttons: BTreeMap::new(),
             focused: None,
         };
         for (i, launch) in launches.iter().enumerate() {
             let id = WindowId::first(i);
-            session.add(id, launch.size);
+            session.add(id, Some(launch.size));
             session.bind(dom, id);
         }
         Ok(session)
     }
-    pub fn add(&mut self, id: WindowId, size: Size) {
+    pub fn add(&mut self, id: WindowId, size: Option<Size>) {
         self.slots.insert(
             id,
             Rc::new(RefCell::new(Slot {
@@ -202,16 +206,6 @@ impl Session {
                 .set_custom_widget(node, Box::new(Surface(self.slots[&id].clone())));
         }
     }
-    pub fn snapshot(&self) -> Result<()> {
-        let start = std::time::Instant::now();
-        for &id in self.slots.keys() {
-            let frame = self
-                .display
-                .wait_for_frame(id, Duration::from_secs(8).saturating_sub(start.elapsed()))?;
-            self.present(id, Some(frame));
-        }
-        Ok(())
-    }
     #[cfg(test)]
     pub fn dimensions(&self, id: WindowId) -> Option<Size> {
         self.slots.get(&id)?.borrow().image.as_ref().map(|i| i.size)
@@ -226,11 +220,7 @@ impl Session {
     }
     /// Configure from the resolved CSS rectangle before painting. Return
     /// whether visible clients already match it (fixed-size clients may not).
-    pub fn sync_layout(
-        &mut self,
-        dom: &BaseDocument,
-        windows: &crate::windows::WindowBindings,
-    ) -> bool {
+    pub fn sync_layout(&mut self, dom: &BaseDocument) -> bool {
         let mut ready = true;
         for (&key, slot) in &self.slots {
             let bounds = dom
@@ -238,17 +228,17 @@ impl Session {
                 .and_then(|id| dom.get_client_bounding_rect(id))
                 .filter(|r| r.width > 0. && r.height > 0.);
             let mut slot = slot.borrow_mut();
-            let visible = windows
-                .lookup(crate::windows::Content::Window(crate::App::Guest(key)))
-                .is_some_and(|id| windows.shell.shown().contains(&id));
+            // Use the same presented surface that supplies input and size.
+            // A save prompt can temporarily replace the workspace.
+            let visible = bounds.is_some();
             if slot.visible != visible {
                 slot.visible = visible;
                 self.display.control(key).set_visible(visible);
             }
-            if visible && let Some(r) = bounds {
+            if let Some(r) = bounds {
                 let size = (r.width.round() as i32, r.height.round() as i32);
-                if size != slot.size {
-                    slot.size = size;
+                if Some(size) != slot.size {
+                    slot.size = Some(size);
                     self.display.control(key).resize(size);
                 }
                 ready &= slot.image.as_ref().is_some_and(|image| image.size == size);
@@ -262,10 +252,22 @@ impl Session {
         }
         ready
     }
-    pub fn present(&self, id: WindowId, frame: Option<Frame>) {
-        if let Some(slot) = self.slots.get(&id) {
-            slot.borrow_mut().image = frame.map(Into::into);
-        }
+    pub fn mapped(&self, id: WindowId) -> bool {
+        self.slots
+            .get(&id)
+            .is_some_and(|slot| slot.borrow().image.is_some())
+    }
+
+    /// Only a map or unmap can affect focus. Ordinary repaints do not
+    /// need to revisit the toplevel hierarchy.
+    pub fn present(&self, id: WindowId, frame: Option<Frame>) -> bool {
+        let Some(slot) = self.slots.get(&id) else {
+            return false;
+        };
+        let mut slot = slot.borrow_mut();
+        let changed = slot.image.is_some() != frame.is_some();
+        slot.image = frame.map(Into::into);
+        changed
     }
     fn send(&self, id: WindowId, input: Input) {
         self.display.control(id).input(input);
@@ -278,14 +280,29 @@ impl Session {
             self.send(id, Input::Leave);
         }
     }
+    /// The guest has one Wayland pointer. Once captured, another touch
+    /// cannot move it, release its buttons or cancel the gesture.
+    pub fn other_pointer(&self, event: &UiEventData) -> bool {
+        use UiEventData::*;
+        let Some((_, press)) = self.buttons.values().next() else {
+            return false;
+        };
+        matches!(event, PointerDown(p) | PointerMove(p) | PointerUp(p)
+            | PointerCancel(p) | PointerLeave(p) if p.id != press.pointer)
+    }
+    pub fn cancel_presses(&mut self, cancelled: &BTreeSet<PressId>) {
+        self.buttons
+            .retain(|_, (press, _)| !cancelled.contains(press));
+    }
     /// Hand the implicit client grab to the frame manager. Balance the
     /// original press now, since the shell will own the physical release.
-    pub fn take_press(&mut self, id: WindowId, token: PressId) -> Option<BlitzPointerEvent> {
-        if self.focused != Some(id) || self.buttons != [0x110] || self.primary.as_ref()?.0 != token
+    pub fn take_press(&mut self, id: WindowId, token: PressId) -> Option<Press> {
+        if self.focused != Some(id)
+            || self.buttons.len() != 1
+            || self.buttons.get(&0x110)?.0 != token
         {
             return None;
         }
-        self.buttons.clear();
         self.send(
             id,
             Input::Button {
@@ -293,14 +310,12 @@ impl Session {
                 down: false,
             },
         );
-        self.primary.take().map(|(_, p)| p)
+        self.buttons.remove(&0x110).map(|(_, p)| p)
     }
     pub fn blur(&mut self) {
-        self.primary = None;
+        self.buttons.clear();
         if let Some(id) = self.focused.take() {
-            for code in std::mem::take(&mut self.buttons) {
-                self.send(id, Input::Button { code, down: false });
-            }
+            // The seat balances all held input when focus ends.
             self.send(id, Input::Focus(false));
         }
     }
@@ -352,8 +367,11 @@ impl Session {
     pub fn hit(&self, dom: &BaseDocument, coords: PointerCoords) -> Option<WindowId> {
         self.point(dom, coords).map(|(id, _, _)| id)
     }
-    fn motion(&mut self, dom: &BaseDocument, coords: PointerCoords) -> Option<WindowId> {
+    fn motion(&mut self, dom: &mut BaseDocument, coords: PointerCoords) -> Option<WindowId> {
         if let Some((key, x, y)) = self.point(dom, coords) {
+            // Guest motion bypasses Blitz. Retire its last pointer position
+            // so a later layout cannot hover a control under the old point.
+            dom.clear_hover();
             if self.hovering != Some(key) {
                 self.leave();
             }
@@ -365,7 +383,7 @@ impl Session {
             None
         }
     }
-    pub fn input(&mut self, dom: &BaseDocument, event: &UiEventData) -> bool {
+    pub fn input(&mut self, dom: &mut BaseDocument, event: &UiEventData) -> bool {
         use UiEventData::*;
         match event {
             PointerMove(p) => self.motion(dom, p.coords).is_some(),
@@ -385,24 +403,22 @@ impl Session {
                     if self.focused != Some(id) {
                         return false;
                     }
-                    if self.buttons.contains(&code) {
-                        return true;
+                    if let Entry::Vacant(entry) = self.buttons.entry(code)
+                        && let Some(token) = self
+                            .display
+                            .control(id)
+                            .input_with_token(Input::Button { code, down })
+                    {
+                        entry.insert((token, p.into()));
                     }
-                    self.buttons.push(code);
-                } else if let Some(i) = self.buttons.iter().position(|&button| button == code) {
-                    self.buttons.swap_remove(i);
                 } else {
-                    return false;
-                }
-                let press = self
-                    .display
-                    .control(id)
-                    .input_with_token(Input::Button { code, down });
-                if code == 0x110 {
-                    self.primary = press.map(|token| (token, p.clone()));
-                }
-                if !down && self.buttons.is_empty() {
-                    self.motion(dom, p.coords);
+                    if self.buttons.remove(&code).is_none() {
+                        return false;
+                    }
+                    self.send(id, Input::Button { code, down });
+                    if self.buttons.is_empty() {
+                        self.motion(dom, p.coords);
+                    }
                 }
                 true
             }

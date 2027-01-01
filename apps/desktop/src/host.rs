@@ -1,12 +1,15 @@
 //! The shell and the snapshot renderer share the parser, resources and widgets.
+mod application;
 mod embedded;
 mod focus;
 mod frames;
+mod input;
 mod rendering;
 mod switcher;
-use crate::windows::{Content, LayoutSession};
+use crate::windows::{Content, FocusBatch, LayoutSession};
 use embedded::Session;
-use folio_wayland::{Update, WindowId};
+use folio_wayland::{Changes, Update, WindowId};
+use input::{Intent, Trigger};
 
 use crate::{
     App,
@@ -17,10 +20,10 @@ use anyhow::Result;
 use anyrender_vello::VelloWindowRenderer;
 use folio_renderer::{attach, parse, render};
 
-use blitz_dom::{BaseDocument, DocGuard, DocGuardMut, Document, EventDriver, EventHandler, NodeId};
+use blitz_dom::{BaseDocument, DocGuard, DocGuardMut, Document, NodeId};
 use blitz_html::HtmlDocument;
 use blitz_shell::{BlitzApplication, BlitzShellProxy, WindowConfig, create_default_event_loop};
-use blitz_traits::events::{DomEvent, DomEventData, EventState, UiEvent};
+use blitz_traits::events::UiEvent;
 use keyboard_types::{Key, NamedKey};
 use std::{
     ffi::OsString,
@@ -42,8 +45,7 @@ pub fn snapshot(
     } else {
         let mut client = Client::new(state, w, h);
         client.layout = layout;
-        client.embed(argv)?;
-        client.session.as_ref().unwrap().snapshot()?;
+        client.embed_ready(argv)?;
         if let Some(index) = client.state.plugins.registrations.inspect.take() {
             let app = App::Guest(WindowId::first(index));
             client.state.inspect_for_export(app)?;
@@ -58,7 +60,7 @@ pub fn snapshot(
             client.read_guest();
             client.dom.resolve_at_time_origin();
             let session = client.session.as_mut().unwrap();
-            let ready = session.sync_layout(&client.dom, &client.state.windows);
+            let ready = session.sync_layout(&client.dom);
             let remaining = deadline.saturating_duration_since(Instant::now());
             let wait = if ready {
                 remaining.min(Duration::from_millis(50))
@@ -81,76 +83,6 @@ pub fn snapshot(
     )?;
     Ok(())
 }
-/// A command stays encoded until its target window is known.
-enum Trigger {
-    Edit,
-    Command(String),
-}
-struct Intent {
-    app: Option<App>,
-    trigger: Trigger,
-    value: String,
-    panel: bool,
-}
-struct Input<'a>(&'a mut Option<Intent>);
-impl EventHandler for Input<'_> {
-    fn handle_event(
-        &mut self,
-        chain: &[NodeId],
-        event: &mut DomEvent,
-        doc: &mut dyn Document,
-        state: &mut EventState,
-    ) {
-        let dom = doc.inner();
-        let attr = |name: &str| {
-            chain.iter().find_map(|&id| {
-                dom.get_node(id)?
-                    .element_data()?
-                    .attr(blitz_dom::LocalName::from(name))
-            })
-        };
-        let command = |text: &str| Trigger::Command(text.to_owned());
-        let trigger = match &event.data {
-            DomEventData::Input(_) if attr("data-field").is_some() => Some(Trigger::Edit),
-            DomEventData::Click(_) => attr("data-action").map(command).or_else(|| {
-                attr("data-app").map(|_| Trigger::Command(Action::Activate.to_string()))
-            }),
-            DomEventData::KeyDown(k) if k.key == Key::Named(NamedKey::Escape) => {
-                Some(Trigger::Command(Action::Cancel.to_string()))
-            }
-            DomEventData::KeyDown(k) if k.key == Key::Named(NamedKey::Enter) => {
-                attr("data-enter").map(command)
-            }
-            DomEventData::Submit(_) => {
-                state.prevent_default();
-                None
-            }
-            _ => None,
-        };
-        if let Some(trigger) = trigger {
-            let app = attr("data-app").and_then(App::from_key);
-            let field = attr("data-field").unwrap_or("editor");
-            let value = dom
-                .get_element_by_id(field)
-                .and_then(|id| dom.get_node(id)?.element_data()?.text_input_data())
-                .map(|e| e.editor.text().to_string())
-                .unwrap_or_default();
-            if let Trigger::Command(text) = &trigger
-                && *text != Action::Activate.to_string()
-            {
-                state.prevent_default();
-            }
-            state.request_redraw();
-            *self.0 = Some(Intent {
-                app,
-                trigger,
-                value,
-                panel: attr("data-panel").is_some(),
-            });
-        }
-    }
-}
-
 struct Client {
     // Close interaction sockets before the compositor waits for its children.
     state: Desktop,
@@ -158,6 +90,7 @@ struct Client {
     dom: HtmlDocument,
     previous: view::Scene,
     grab: Option<frames::Grab>,
+    press: Option<input::Press>,
     frame_dirty: bool,
     layout_deferred: bool,
     switcher: Option<switcher::Switcher>,
@@ -180,6 +113,7 @@ impl Client {
             state,
             previous,
             grab: None,
+            press: None,
             frame_dirty: false,
             layout_deferred: false,
             switcher: None,
@@ -201,22 +135,60 @@ impl Client {
         {
             self.state.error = Some(warning);
         }
+        self.state.windows.sync_navigation(|id| session.mapped(id));
         self.session = Some(session);
         self.apply_keyboard(false);
         Ok(())
     }
+    /// Wait for the first frame of every launch, as snapshots and tests need.
+    fn embed_ready(&mut self, argv: &[&[OsString]]) -> Result<()> {
+        use std::time::{Duration, Instant};
+        self.embed(argv)?;
+        let session = self.session.as_ref().unwrap();
+        let mut updates = Changes::default();
+        let start = Instant::now();
+        for index in 0..argv.len() {
+            let id = WindowId::first(index);
+            let frame = session
+                .display
+                .wait_for_frame(id, Duration::from_secs(8).saturating_sub(start.elapsed()))?;
+            updates.windows.insert(id, Update::Present(Some(frame)));
+        }
+        self.apply_guest_updates(updates);
+        Ok(())
+    }
     fn read_guest(&mut self) -> bool {
-        let Some(session) = &mut self.session else {
+        let Some(session) = &self.session else {
             return false;
         };
-        let updates = session.display.take();
+        self.apply_guest_updates(session.display.take())
+    }
+    fn apply_guest_updates(&mut self, updates: Changes) -> bool {
+        if updates.is_empty() {
+            return false;
+        }
+        // A panel over the window has its own keyboard focus. The program
+        // below cannot take that away by opening or closing windows.
+        let foreground = self
+            .state
+            .windows
+            .guest()
+            .filter(|_| self.state.dialog.is_none() && self.focused_popup().is_none());
+        let session = self.session.as_mut().unwrap();
+        session.cancel_presses(&updates.cancelled_presses);
         let repaint = !updates.windows.is_empty();
-        let mut rebuild = false;
+        let mut rebuild = !updates.exits.is_empty();
+        let mut focus = FocusBatch {
+            parents: updates.parents,
+            modal: updates.modal,
+            minimized: updates.minimized,
+            ..Default::default()
+        };
+        let mut closed = Vec::new();
         for (id, update) in updates.windows {
             match update {
                 Update::Present(frame) => {
                     if !self.state.windows.names.contains_key(&id) {
-                        let Some(image) = &frame else { continue };
                         let title = self
                             .state
                             .windows
@@ -224,53 +196,59 @@ impl Client {
                             .get(&WindowId::first(id.client))
                             .map_or("Application", String::as_str);
                         let title = format!("{title} · {}", id.number + 1);
-                        let activate = self.state.dialog.is_none()
-                            && self
-                                .state
-                                .windows
-                                .guest()
-                                .is_some_and(|w| w.client == id.client);
-                        self.state.windows.open(id, title, false);
+                        self.state.guest_opened(id, title);
                         if let Some(layout) = &self.layout {
                             layout.place(&mut self.state.windows, Content::Window(App::Guest(id)));
                         }
-                        if activate {
-                            self.state.windows.activate(Content::Window(App::Guest(id)));
+                        if let Some(owner) = foreground {
+                            self.state.windows.native.arriving(id, owner);
                         }
-                        session.add(id, image.size);
+                        session.add(id, frame.as_ref().map(|image| image.size));
                         rebuild = true;
                     }
-                    if frame.is_some()
-                        && self
-                            .state
-                            .plugins
-                            .registrations
-                            .inspect
-                            .map(WindowId::first)
-                            == Some(id)
+                    let mapped = frame.is_some();
+                    if session.present(id, frame) {
+                        if mapped {
+                            focus.first_frames.insert(id);
+                        } else {
+                            focus.unmapped.insert(id);
+                        }
+                    }
+                    let inspect = &mut self.state.plugins.registrations.inspect;
+                    if mapped
+                        && inspect.map(WindowId::first) == Some(id)
                         && self.state.dialog.is_none()
                     {
-                        self.state.plugins.registrations.inspect = None;
+                        *inspect = None;
                         self.state.windows.activate(Content::Window(App::Guest(id)));
                         if let Err(e) = self.state.inspect(App::Guest(id)) {
                             self.state.error = Some(e.to_string());
                         }
                         rebuild = true;
                     }
-                    session.present(id, frame);
                 }
                 Update::Closed => {
                     session.remove(id);
-                    self.state.guest_exited(id);
+                    closed.push(id);
                     rebuild = true;
                 }
             }
         }
-        for id in updates.minimized {
-            self.state.windows.hide(Content::Window(App::Guest(id)));
-            rebuild = true;
+        let exits = updates.exits;
+        let focus_changed = rebuild || !focus.is_empty();
+        let keyboard_changed = foreground
+            .is_some_and(|id| focus.first_frames.contains(&id) || focus.unmapped.contains(&id));
+        if focus_changed {
+            let owner = foreground
+                .filter(|id| self.state.dialog.is_none() && !exits.contains_key(&id.client));
+            rebuild |= self.state.windows.resolve_native_focus(owner, focus, |id| {
+                session.mapped(id) && !exits.contains_key(&id.client)
+            });
         }
-        for (index, result) in updates.exits {
+        for id in closed {
+            self.state.guest_exited(id);
+        }
+        for (index, result) in exits {
             let ids: Vec<_> = self
                 .state
                 .windows
@@ -286,31 +264,73 @@ impl Client {
             if let Err(reason) = result {
                 self.state.error = Some(reason);
             }
-            rebuild = true;
         }
-        if rebuild {
-            self.update();
-            self.commit_layout();
+        let quitting = self.state.quit_window();
+        let mut refresh = rebuild;
+        if quitting.is_some() && (rebuild || focus_changed) {
+            let effect = self.state.continue_quit(|id| session.mapped(id));
+            refresh |= repaint || effect != Effect::None || quitting != self.state.quit_window();
+            if refresh {
+                self.layout_deferred = true;
+                self.finish(Ok(effect));
+            }
+        } else if rebuild {
+            self.finish(Ok(Effect::Commit));
+        }
+        // The active window can lose or regain input while the layout stays
+        // the same, and a hint alone can invalidate a tentative switch.
+        if !refresh && focus_changed && (self.check_switcher() || keyboard_changed) {
+            self.apply_keyboard(false);
+            refresh = true;
         }
         let drag = updates
             .drag
             .is_some_and(|(id, press, kind)| self.client_drag(id, press, kind));
-        rebuild || repaint || drag
+        refresh || repaint || drag
+    }
+
+    fn finish(&mut self, result: Result<Effect>) {
+        match result {
+            Err(e) => self.state.error = Some(e.to_string()),
+            Ok(Effect::None) => {}
+            Ok(Effect::Commit) => self.commit_layout(),
+            Ok(Effect::CloseClient(id)) => {
+                if let Some(session) = &self.session {
+                    session.display.control(id).close();
+                }
+            }
+            Ok(Effect::Quit) => {
+                // Keep the layout from before the windows started closing.
+                self.layout = None;
+                self.dom.shell_provider.request_window_close();
+                return;
+            }
+        }
+        self.update();
     }
     fn commit_layout(&mut self) {
-        // A guest may open or close during a drag. Defer that commit until
-        // release or cancellation, when the tentative geometry is gone.
-        self.layout_deferred = self.grab.is_some();
-        if !self.layout_deferred
-            && let Some(session) = &mut self.layout
-        {
+        self.layout_deferred = true;
+        self.flush_layout();
+    }
+    /// A program may open or close windows during a drag or while Folio is
+    /// closing. Save when that ends, not the temporary arrangement.
+    fn flush_layout(&mut self) {
+        if !self.layout_deferred || self.grab.is_some() || self.state.quitting() {
+            return;
+        }
+        self.layout_deferred = false;
+        if let Some(session) = &mut self.layout {
             session.commit(&self.state.windows);
         }
     }
     fn update(&mut self) -> bool {
+        self.flush_layout();
         self.check_switcher();
         let editor = self.remember_editor();
         self.focus.prune(&self.state.windows);
+        if self.state.dialog.is_none() {
+            self.state.windows.commit_selection();
+        }
         self.state.prepare_previews();
         let changed = self.reconcile(view::scene(&self.state));
         self.apply_keyboard(editor.is_some_and(|id| self.dom.get_node(id).is_none()));
@@ -332,33 +352,49 @@ impl Document for Client {
         self.resize_desktop();
         self.dom.resolve_and_settle(now, waker);
         if let Some(session) = &mut self.session {
-            session.sync_layout(&self.dom, &self.state.windows);
+            session.sync_layout(&self.dom);
         }
     }
     fn handle_ui_event(&mut self, event: UiEvent) {
         use blitz_traits::events::UiEventData::*;
+        let click = input::Click::begin(&mut self.press, &event.data);
         let keyboard = matches!(
             event.data,
             KeyDown(_) | KeyUp(_) | Ime(_) | Paste(_) | AppleStandardKeybinding(_)
         );
-        if !self.focused && keyboard {
+        if !self.focused && (keyboard || matches!(event.data, PointerDown(_))) {
             return;
         }
         if matches!(event.data, PointerDown(_) | WindowBlur | KeyDown(_)) {
             self.remember_editor();
         }
-        if self.switch_event(&event.data) || self.frame_event(&event.data) {
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.other_pointer(&event.data))
+            || self.switch_event(&event.data)
+            || self.frame_event(&event.data)
+        {
             return;
         }
-        if self.state.dialog.is_none()
-            && self.switcher.is_none()
-            && let KeyDown(k) = &event.data
+        if let KeyDown(k) = &event.data
             && k.key == Key::Named(NamedKey::Escape)
-            && let Some(app) = self.focused_popup()
         {
-            let _ = self.state.dispatch(app, Action::Dismiss, "", true);
-            self.update();
-            return;
+            if self.state.quitting() {
+                let result = self
+                    .state
+                    .dispatch(self.state.target(), Action::Cancel, "", false);
+                self.finish(result);
+                return;
+            }
+            if self.state.dialog.is_none()
+                && self.switcher.is_none()
+                && let Some(app) = self.focused_popup()
+            {
+                let result = self.state.dispatch(app, Action::Dismiss, "", true);
+                self.finish(result);
+                return;
+            }
         }
         match &event.data {
             WindowBlur | WindowFocus => {
@@ -403,12 +439,12 @@ impl Document for Client {
             _ if keyboard => self.apply_keyboard(false),
             _ => {}
         }
-        if self.state.dialog.is_none()
+        if (self.state.dialog.is_none() || self.state.quitting())
             && self.focused
             && let Some(session) = &mut self.session
-            && session.input(&self.dom, &event.data)
+            && session.input(&mut self.dom, &event.data)
         {
-            if matches!(event.data, PointerDown(_)) {
+            if self.state.dialog.is_none() && matches!(event.data, PointerDown(_)) {
                 self.update();
                 self.commit_layout();
             }
@@ -417,14 +453,12 @@ impl Document for Client {
         if self.traverse(&event.data) {
             return;
         }
-        let mut action = None;
-        EventDriver::new(&mut self.dom, Input(&mut action)).handle_ui_event(event);
         if let Some(Intent {
             app,
             trigger,
             value,
             panel,
-        }) = action
+        }) = self.html_input(event, click)
         {
             let Trigger::Command(text) = trigger else {
                 if let Some(app) = app
@@ -438,19 +472,15 @@ impl Document for Client {
                 return;
             };
             let owner = app.unwrap_or_else(|| self.state.target());
+            // A queued update can change where this command lands.
+            let quitting = self.state.quitting();
+            self.read_guest();
+            if quitting && !self.state.quitting() {
+                return;
+            }
             let result = Action::decode(owner, &text)
                 .and_then(|action| self.state.dispatch(owner, action, &value, panel));
-            match result {
-                Err(e) => self.state.error = Some(e.to_string()),
-                Ok(Effect::None) => {}
-                Ok(Effect::Commit) => self.commit_layout(),
-                Ok(Effect::CloseClient(id)) => {
-                    if let Some(session) = &mut self.session {
-                        session.display.control(id).close();
-                    }
-                }
-            }
-            self.update();
+            self.finish(result);
         }
     }
     fn poll(&mut self, cx: Option<Context<'_>>) -> bool {
@@ -488,7 +518,7 @@ pub fn launch(
         VelloWindowRenderer::new(),
         attr,
     ));
-    event_loop.run_app(Box::new(shell))?;
+    event_loop.run_app(Box::new(application::Application(shell)))?;
     Ok(())
 }
 

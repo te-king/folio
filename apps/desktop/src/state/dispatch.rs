@@ -82,6 +82,7 @@ impl Desktop {
                 return Ok(self.focus(app, from_panel));
             }
             A::Activate => return Ok(self.focus(app, from_panel)),
+            A::QuitNow => return Ok(Effect::Quit),
             A::Cancel => unreachable!("handled above"),
         }
         Ok(Effect::Commit)

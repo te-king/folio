@@ -7,9 +7,25 @@ use blitz_traits::events::{BlitzPointerEvent, BlitzPointerId, MouseEventButton, 
 use folio_shell::{Gesture, WindowId};
 use keyboard_types::{Key, NamedKey};
 
+/// Minimal origin shared by frame presses and native drag transfers.
+#[derive(Clone, Copy)]
+pub(super) struct Press {
+    pub(super) pointer: BlitzPointerId,
+    x: f32,
+    y: f32,
+}
+impl From<&BlitzPointerEvent> for Press {
+    fn from(p: &BlitzPointerEvent) -> Self {
+        Self {
+            pointer: p.id,
+            x: p.coords.client_x,
+            y: p.coords.client_y,
+        }
+    }
+}
+
 pub(super) struct Grab {
-    pointer: BlitzPointerId,
-    origin: (f32, f32),
+    origin: Press,
     gesture: Gesture,
 }
 
@@ -79,26 +95,22 @@ impl Client {
             && let Some(session) = &mut self.session
             && let Some(p) = session.take_press(id, press)
         {
-            return self.start_grab(&p, key, kind);
+            return self.start_grab(p, key, kind);
         }
         false
     }
 
-    fn start_grab(&mut self, p: &BlitzPointerEvent, key: WindowId, kind: Drag) -> bool {
-        let Some(gesture) =
-            self.state
-                .windows
-                .shell
-                .begin_drag(key, kind, p.coords.client_x.round() as i32)
+    fn start_grab(&mut self, origin: Press, key: WindowId, kind: Drag) -> bool {
+        let Some(gesture) = self
+            .state
+            .windows
+            .shell
+            .begin_drag(key, kind, origin.x.round() as i32)
         else {
             return false;
         };
         self.dom.clear_hover();
-        self.grab = Some(Grab {
-            gesture,
-            pointer: p.id,
-            origin: (p.coords.client_x, p.coords.client_y),
-        });
+        self.grab = Some(Grab { gesture, origin });
         if let Some(session) = &mut self.session {
             session.leave();
         }
@@ -113,8 +125,8 @@ impl Client {
 
     fn drag_frame(&mut self, p: &BlitzPointerEvent) {
         let Some(grab) = &mut self.grab else { return };
-        let dx = (p.coords.client_x - grab.origin.0).round() as i32;
-        let dy = (p.coords.client_y - grab.origin.1).round() as i32;
+        let dx = (p.coords.client_x - grab.origin.x).round() as i32;
+        let dy = (p.coords.client_y - grab.origin.y).round() as i32;
         let gesture = &mut grab.gesture;
         let first = !gesture.moved();
         let previous = gesture.target();
@@ -164,7 +176,7 @@ impl Client {
         }
     }
 
-    fn cancel_grab(&mut self) {
+    pub(super) fn cancel_grab(&mut self) {
         if let Some(g) = self.grab.take()
             && g.gesture.moved()
         {
@@ -173,9 +185,7 @@ impl Client {
             self.update();
             self.redraw_frames();
         }
-        if self.layout_deferred {
-            self.commit_layout();
-        }
+        self.flush_layout();
     }
 
     pub(super) fn frame_event(&mut self, event: &UiEventData) -> bool {
@@ -188,7 +198,7 @@ impl Client {
             self.cancel_grab();
         }
         if let Some(g) = &self.grab {
-            let pointer = g.pointer;
+            let pointer = g.origin.pointer;
             match event {
                 PointerMove(p) if p.id == pointer => self.drag_frame(p),
                 PointerUp(p) if p.id == pointer && p.button == MouseEventButton::Main => {
@@ -221,7 +231,7 @@ impl Client {
             && !self.session.as_ref().is_some_and(|s| s.grabbed())
             && let Some((window, kind)) = self.handle_at(p)
         {
-            return self.start_grab(p, window, kind);
+            return self.start_grab(p.into(), window, kind);
         }
         false
     }

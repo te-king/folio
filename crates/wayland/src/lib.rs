@@ -71,9 +71,21 @@ impl std::fmt::Display for WindowId {
     }
 }
 
+impl std::str::FromStr for WindowId {
+    type Err = anyhow::Error;
+
+    fn from_str(value: &str) -> Result<Self> {
+        let (client, number) = value.split_once('-').context("Expected client-number")?;
+        Ok(Self {
+            client: client.parse()?,
+            number: number.parse()?,
+        })
+    }
+}
+
 /// Identity of the initiating button press across the host/compositor boundary.
 /// A delayed client request cannot take over a subsequent drag.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PressId(u64);
 
 #[derive(Debug)]
@@ -86,23 +98,46 @@ enum Request {
 }
 
 pub enum Update {
+    /// A live toplevel, including creation before the first buffer and
+    /// subsequent unmaps. Only Closed or a client exit ends its lifetime.
     Present(Option<Frame>),
     Closed,
 }
+
+/// Why a toplevel's parent link changed. An unmap severs a link just
+/// like explicit detachment, but also identifies the last mapped parent.
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum ParentChange {
+    Set(Option<WindowId>),
+    Unmapped(WindowId),
+}
+
 /// Coalesce frames per window. A disconnect or a window disappearing cannot
 /// be lost to another surface's animation.
 #[derive(Default)]
 pub struct Changes {
     pub windows: BTreeMap<WindowId, Update>,
+    /// The last xdg-toplevel parent change per child. A frame can neither
+    /// erase a parent change nor be required for one.
+    pub parents: BTreeMap<WindowId, ParentChange>,
+    /// Latest xdg-dialog hint. It can change independently of both
+    /// parentage and buffers. False also covers dialog object destruction.
+    pub modal: BTreeMap<WindowId, bool>,
     pub minimized: BTreeSet<WindowId>,
+    /// Presses that the seat rejected or ended before physical release.
+    /// A later frame can replace an unmap, but cannot revive its grabs.
+    pub cancelled_presses: BTreeSet<PressId>,
     pub drag: Option<(WindowId, PressId, Drag)>,
     pub exits: BTreeMap<usize, Result<(), String>>,
 }
 impl Changes {
     pub fn is_empty(&self) -> bool {
         self.windows.is_empty()
+            && self.parents.is_empty()
+            && self.modal.is_empty()
             && self.exits.is_empty()
             && self.minimized.is_empty()
+            && self.cancelled_presses.is_empty()
             && self.drag.is_none()
     }
 }
@@ -112,20 +147,33 @@ struct Mailbox {
     wake: Box<dyn Fn() + Send + Sync>,
 }
 impl Mailbox {
-    fn publish(&self, change: impl FnOnce(&mut Changes)) {
-        change(&mut self.latest.lock().unwrap());
+    /// Never wake the host halfway through a dispatch. A client can
+    /// replace its last window with a save prompt in that dispatch.
+    fn publish(&self, batch: Changes) {
+        if batch.is_empty() {
+            return;
+        }
+        {
+            let mut current = self.latest.lock().unwrap();
+            if current.is_empty() {
+                *current = batch;
+            } else {
+                current.windows.extend(batch.windows);
+                current.parents.extend(batch.parents);
+                current.modal.extend(batch.modal);
+                current.minimized.extend(batch.minimized);
+                current.exits.extend(batch.exits);
+                current.cancelled_presses.extend(batch.cancelled_presses);
+                current.drag = batch.drag.or(current.drag);
+            }
+            // The request may have arrived in this dispatch or in an
+            // earlier one that the host hasn't read yet.
+            current.drag = current
+                .drag
+                .filter(|(_, press, _)| !current.cancelled_presses.contains(press));
+        }
         self.ready.notify_all();
         (self.wake)();
-    }
-    fn update(&self, id: WindowId, update: Update) {
-        self.publish(|c| {
-            c.windows.insert(id, update);
-        });
-    }
-    fn exited(&self, client: usize, result: Result<(), String>) {
-        self.publish(|c| {
-            c.exits.insert(client, result);
-        });
     }
 }
 #[derive(Clone)]
@@ -140,18 +188,12 @@ impl Control {
     pub fn input(&self, event: Input) {
         self.input_with_token(event);
     }
-    /// Returns the token for a primary press, used by xdg-shell drag requests.
+    /// Identify each button press across delayed drag requests and cancellations.
     pub fn input_with_token(&self, event: Input) -> Option<PressId> {
         use std::sync::atomic::{AtomicU64, Ordering};
         static NEXT: AtomicU64 = AtomicU64::new(1);
-        let press = matches!(
-            event,
-            Input::Button {
-                code: 0x110,
-                down: true
-            }
-        )
-        .then(|| PressId(NEXT.fetch_add(1, Ordering::Relaxed)));
+        let press = matches!(event, Input::Button { down: true, .. })
+            .then(|| PressId(NEXT.fetch_add(1, Ordering::Relaxed)));
         self.0.send(Request::Input(self.1, event, press)).ok()?;
         press
     }
@@ -271,9 +313,10 @@ impl Compositor {
             .name("folio-wayland".into())
             .spawn(move || {
                 if let Err(e) = server::run(clients, rx, shared.clone()) {
-                    for i in 0..count {
-                        shared.exited(i, Err(format!("{e:#}")));
-                    }
+                    shared.publish(Changes {
+                        exits: (0..count).map(|i| (i, Err(format!("{e:#}")))).collect(),
+                        ..Changes::default()
+                    });
                 }
             })?;
         Ok(Self {
@@ -342,5 +385,146 @@ impl Drop for ManagedProcess {
             let _ = self.0.kill();
             let _ = self.0.wait();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn window_ids_round_trip_and_reject_malformed_components() {
+        for id in [
+            WindowId::first(0),
+            WindowId {
+                client: usize::MAX,
+                number: u32::MAX,
+            },
+        ] {
+            assert_eq!(id.to_string().parse::<WindowId>().unwrap(), id);
+        }
+        for key in ["", "0", "-1", "1-", "1-2-3", "a-1", "2-4294967296"] {
+            assert!(key.parse::<WindowId>().is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn parent_and_modal_changes_coalesce_independently_of_each_other_and_buffers() {
+        let mailbox = Mailbox {
+            latest: Mutex::default(),
+            ready: Condvar::new(),
+            wake: Box::new(|| {}),
+        };
+        let owner = WindowId::first(0);
+        let child = WindowId {
+            client: 0,
+            number: 1,
+        };
+        let reparent = |parent| {
+            mailbox.publish(Changes {
+                parents: BTreeMap::from([(child, parent)]),
+                ..Changes::default()
+            })
+        };
+        let hint = |modal| {
+            mailbox.publish(Changes {
+                modal: BTreeMap::from([(child, modal)]),
+                ..Changes::default()
+            })
+        };
+        hint(true);
+        reparent(ParentChange::Set(Some(owner)));
+        mailbox.publish(Changes {
+            windows: BTreeMap::from([(child, Update::Present(None))]),
+            ..Changes::default()
+        });
+        assert_eq!(
+            mailbox.latest.lock().unwrap().parents[&child],
+            ParentChange::Set(Some(owner))
+        );
+        assert!(mailbox.latest.lock().unwrap().modal[&child]);
+        reparent(ParentChange::Set(None));
+        hint(false);
+        assert_eq!(
+            mailbox.latest.lock().unwrap().parents[&child],
+            ParentChange::Set(None)
+        );
+        reparent(ParentChange::Unmapped(owner));
+        mailbox.publish(Changes {
+            windows: BTreeMap::from([(child, Update::Closed)]),
+            ..Changes::default()
+        });
+        let batch = mailbox.latest.lock().unwrap();
+        assert_eq!(batch.parents[&child], ParentChange::Unmapped(owner));
+        assert!(!batch.modal[&child]);
+        assert!(matches!(batch.windows[&child], Update::Closed));
+    }
+
+    #[test]
+    fn cancellation_survives_coalescing_and_only_retires_the_matching_drag() {
+        let mailbox = Mailbox {
+            latest: Mutex::default(),
+            ready: Condvar::new(),
+            wake: Box::new(|| {}),
+        };
+        let window = WindowId::first(0);
+        let drag = |press| (window, PressId(press), Drag::Move);
+        mailbox.publish(Changes {
+            drag: Some(drag(1)),
+            ..Changes::default()
+        });
+        mailbox.publish(Changes {
+            cancelled_presses: [PressId(1)].into(),
+            ..Changes::default()
+        });
+        assert!(mailbox.latest.lock().unwrap().drag.is_none());
+        mailbox.publish(Changes {
+            drag: Some(drag(3)),
+            cancelled_presses: [PressId(2)].into(),
+            ..Changes::default()
+        });
+        let batch = mailbox.latest.lock().unwrap();
+        assert_eq!(batch.drag, Some(drag(3)));
+        assert_eq!(batch.cancelled_presses, [PressId(1), PressId(2)].into());
+    }
+
+    #[test]
+    fn one_wake_per_dispatch_preserves_lifetimes_across_unread_frames() {
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let counter = wakes.clone();
+        let mailbox = Mailbox {
+            latest: Mutex::default(),
+            ready: Condvar::new(),
+            wake: Box::new(move || {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }),
+        };
+        let owner = WindowId::first(0);
+        let prompt = WindowId {
+            client: 0,
+            number: 1,
+        };
+        let other = WindowId::first(1);
+        mailbox.publish(Changes::default());
+        mailbox.publish(Changes {
+            windows: BTreeMap::from([
+                (owner, Update::Present(None)),
+                (other, Update::Present(None)),
+            ]),
+            minimized: BTreeSet::from([other]),
+            ..Changes::default()
+        });
+        mailbox.publish(Changes {
+            windows: BTreeMap::from([(owner, Update::Closed), (prompt, Update::Present(None))]),
+            exits: BTreeMap::from([(2, Ok(()))]),
+            ..Changes::default()
+        });
+        assert_eq!(wakes.load(Ordering::Relaxed), 2);
+        let batch = mailbox.latest.lock().unwrap();
+        assert!(matches!(batch.windows[&owner], Update::Closed));
+        assert!(matches!(batch.windows[&prompt], Update::Present(None)));
+        assert!(batch.windows.contains_key(&other) && batch.minimized.contains(&other));
+        assert!(batch.exits[&2].is_ok());
     }
 }

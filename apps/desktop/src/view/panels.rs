@@ -299,7 +299,7 @@ pub fn editor(
     button.primary data-action=(action.to_string()){(text)}}
 }
 pub(super) fn dialog(s: &Desktop) -> Markup {
-    let Some(Modal { owner, kind }) = &s.dialog else {
+    let Some(Modal { owner, kind }) = s.dialog.as_ref().filter(|_| !s.quitting()) else {
         return html! {};
     };
     let owner = *owner;
@@ -316,6 +316,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         Dialog::Ask{..}=>{"Ask Folio"}
                         Dialog::Files(dialog)=>{(dialog.title())}
                         Dialog::Review(_,_)=>{"Review suggestion"}
+                        Dialog::Quit(_)=>{}
                     }
                 }
                 @if !matches!(kind,Dialog::Waiting(_,crate::state::interaction::Job::Apply(_))){
@@ -352,6 +353,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     @else if s.assistant.model.is_some(){(editor("","Describe a panel…",Action::Generate,"Generate"))}
                 }
                 Dialog::Files(dialog)=>{(dialog.html(s.browser(owner)))}
+                Dialog::Quit(_)=>{}
                 Dialog::Review(source,panel)=>{
                     p{(if panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}
                     pre{(source)}

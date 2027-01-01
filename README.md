@@ -81,6 +81,8 @@ Live sessions save window placement to `$XDG_STATE_HOME/folio/layout.json` (norm
 
 Folio remembers the size, snap region, stacking and maximization of each window, including ones you have closed. It starts the programs you ask for and puts them back where they were. Without programs it opens Files. Layout files never start programs.
 
+Closing Folio asks each program to close in turn, so it can offer to save. Press **Escape** or **Keep working** to stop, or **Quit now** to end programs that do not respond.
+
 Windows that open later also return to their saved places. A fresh `--cascade` forgets earlier positions.
 
 Programs are matched by executable name. Several launches of the same executable use their order on the command line, and windows from one launch use their creation order.
