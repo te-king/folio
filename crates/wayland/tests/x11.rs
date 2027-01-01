@@ -292,6 +292,13 @@ window.connect("key-press-event", key)
     display.compositor.set_clipboard("from outside é".into());
     press(&display, FIRST, v);
     display.title(FIRST, "from outside é")?;
+    // Each paste used to answer the next one with a failure, now and then.
+    for n in 0..8 {
+        let text = format!("paste {n}");
+        display.compositor.set_clipboard(text.as_str().into());
+        press(&display, FIRST, v);
+        display.title(FIRST, &text)?;
+    }
 
     press(&display, FIRST, c);
     copied(&display, "from X11 é")?;

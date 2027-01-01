@@ -1,6 +1,6 @@
 //! An xdg_dialog_v1 becomes inert when its xdg_toplevel is destroyed.
 //! Smithay 0.7 stores the hint on wl_surface and checks for changes
-//! before invoking modal_changed. Gate requests before that comparison
+//! before invoking dialog_hint_changed. Gate requests before that comparison
 //! so a retired dialog cannot suppress a reused surface's next hint.
 use super::{Client, Server, ToplevelSurface, XdgDialogState};
 use smithay::{
@@ -13,7 +13,7 @@ use smithay::{
             DataInit, Dispatch, DisplayHandle, delegate_dispatch, delegate_global_dispatch,
         },
     },
-    wayland::shell::xdg::dialog::XdgDialogHandler,
+    wayland::shell::xdg::dialog::{ToplevelDialogHint, XdgDialogHandler},
 };
 
 delegate_global_dispatch!(Server: [XdgWmDialogV1: ()] => XdgDialogState);
@@ -36,7 +36,8 @@ impl Dispatch<XdgDialogV1, ToplevelSurface> for Server {
 }
 
 impl XdgDialogHandler for Server {
-    fn modal_changed(&mut self, top: ToplevelSurface, modal: bool) {
+    fn dialog_hint_changed(&mut self, top: ToplevelSurface, hint: ToplevelDialogHint) {
+        let modal = hint == ToplevelDialogHint::Modal;
         if let Some(id) = self.toplevel_id(&top) {
             self.pending.modal.insert(id, modal);
         }

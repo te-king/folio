@@ -52,9 +52,7 @@ use smithay::{
         seat::WaylandFocus,
         selection::{
             SelectionHandler,
-            data_device::{
-                ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
-            },
+            data_device::{ClientDndGrabHandler, DataDeviceHandler, DataDeviceState},
             primary_selection::PrimarySelectionState,
         },
         shell::xdg::{
@@ -104,6 +102,9 @@ struct Window {
     size: Size,
     visible: bool,
     closing: bool,
+    /// Smithay forgets these when the window is hidden, before Folio hears of it.
+    parent: Option<WlSurface>,
+    decoration: Option<DecorationMode>,
     callbacks: Vec<WlCallback>,
 }
 impl Window {
@@ -116,6 +117,8 @@ impl Window {
             size,
             visible: true,
             closing: false,
+            parent: None,
+            decoration: None,
             callbacks: vec![],
         }
     }
@@ -147,6 +150,7 @@ impl Window {
         };
         top.with_pending_state(|p| {
             p.size = Some(self.size.into());
+            p.decoration_mode = self.decoration;
             p.states.set(xdg_toplevel::State::Maximized);
             if active {
                 p.states.set(xdg_toplevel::State::Activated);
@@ -271,6 +275,7 @@ pub(super) fn run(
             subpixel: Subpixel::Unknown,
             make: "Folio".into(),
             model: "Embedded".into(),
+            serial_number: "Unknown".into(),
         },
     );
     let mode = Mode {
@@ -566,11 +571,13 @@ impl Server {
         if self.hovering == Some(id) {
             self.leave();
         }
-        let Some(top) = self.windows[&id].xdg() else {
+        let window = self.windows.get_mut(&id).unwrap();
+        let link = window.parent.take();
+        let Some(top) = window.xdg().cloned() else {
             return;
         };
-        let parent = if let Some(surface) = top.parent() {
-            Self::set_parent(top, None);
+        let parent = if let Some(surface) = link {
+            Self::set_parent(&top, None);
             let parent = self.mapped_parent(id, &surface);
             // Preserve the last link even when set_parent, buffer removal
             // and destruction all reach the host in the same dispatch.
@@ -582,12 +589,12 @@ impl Server {
         };
         // xdg-shell transfers a departing parent's children to its own
         // parent, or detaches them if no mapped ancestor remains.
-        for (&child, window) in &self.windows {
-            if child.client == id.client
-                && let Some(other) = window.xdg()
-                && other.parent().as_ref() == Some(top.wl_surface())
-            {
-                Self::set_parent(other, parent.as_ref().map(|(_, root)| root.clone()));
+        for (&child, window) in &mut self.windows {
+            if child.client == id.client && window.parent.as_ref() == Some(top.wl_surface()) {
+                window.parent = parent.as_ref().map(|(_, root)| root.clone());
+                if let Some(other) = window.xdg() {
+                    Self::set_parent(other, window.parent.clone());
+                }
                 self.pending.parents.insert(
                     child,
                     ParentChange::Set(parent.as_ref().map(|(key, _)| *key)),
@@ -667,6 +674,9 @@ impl XdgDecorationHandler for Server {
     }
     fn request_mode(&mut self, window: ToplevelSurface, mode: DecorationMode) {
         window.with_pending_state(|state| state.decoration_mode = Some(mode));
+        if let Some(id) = self.toplevel_id(&window) {
+            self.windows.get_mut(&id).unwrap().decoration = Some(mode);
+        }
         if window.is_initial_configure_sent() {
             window.send_pending_configure();
         }
@@ -717,6 +727,7 @@ impl XdgShellHandler for Server {
             }
             key
         });
+        self.windows.get_mut(&id).unwrap().parent = top.parent();
         self.pending.parents.insert(id, ParentChange::Set(parent));
     }
     fn toplevel_destroyed(&mut self, top: ToplevelSurface) {
@@ -854,40 +865,39 @@ impl CompositorHandler for Server {
             }
             return;
         };
+        let active = self.focused == Some(id);
         let w = self.windows.get_mut(&id).unwrap();
         w.callbacks.extend(callbacks);
         w.tree.dirty = true;
         let popup = w.popups.find(surface).cloned();
         let (top, root) = (w.xdg().cloned(), w.root() == Some(surface));
+        // Hiding a window starts it over. Its next commit asks for a size again.
+        let hiding =
+            matches!(assignment, Some(BufferAssignment::Removed)) && w.tree.mapped(surface);
         if let Some(p) = &popup {
-            if p.wl_surface() == surface && !p.is_initial_configure_sent() {
+            if p.wl_surface() == surface && !hiding && !p.is_initial_configure_sent() {
                 let _ = p.send_configure();
             }
         } else if let Some(top) = &top
             && root
+            && !hiding
             && !top.is_initial_configure_sent()
         {
+            w.configure(active);
             top.send_configure();
         }
         match assignment {
             Some(BufferAssignment::NewBuffer(buffer)) => {
-                if popup
-                    .as_ref()
-                    .map(|p| p.ensure_configured())
-                    .or_else(|| top.as_ref().map(|t| t.ensure_configured()))
-                    .unwrap_or(true)
-                {
-                    self.output.enter(surface);
-                    let result = if transform != wl_output::Transform::Normal {
-                        Err(anyhow::anyhow!("Rotated Wayland buffers are not supported"))
-                    } else {
-                        shm::capture(&buffer, scale, geometry)
-                            .and_then(|image| w.tree.insert(surface, image))
-                    };
-                    if let Err(e) = result {
-                        // A bad client must not tear down its neighbours.
-                        surface.post_error(2u32, format!("{e:#}"));
-                    }
+                self.output.enter(surface);
+                let result = if transform != wl_output::Transform::Normal {
+                    Err(anyhow::anyhow!("Rotated Wayland buffers are not supported"))
+                } else {
+                    shm::capture(&buffer, scale, geometry)
+                        .and_then(|image| w.tree.insert(surface, image))
+                };
+                if let Err(e) = result {
+                    // A bad client must not tear down its neighbours.
+                    surface.post_error(2u32, format!("{e:#}"));
                 }
                 buffer.release();
             }
@@ -897,9 +907,6 @@ impl CompositorHandler for Server {
                 w.tree.remove(surface);
                 if root {
                     w.popups.dismiss(&mut w.tree);
-                    if let Some(top) = &top {
-                        top.reset_initial_configure_sent();
-                    }
                     if mapped {
                         self.unmap_toplevel(id);
                     }
@@ -940,14 +947,11 @@ impl BufferHandler for Server {
     fn buffer_destroyed(&mut self, _: &WlBuffer) {}
 }
 impl DataDeviceHandler for Server {
-    fn data_device_state(&self) -> &DataDeviceState {
-        &self.data
+    fn data_device_state(&mut self) -> &mut DataDeviceState {
+        &mut self.data
     }
 }
 impl ClientDndGrabHandler for Server {}
-impl ServerDndGrabHandler for Server {
-    fn send(&mut self, _: String, _: OwnedFd, _: Seat<Self>) {}
-}
 delegate_output!(Server);
 delegate_compositor!(Server);
 delegate_xdg_shell!(Server);

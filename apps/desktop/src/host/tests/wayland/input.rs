@@ -157,10 +157,18 @@ pub(super) fn reattach(
     }
     assert_ne!(editor.input.depressed, 0);
     top._move(seat, editor.input.serial.unwrap());
+    queue.roundtrip(&mut editor)?;
+    let size = *editor.sizes.last().unwrap();
+    assert!(size.0 > 0 && size.1 > 0);
+    editor.sizes.clear();
     surface.attach(None, 0, 0);
     surface.commit();
+    queue.roundtrip(&mut editor)?;
+    assert_eq!(editor.sizes, [], "configured before it opened again");
     editor.mapped.clear();
     surface.commit();
+    queue.roundtrip(&mut editor)?;
+    assert_eq!(editor.sizes.first(), Some(&size));
     editor.enter(&mut queue, surface)?;
     assert_eq!(editor.input.depressed, 0);
     assert!(!editor.input.inherited);

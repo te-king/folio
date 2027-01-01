@@ -230,6 +230,8 @@ fn send_enter(c: &mut Client) {
 #[derive(Default)]
 struct Editor {
     close: bool,
+    /// From every configure.
+    sizes: Vec<(i32, i32)>,
     mapped: Vec<wl_surface::WlSurface>,
     focus: Option<wl_surface::WlSurface>,
     pressed: Option<wl_surface::WlSurface>,
@@ -442,9 +444,15 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Editor {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let xdg_toplevel::Event::Close = event {
-            assert!(!state.close, "No secondary window was reviewed");
-            state.close = true;
+        match event {
+            xdg_toplevel::Event::Close => {
+                assert!(!state.close, "No secondary window was reviewed");
+                state.close = true;
+            }
+            xdg_toplevel::Event::Configure { width, height, .. } => {
+                state.sizes.push((width, height));
+            }
+            _ => {}
         }
     }
 }

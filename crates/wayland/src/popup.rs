@@ -7,10 +7,7 @@ use super::{
 use smithay::{
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::Rectangle,
-    wayland::{
-        compositor::with_states,
-        shell::xdg::{PopupSurface, PositionerState, XdgPopupSurfaceData},
-    },
+    wayland::shell::xdg::{PopupSurface, PositionerState},
 };
 
 struct Entry {
@@ -35,16 +32,10 @@ impl Popups {
                 continue;
             }
             // Only use the configuration the client actually committed.
-            let pos = with_states(ancestor, |s| {
-                s.data_map
-                    .get::<XdgPopupSurfaceData>()
-                    .unwrap()
-                    .lock()
-                    .unwrap()
-                    .current
-                    .geometry
-                    .loc
-            });
+            let pos = entry
+                .popup
+                .with_committed_state(|s| s.map(|s| s.geometry.loc))
+                .unwrap_or_default();
             point = (point.0.saturating_add(pos.x), point.1.saturating_add(pos.y));
             ancestor = &entry.parent;
         }

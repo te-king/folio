@@ -230,8 +230,8 @@ impl SelectionHandler for Server {
     }
 }
 impl PrimarySelectionHandler for Server {
-    fn primary_selection_state(&self) -> &PrimarySelectionState {
-        &self.primary_selection
+    fn primary_selection_state(&mut self) -> &mut PrimarySelectionState {
+        &mut self.primary_selection
     }
 }
 delegate_primary_selection!(Server);

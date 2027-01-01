@@ -6,6 +6,8 @@ rust-version.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-smithay = { version = "0.7.1", default-features = false, features = ["wayland_frontend", "xwayland"] }
+# The commit after 0.7.1 that keeps an old paste in an X11 program from failing
+# the next one. Return to a released version once one has it.
+smithay = { git = "https://github.com/Smithay/smithay", rev = "ae6c51ba6626d7c86f94b61d10cba399e51a95dc", default-features = false, features = ["wayland_frontend", "xwayland"] }
 command-fds = "0.3.4"
 folio-shell.workspace = true
