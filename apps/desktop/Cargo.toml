@@ -33,12 +33,10 @@ keyboard-types = "0.8"
 folio-wayland = { path = "../../crates/wayland" }
 folio-layout = { path = "../../crates/layout" }
 folio-plugins = { path = "../../crates/plugins" }
-folio-assistant = { path = "../../crates/assistant" }
+folio-assistant.workspace = true
 
 folio-app = { path = "../../crates/app" }
-folio-runtime = { path = "../../crates/runtime" }
 
-folio-panels = { path = "../../crates/panels" }
 folio-ui = { path = "../../crates/ui" }
 folio-renderer = { path = "../../crates/renderer" }
 

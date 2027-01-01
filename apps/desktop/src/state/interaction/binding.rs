@@ -1,8 +1,8 @@
 //! Translate provider data into host-owned widgets. Numeric inputs still use
 //! the panel expression engine. Other drafts stay local to this binding.
 use super::*;
+use crate::panels::visible;
 use folio_interaction::{Kind, Value};
-use folio_panels::visible;
 impl Desktop {
     pub(in crate::state) fn edit_property(
         &mut self,

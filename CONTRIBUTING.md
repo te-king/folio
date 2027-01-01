@@ -7,7 +7,7 @@ cargo fmt --all -- --check
 sh scripts/check-boundaries.sh
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
-cargo test --locked -p folio-ollama loopback_protocol -- --ignored
+cargo test --locked -p folio-assistant loopback_protocol -- --ignored
 cargo run --locked -p folio-eval -- replay tools/eval/reference.json
 cargo build --locked --workspace
 ./scripts/check-render.sh

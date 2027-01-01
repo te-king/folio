@@ -3,11 +3,10 @@ use crate::{
     state::actions::{self, Action},
     windows::Content,
 };
-use folio_app::{Descriptor, InstanceId};
+use folio_app::{Descriptor, InstanceId, Registry};
 use folio_calendar::application as calendar;
 use folio_files::application as files;
 use folio_html::Capabilities;
-use folio_runtime::Registry;
 use std::sync::LazyLock;
 
 type Factory = fn() -> Box<dyn folio_ui::SessionApp>;

@@ -1,7 +1,7 @@
 pub mod interaction;
 use interaction::{ChangeMode, Job, Plugin, Proposal, Registrations};
 mod presentation;
-pub use folio_panels::{Anchor, Presentation};
+pub use crate::panels::{Anchor, Presentation};
 pub(crate) mod actions;
 mod calendar;
 mod files;
@@ -38,7 +38,7 @@ pub use folio_calendar::application::{AGENDA, FOCUS};
 #[cfg(test)]
 pub use folio_files::application::{IMAGES, RENAME, SEARCH};
 
-pub type Layer = folio_panels::Layer<EntryId>;
+pub type Layer = crate::panels::Layer<EntryId>;
 pub trait RenamePreview {
     fn plan_names(
         &self,

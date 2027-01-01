@@ -1,8 +1,8 @@
 //! Host-owned panel drafts, typed grants and review state.
 use anyhow::{Context, Result, bail, ensure};
 use clap::ValueEnum;
-use folio_html::Panel;
-use folio_interaction::{Request, Snapshot, Values};
+use folio_html::{Grant, Number, Panel};
+use folio_interaction::{Kind, Request, SelectionMode, Snapshot, Value, Values};
 
 #[derive(Default, ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presentation {
@@ -68,8 +68,6 @@ pub struct Proposal {
     pub note: String,
     pub change: Change,
 }
-use folio_html::{Grant, Number};
-use folio_interaction::{Kind, SelectionMode, Value};
 
 pub struct Binding {
     pub snapshot: Snapshot,

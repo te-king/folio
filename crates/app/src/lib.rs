@@ -1,4 +1,7 @@
 //! Stable names and reusable application slots. A shell window has a separate lifetime.
+mod registry;
+pub use registry::Registry;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AppId(pub &'static str);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

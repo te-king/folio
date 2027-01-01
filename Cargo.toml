@@ -10,12 +10,9 @@ members = [
     "crates/html",
     "crates/interaction",
     "crates/layout",
-    "crates/ollama",
-    "crates/panels",
     "crates/plugin-sdk",
     "crates/plugins",
     "crates/renderer",
-    "crates/runtime",
     "crates/shell",
     "crates/ui",
     "crates/wayland",
@@ -37,7 +34,7 @@ html5ever = "0.40.1"
 folio-html = { path = "crates/html" }
 folio-interaction = { path = "crates/interaction" }
 folio-shell = { path = "crates/shell" }
-folio-ollama = { path = "crates/ollama" }
+folio-assistant = { path = "crates/assistant" }
 maud = "0.27"
 tempfile = "3"
 

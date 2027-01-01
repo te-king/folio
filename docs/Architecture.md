@@ -14,7 +14,7 @@ Blitz uses Stylo for styles and Taffy for layout. The interactive client uses bl
 
 The HTML export contains the complete stylesheet, inline SVG and data images. The Blitz host installs a data-URI-only resource provider. HTML exports have no scripts. Event handlers live in Rust.
 
-`folio-renderer` loads data-only documents, installs the native mark, reconciles retained children and paints CPU snapshots. The live event loop, input routing, window reconciliation and Wayland widget binding stay in the host. `folio-panels` owns presentation choices, typed drafts and review state. The desktop maps these to shell windows and app-specific effects.
+`folio-renderer` loads data-only documents, installs the native mark, reconciles retained children and paints CPU snapshots. The live event loop, input routing, window reconciliation and Wayland widget binding stay in the host. `apps/desktop/src/panels.rs` owns presentation choices, typed drafts and review state. The desktop state maps these to shell windows and app-specific effects.
 
 ## Native integration
 
@@ -87,7 +87,7 @@ The calendar library owns civil dates, event IDs, availability and conflict chec
 
 The desktop maps trusted controls to commands, reads text from the Blitz editor and drives the app libraries. Each target has one replaceable assistant panel. Drafts live with the target's panel and survive same-field edits. A generation is scoped to its requesting app and revision. Cancelled or superseded responses cannot replace the user's current panel. Cancelling an in-flight HTTP request discards the response when it arrives.
 
-`crates/html` tokenizes model HTML with html5ever. It rejects malformed or unrecognized fragments before they reach the DOM. Typed blocks are rendered through the same escaped templates as native controls. No model source is interpolated as raw HTML. `crates/ollama` supplies loopback transport, shared by the desktop and headless evaluator.
+`crates/html` tokenizes model HTML with html5ever. It rejects malformed or unrecognized fragments before they reach the DOM. Typed blocks are rendered through the same escaped templates as native controls. No model source is interpolated as raw HTML. `folio_assistant::ollama` supplies loopback transport, shared by the desktop and headless evaluator.
 
 See [the panel contract](HTML.md) and [evaluation](Evaluation.md).
 
@@ -121,6 +121,7 @@ A snapshot grants typed properties. It can also grant read-only or selectable co
 
 - `folio-layout` owns the versioned file types, validation, atomic storage and coalescing writer. The desktop maps live windows and launch arguments to durable keys and reconciles late arrivals.
 - `folio-interaction` defines the wire contract and the name and integer range rules that `folio-html` also applies to generated panels. Files uses its unsafe character rule for displayed names. `folio-plugins` manages registration, sockets, worker deadlines and sidecar processes. An optional sidecar that cannot start leaves the client available. An explicit startup inspection still reports a failure.
+- `folio-app` holds app descriptors, slot IDs and the registry that resolves them.
 - `folio-assistant` accepts a provider and a prepared request. Its single worker retains only the latest waiting request. Cancellation drops queued work and suppresses stale responses. In-flight blocking Ollama calls can run until their existing timeout. The desktop also checks the owner and request ID on delivery.
 
 Run `sh scripts/check-boundaries.sh` to verify the non-graphical dependency boundaries.

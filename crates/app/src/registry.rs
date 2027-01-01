@@ -1,6 +1,6 @@
 //! Immutable registration table shared by command routing and presentation.
+use crate::{AppId, Descriptor, InstanceId};
 use anyhow::{Result, ensure};
-use folio_app::{AppId, Descriptor, InstanceId};
 pub struct Registry<T>(Vec<(&'static Descriptor, T)>);
 impl<T> Registry<T> {
     pub fn new(entries: impl IntoIterator<Item = (&'static Descriptor, T)>) -> Result<Self> {

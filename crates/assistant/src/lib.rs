@@ -1,5 +1,7 @@
 //! One running generation and at most one replacement per desktop.
 //! A blocking provider may finish after cancellation. Never publish that result.
+pub mod ollama;
+
 use anyhow::{Context, Result};
 use folio_html::Instructions;
 use std::sync::{Arc, Mutex, mpsc};
@@ -17,7 +19,7 @@ pub trait Provider: Send + 'static {
 pub struct Ollama;
 impl Provider for Ollama {
     fn generate(&mut self, r: Request) -> Result<String> {
-        Ok(folio_ollama::generate(&r.model, &r.prompt, &r.guide.system)?.response)
+        Ok(ollama::generate(&r.model, &r.prompt, &r.guide.system)?.response)
     }
 }
 
