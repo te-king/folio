@@ -10,7 +10,7 @@ use folio_wayland::{Update, WindowId};
 
 use crate::{
     App,
-    state::{Desktop, LayoutEffect},
+    state::{Desktop, LayoutEffect, actions::Action},
     view,
 };
 use anyhow::Result;
@@ -81,9 +81,14 @@ pub fn snapshot(
     )?;
     Ok(())
 }
+/// A command stays encoded until its target window is known.
+enum Trigger {
+    Edit,
+    Command(String),
+}
 struct Intent {
     app: Option<App>,
-    cmd: String,
+    trigger: Trigger,
     value: String,
     panel: bool,
 }
@@ -104,20 +109,25 @@ impl EventHandler for Input<'_> {
                     .attr(blitz_dom::LocalName::from(name))
             })
         };
-        let cmd = match &event.data {
-            DomEventData::Input(_) if attr("data-field").is_some() => Some("edit"),
-            DomEventData::Click(_) => {
-                attr("data-action").or_else(|| attr("data-app").map(|_| "activate"))
+        let command = |text: &str| Trigger::Command(text.to_owned());
+        let trigger = match &event.data {
+            DomEventData::Input(_) if attr("data-field").is_some() => Some(Trigger::Edit),
+            DomEventData::Click(_) => attr("data-action").map(command).or_else(|| {
+                attr("data-app").map(|_| Trigger::Command(Action::Activate.to_string()))
+            }),
+            DomEventData::KeyDown(k) if k.key == Key::Named(NamedKey::Escape) => {
+                Some(Trigger::Command(Action::Cancel.to_string()))
             }
-            DomEventData::KeyDown(k) if k.key == Key::Named(NamedKey::Escape) => Some("cancel"),
-            DomEventData::KeyDown(k) if k.key == Key::Named(NamedKey::Enter) => attr("data-enter"),
+            DomEventData::KeyDown(k) if k.key == Key::Named(NamedKey::Enter) => {
+                attr("data-enter").map(command)
+            }
             DomEventData::Submit(_) => {
                 state.prevent_default();
                 None
             }
             _ => None,
         };
-        if let Some(cmd) = cmd {
+        if let Some(trigger) = trigger {
             let app = attr("data-app").and_then(App::from_key);
             let field = attr("data-field").unwrap_or("editor");
             let value = dom
@@ -125,13 +135,15 @@ impl EventHandler for Input<'_> {
                 .and_then(|id| dom.get_node(id)?.element_data()?.text_input_data())
                 .map(|e| e.editor.text().to_string())
                 .unwrap_or_default();
-            if !matches!(cmd, "activate" | "edit") {
+            if let Trigger::Command(text) = &trigger
+                && *text != Action::Activate.to_string()
+            {
                 state.prevent_default();
             }
             state.request_redraw();
             *self.0 = Some(Intent {
                 app,
-                cmd: cmd.to_string(),
+                trigger,
                 value,
                 panel: attr("data-panel").is_some(),
             });
@@ -345,7 +357,7 @@ impl Document for Client {
             && k.key == Key::Named(NamedKey::Escape)
             && let Some(app) = self.focused_popup()
         {
-            let _ = self.state.panel_command(app, "dismiss", "");
+            let _ = self.state.dispatch(app, Action::Dismiss, "", true);
             self.update();
             return;
         }
@@ -410,20 +422,12 @@ impl Document for Client {
         EventDriver::new(&mut self.dom, Input(&mut action)).handle_ui_event(event);
         if let Some(Intent {
             app,
-            cmd,
+            trigger,
             value,
             panel,
         }) = action
         {
-            if let Some(session) = &mut self.session
-                && let Some(key) = cmd.strip_prefix("guest-close:")
-                && self.state.dialog.is_none()
-                && let Some(id) = self.state.windows.id(key)
-            {
-                session.display.control(id).close();
-                return;
-            }
-            if cmd == "edit" {
+            let Trigger::Command(text) = trigger else {
                 if let Some(app) = app
                     && self.state.dialog.is_none()
                     && self.state.windows.active() == Some(self.state.panel_target(app))
@@ -433,21 +437,25 @@ impl Document for Client {
                     self.update();
                 }
                 return;
-            }
-            let owner = app.unwrap_or_else(|| {
-                if cmd == "ask"
-                    && let Some(id) = self.state.windows.guest()
-                {
-                    App::Guest(id)
-                } else {
-                    self.state.context
-                }
-            });
-            let result = if panel {
-                self.state.panel_command(owner, &cmd, &value)
-            } else {
-                self.state.command(owner, &cmd, &value)
             };
+            let mut owner = app.unwrap_or(self.state.context);
+            let result = Action::decode(owner, &text, &self.state.windows).and_then(|action| {
+                match action {
+                    Action::GuestClose(id) if self.state.dialog.is_none() => {
+                        if let Some(session) = &mut self.session {
+                            session.display.control(id).close();
+                            return Ok(LayoutEffect::Unchanged);
+                        }
+                    }
+                    Action::Ask if app.is_none() => {
+                        if let Some(id) = self.state.windows.guest() {
+                            owner = App::Guest(id);
+                        }
+                    }
+                    _ => {}
+                }
+                self.state.dispatch(owner, action, &value, panel)
+            });
             match result {
                 Err(e) => self.state.error = Some(e.to_string()),
                 Ok(LayoutEffect::Unchanged) => {}

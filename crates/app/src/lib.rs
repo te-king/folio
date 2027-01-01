@@ -21,6 +21,7 @@ impl InstanceId {
         }
     }
 }
+#[derive(Debug, PartialEq, Eq)]
 pub struct Preset {
     pub command: &'static str,
     pub label: &'static str,

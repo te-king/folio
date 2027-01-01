@@ -5,7 +5,7 @@ use folio_files::ui as files;
 mod panels;
 use crate::{
     App,
-    state::{Desktop, Dialog, Presentation},
+    state::{Desktop, Dialog, Presentation, actions::Action},
     windows::{Content, HANDLES, Rect},
 };
 
@@ -107,7 +107,7 @@ pub fn scene(s: &Desktop) -> Scene {
         _ => "paired grid",
     };
     let windows = shown.iter().map(|&key| Window::new(s, key)).collect();
-    let error = html! {@if let Some(msg)=&s.error{div.toast role="alert"{(msg) button data-action="cancel" aria-label="Dismiss"{(dark("close"))}}}};
+    let error = html! {@if let Some(msg)=&s.error{div.toast role="alert"{(msg) button data-action=(Action::Cancel) aria-label="Dismiss"{(dark("close"))}}}};
     Scene {
         layout,
         windows,
@@ -139,10 +139,10 @@ impl Window {
                 let title = s.layer(app).expect("tool owner").panel.title.clone();
                 let header = html! {
                     h1{(icon("spark"))(title)}
-                    @if app!=App::Local{(tool("popup","Return to owner","split",false))}
-                    (tool("tool-hide","Minimize","minimize",false))
-                    (tool("tool-zoom","Maximize or restore","maximize",expanded))
-                    (tool("dismiss","Close panel","close",false))
+                    @if app!=App::Local{(tool(Action::Place(Presentation::Popup),"Return to owner","split",false))}
+                    (tool(Action::ToolHide,"Minimize","minimize",false))
+                    (tool(Action::ToolZoom,"Maximize or restore","maximize",expanded))
+                    (tool(Action::Dismiss,"Close panel","close",false))
                 };
                 Self {
                     frame,
@@ -201,7 +201,7 @@ impl Window {
         let style = frame_style(self.frame.bounds, self.frame.z);
         let title = &self.title;
         let (app, action) = match self.surface {
-            Surface::Native(id) => (None, Some(format!("guest-focus:{id}"))),
+            Surface::Native(id) => (None, Some(Action::GuestFocus(id))),
             Surface::Builtin(app, _) | Surface::Tool(app) => (Some(app.key()), None),
         };
         html! {
@@ -287,9 +287,9 @@ fn handles() -> Markup {
 fn guest_header(id: folio_wayland::WindowId, title: &str, expanded: bool) -> Markup {
     html! {
         h1{(icon(guest_icon(title))) (title)}
-        (tool(&format!("guest-hide:{id}"),"Minimize","minimize",false))
-        (tool(&format!("guest-zoom:{id}"),"Maximize or restore","maximize",expanded))
-        (tool(&format!("guest-close:{id}"),"Ask application to close","close",false))
+        (tool(Action::GuestHide(id),"Minimize","minimize",false))
+        (tool(Action::GuestZoom(id),"Maximize or restore","maximize",expanded))
+        (tool(Action::GuestClose(id),"Ask application to close","close",false))
     }
 }
 fn dock(s: &Desktop) -> Markup {
@@ -305,23 +305,23 @@ fn dock(s: &Desktop) -> Markup {
         .filter(|w| !matches!(w, Content::Builtin(App::CALENDAR | App::FILES)))
         .count();
     html! {nav style=(format!("height:{}px;margin-bottom:{}px",area.dock_height,area.dock_bottom)) .multiple[additional>1].crowded[additional>2] aria-label="Dock"{
-        button.ask data-action="ask" {(mark()) "Ask Folio" (dark("down"))}
+        button.ask data-action=(Action::Ask) {(mark()) "Ask Folio" (dark("down"))}
         i.divider{}
         div.tasks.with-guest[additional>0]{
             @for (index,(app,desc)) in apps.enumerate(){
-                @if index==1{button.task aria-label="Tile windows" data-action="split"{(dark("split"))}}
-                button.task.selected[active==Some(Content::Builtin(app))] aria-label=(desc.title) data-action=(format!("show:{}",app.key())) {(dark(desc.icon))}
+                @if index==1{button.task aria-label="Tile windows" data-action=(Action::Tile){(dark("split"))}}
+                button.task.selected[active==Some(Content::Builtin(app))] aria-label=(desc.title) data-action=(Action::Show(app)) {(dark(desc.icon))}
             }
             @for &app in s.browsers.keys().filter(|app|app.extra_slot().is_some()) {
-                button.task.selected[active==Some(Content::Builtin(app))] data-action=(format!("show:{}",app.key())) aria-label=(app.key()) title=(app.key()){(dark("files"))}
+                button.task.selected[active==Some(Content::Builtin(app))] data-action=(Action::Show(app)) aria-label=(app.key()) title=(app.key()){(dark("files"))}
             }
             @for app in s.windows.recent().filter_map(|w|if let Content::Tool(app)=w{Some(app)}else{None}) {
                 @if let Some(layer)=s.layer(app) {
-                    button.task.selected[active==Some(Content::Tool(app))] data-app=(app.key()) data-action="tool-show" aria-label=(layer.panel.title) title=(layer.panel.title){(dark("spark"))}
+                    button.task.selected[active==Some(Content::Tool(app))] data-app=(app.key()) data-action=(Action::ToolShow) aria-label=(layer.panel.title) title=(layer.panel.title){(dark("spark"))}
                 }
             }
             @for (&id,title) in &s.windows.names {
-                button.task.selected[s.windows.guest()==Some(id)] data-action=(format!("guest-show:{id}")) aria-label=(title) title=(title){(dark(guest_icon(title)))}
+                button.task.selected[s.windows.guest()==Some(id)] data-action=(Action::GuestShow(id)) aria-label=(title) title=(title){(dark(guest_icon(title)))}
             }
         }
         i.divider{}
@@ -355,7 +355,7 @@ pub fn files(s: &Desktop, app: App) -> Body {
         _ => None,
     };
     Body {
-        toolbar: files::toolbar(&c.files),
+        toolbar: files::toolbar(&c.files, Action::NewFiles),
         search: Some(c.files.query().to_owned()),
         rail: files::rail(&c.files),
         section: Section::Files(files::view(files::Page {
@@ -373,11 +373,11 @@ fn header(desc: &folio_app::Descriptor, body: &Body, maximized: bool) -> Markup 
     html! {
     h1{(icon(desc.icon))(desc.title)}
     (body.toolbar)
-    @if let Some(query)=&body.search{(tool("search","Search","search",!query.is_empty()))}
+    @if let Some(query)=&body.search{(tool(Action::Search,"Search","search",!query.is_empty()))}
     div.controls{
-    (tool("minimize","Minimize","minimize",false))
-    (tool("maximize","Maximize or restore","maximize",maximized))
-    (tool("close","Close","close",false))
+    (tool(Action::Minimize,"Minimize","minimize",false))
+    (tool(Action::Maximize,"Maximize or restore","maximize",maximized))
+    (tool(Action::Close,"Close","close",false))
     }
     }
 }
@@ -386,10 +386,9 @@ impl From<Body> for AppView {
         AppView {
             rail: body.rail,
             section: body.section,
-            query: body
-                .search
-                .filter(|q| !q.is_empty())
-                .map(|query| html! {button.query data-action="clear"{"Search · "(query)" ×"}}),
+            query: body.search.filter(|q| !q.is_empty()).map(
+                |query| html! {button.query data-action=(Action::Clear){"Search · "(query)" ×"}},
+            ),
         }
     }
 }

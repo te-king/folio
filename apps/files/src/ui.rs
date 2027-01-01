@@ -1,36 +1,38 @@
+use crate::application::FilesAction as F;
 use crate::model::{Browser, EntryId, Location, Place, View as FileView};
-use folio_ui::{dark, nav, tool};
-pub fn toolbar(f: &Browser) -> Markup {
+use folio_ui::{ask, dark, nav, tool};
+/// Opening another window is a desktop command, so the caller supplies it.
+pub fn toolbar(f: &Browser, new_window: impl std::fmt::Display) -> Markup {
     html! {
 
-                (tool("back","Back","prev",false))
-                (tool("forward","Forward","next",false))
+                (tool(F::Back,"Back","prev",false))
+                (tool(F::Forward,"Forward","next",false))
                 @if let Some(parent)=f.location.parent(){
-                    button.parent data-action="parent"{(parent.name())}
+                    button.parent data-action=(F::Parent){(parent.name())}
                     span.slash{"/"}
                 }
                 strong.path{(f.location.name())}
                 div.spacer{}
-                (tool("new-files","New Files window","plus",false))
-                (tool("grid","Grid","grid",f.view==FileView::Grid))
-                (tool("list","List","list",f.view==FileView::List))
+                (tool(new_window,"New Files window","plus",false))
+                (tool(F::SetView(FileView::Grid),"Grid","grid",f.view==FileView::Grid))
+                (tool(F::SetView(FileView::List),"List","list",f.view==FileView::List))
     }
 }
 pub fn rail(f: &Browser) -> Markup {
     html! {
 
                 @for (i,(place,glyph)) in [(Place::Recents,"recent"),(Place::Home,"home"),(Place::Documents,"paper"),(Place::Downloads,"download")].iter().enumerate(){
-                    @if let Some(loc)=f.place(*place){(nav(&format!("place:{i}"),&loc.name(),glyph,f.location==loc))}
+                    @if let Some(loc)=f.place(*place){(nav(F::Place(i),&loc.name(),glyph,f.location==loc))}
                 }
                 @if !f.pins.is_empty(){h3{"Pinned"}}
                 @for (i,loc) in f.pins.iter().enumerate(){
                     @let selected=matches!((loc,&f.location),(Location::Dir(p),Location::Dir(d)) if d.starts_with(p));
                     @let glyph=match loc.name().as_str(){"Pictures"=>"pictures","Archive"=>"archive",_=>"files"};
-                    (nav(&format!("pin:{i}"),&loc.name(),glyph,selected))
+                    (nav(F::Pin(i),&loc.name(),glyph,selected))
                 }
 
     div.spacer{}
-    (nav("ask","Ask Folio","spark",false))
+    (ask())
     }
 }
 use crate::storage::Kind;
@@ -53,9 +55,6 @@ pub fn file(kind: Kind) -> Markup {
         }
     }}
 }
-pub fn cmd(id: EntryId) -> String {
-    format!("entry:{}:{}", id.snapshot, id.index)
-}
 /// Scenes share the same encoded thumbnail until the cache changes.
 #[derive(PartialEq)]
 pub struct Item {
@@ -71,7 +70,7 @@ pub struct Item {
 impl Item {
     pub fn html(&self) -> Markup {
         html! {
-            button.item.faded[self.dim].picked[self.picked] data-action=(cmd(self.id)) title=(self.name){
+            button.item.faded[self.dim].picked[self.picked] data-action=(F::Entry(self.id)) title=(self.name){
                 div.art{
                     @if let Some(uri)=self.image.as_deref(){img src=(uri) alt=(self.name);}
                     @else{(file(self.kind))}
@@ -150,18 +149,18 @@ pub fn view(s: Page<'_>) -> BrowserView {
         footer{
             span{(count)@if count==1{" item"}@else{" items"}}
             @if pages>1{
-                button data-action="before" aria-label="Previous page"{(dark("prev"))}
+                button data-action=(F::Before) aria-label="Previous page"{(dark("prev"))}
                 (s.page+1)" / "(pages)
-                button data-action="after" aria-label="Next page"{(dark("next"))}
+                button data-action=(F::After) aria-label="Next page"{(dark("next"))}
             }
             div.spacer{}
             @if !list{
-                button data-action="smaller" aria-label="Smaller icons"{"−"}
+                button data-action=(F::Zoom(false)) aria-label="Smaller icons"{"−"}
                 div.scale{i style=(format!("left:{}%",f.zoom*23)){}}
-                button data-action="larger" aria-label="Larger icons"{"+"}
+                button data-action=(F::Zoom(true)) aria-label="Larger icons"{"+"}
             }
             @if matches!(f.source,crate::storage::Source::Disk(_)){
-                button data-action="refresh"{"Refresh"}
+                button data-action=(F::Refresh){"Refresh"}
             }
         }
     };

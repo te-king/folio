@@ -1,10 +1,14 @@
 mod interaction;
 use super::*;
 use crate::state::RenamePreview;
+use crate::state::actions::{CalendarAction, FilesAction};
 use crate::state::interaction::ChangeMode;
+use crate::state::{PRINT_PRESET, TICKET_PRESET};
 use folio_files::storage::Kind;
 use folio_html::{Block, Feed};
-fn rows(s: &Desktop, app: App, feed: Feed, limit: usize) -> (usize, Vec<(String, String, String)>) {
+/// The command that opens a row, its title and its detail.
+type Row = (Action, String, String);
+fn rows(s: &Desktop, app: App, feed: Feed, limit: usize) -> (usize, Vec<Row>) {
     let c = &s.calendar;
     match feed {
         Feed::Gaps => {
@@ -15,7 +19,7 @@ fn rows(s: &Desktop, app: App, feed: Feed, limit: usize) -> (usize, Vec<(String,
                     .take(limit)
                     .map(|g| {
                         (
-                            format!("gap:{}", g.key()),
+                            Action::Calendar(CalendarAction::Gap(g.key())),
                             g.date.strftime("%a, %b %-d").to_string(),
                             g.label(),
                         )
@@ -37,7 +41,7 @@ fn rows(s: &Desktop, app: App, feed: Feed, limit: usize) -> (usize, Vec<(String,
                     .take(limit)
                     .map(|e| {
                         (
-                            format!("event:{}", e.id.0),
+                            Action::Calendar(CalendarAction::Event(e.id)),
                             e.title.clone(),
                             format!("{} · {}", e.slot.date.strftime("%a"), e.slot.label()),
                         )
@@ -57,7 +61,7 @@ fn rows(s: &Desktop, app: App, feed: Feed, limit: usize) -> (usize, Vec<(String,
                     .map(|&i| {
                         let entry = &s.browser(app).files.entries()[i];
                         (
-                            files::cmd(s.browser(app).files.id(i)),
+                            Action::Files(FilesAction::Entry(s.browser(app).files.id(i))),
                             entry.name.clone(),
                             entry.size(),
                         )
@@ -108,7 +112,7 @@ pub enum PanelBlock {
     },
     Paragraph(String),
     Count(usize, String),
-    List(Vec<(String, String, String)>),
+    List(Vec<Row>),
     Form {
         app: App,
         draft: bool,
@@ -132,31 +136,31 @@ impl PanelBlock {
                 available,
             } => html! {div.actions.provider-actions{
                 @if *available {
-                    @if *changed{button.primary data-action="preview-change"{"Review changes"}}
-                    @if *undo{button data-action="restore-change"{"Review undo"}}
-                    button data-action="inspect"{"Refresh"}
+                    @if *changed{button.primary data-action=(Action::Preview(ChangeMode::Edit)){"Review changes"}}
+                    @if *undo{button data-action=(Action::Preview(ChangeMode::Undo)){"Review undo"}}
+                    button data-action=(Action::Inspect){"Refresh"}
                 }@else{small{"Provider disconnected"}}
             }},
             Self::Heading(title, mode, native) => html! {
                 div.heading{
                     strong title=(title){(title)}
                     @if *mode==Presentation::Inline{
-                        button data-action="popup" title="Float over window" aria-label="Float over window"{(dark("maximize"))}
+                        button data-action=(Action::Place(Presentation::Popup)) title="Float over window" aria-label="Float over window"{(dark("maximize"))}
                     }@else{
-                        @if !native{button data-action="inline" title="Return inline" aria-label="Return inline"{(dark("split"))}}
-                        button data-action="corner" title="Move to next corner" aria-label="Move to next corner"{(dark("next"))}
+                        @if !native{button data-action=(Action::Place(Presentation::Inline)) title="Return inline" aria-label="Return inline"{(dark("split"))}}
+                        button data-action=(Action::CycleAnchor) title="Move to next corner" aria-label="Move to next corner"{(dark("next"))}
                     }
-                    button data-action="detach" title="Open in separate window" aria-label="Open in separate window"{(dark("application"))}
-                    button data-action="dismiss" aria-label="Dismiss panel"{(dark("close"))}
+                    button data-action=(Action::Place(Presentation::Window)) title="Open in separate window" aria-label="Open in separate window"{(dark("application"))}
+                    button data-action=(Action::Dismiss) aria-label="Dismiss panel"{(dark("close"))}
                 }
             },
             Self::Number { label, name, value } => html! {
                 div.number{
                     span{(label)}
                     div.stepper{
-                        button data-action=(format!("decrease:{name}")) aria-label=(format!("Decrease {label}")){"−"}
+                        button data-action=(Action::Adjust(name.clone(),false)) aria-label=(format!("Decrease {label}")){"−"}
                         strong aria-live="polite"{(value)}
-                        button data-action=(format!("increase:{name}")) aria-label=(format!("Increase {label}")){"+"}
+                        button data-action=(Action::Adjust(name.clone(),true)) aria-label=(format!("Increase {label}")){"+"}
                     }
                 }
             },
@@ -169,7 +173,7 @@ impl PanelBlock {
                 placeholder,
             } => {
                 let field = format!("{}-prefix", app.key());
-                html! {input value=(value) id=(field) data-field=(field) data-enter="review-names" aria-label=(placeholder) placeholder=(placeholder);}
+                html! {input value=(value) id=(field) data-field=(field) data-enter=(Action::ReviewNames) aria-label=(placeholder) placeholder=(placeholder);}
             }
             Self::Names {
                 plan,
@@ -177,13 +181,13 @@ impl PanelBlock {
                 undo,
                 demo,
             } => html! {div.names{
-                @if *undo {button.primary data-action="undo-names"{"Undo demo rename"}}
+                @if *undo {button.primary data-action=(Action::UndoNames){"Undo demo rename"}}
                 @match plan{
                   Err(reason)=>p{(reason)},
                   Ok(plan)=>{
                     p{(plan.changes())" of "(plan.total())" photos" @if plan.total()>plan.rows().len(){" · first "(plan.rows().len())" shown"}}
                     @for row in plan.rows(){
-                        button.name-row data-action=(format!("toggle-name:{}:{}",row.id.snapshot,row.id.index)) aria-pressed=(row.to.is_some().to_string()){
+                        button.name-row data-action=(Action::ToggleName(row.id)) aria-pressed=(row.to.is_some().to_string()){
                            span.tick aria-hidden="true"{@if row.to.is_some(){(dark("check"))}}
                            span.names-text{
                                small{(row.from)}
@@ -192,7 +196,7 @@ impl PanelBlock {
                         }
                     }
                     @if !demo{small{"Read-only preview"}}
-                    @if plan.changes()>0{button.primary data-action="review-names"{(submit)}}
+                    @if plan.changes()>0{button.primary data-action=(Action::ReviewNames){(submit)}}
                   }
                 }
             }},
@@ -200,8 +204,8 @@ impl PanelBlock {
             Self::Count(count, label) => html! {output{(count)"  "(label)}},
             Self::List(items) => html! {ol{
                 @if items.is_empty(){li{"No results"}}
-                @for (cmd,title,info) in items{
-                    li{button data-action=(cmd){strong{(title)} small{(info)}}}
+                @for (action,title,info) in items{
+                    li{button data-action=(action){strong{(title)} small{(info)}}}
                 }
             }},
             Self::Form {
@@ -212,9 +216,13 @@ impl PanelBlock {
                 submit,
             } => {
                 let (field, action, key) = if *draft {
-                    ("calendar-title".into(), "review", "title")
+                    (
+                        "calendar-title".into(),
+                        Action::Calendar(CalendarAction::Review),
+                        "title",
+                    )
                 } else {
-                    (format!("{}-query", app.key()), "filter", "query")
+                    (format!("{}-query", app.key()), Action::Filter, "query")
                 };
                 html! {form{
                     input value=(value) id=(field) name=(key) data-field=(field) data-enter=(action) required[*draft] aria-label=(placeholder) placeholder=(placeholder);
@@ -235,7 +243,7 @@ impl PanelView {
     }
     pub fn html(&self) -> Markup {
         let class = self.class();
-        html! {aside class=(class) data-panel="true" id=(format!("panel-{}",self.app.key())) data-app=(self.app.key()) data-action="activate" aria-label=(self.title){
+        html! {aside class=(class) data-panel="true" id=(format!("panel-{}",self.app.key())) data-app=(self.app.key()) data-action=(Action::Activate) aria-label=(self.title){
             @for block in &self.blocks { (block.html()) }
         }}
     }
@@ -372,9 +380,9 @@ impl Scene {
     }
 }
 
-fn editor(value: &str, placeholder: &str, cmd: &str, text: &str) -> Markup {
-    html! {input id="editor" data-enter=(cmd) value=(value) aria-label=(placeholder) placeholder=(placeholder);
-    button.primary data-action=(cmd){(text)}}
+fn editor(value: &str, placeholder: &str, action: Action, text: &str) -> Markup {
+    html! {input id="editor" data-enter=(action) value=(value) aria-label=(placeholder) placeholder=(placeholder);
+    button.primary data-action=(action){(text)}}
 }
 pub(super) fn dialog(s: &Desktop) -> Markup {
     let Some(dialog) = &s.dialog else {
@@ -402,7 +410,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     }
                 }
                 @if !matches!(dialog,Dialog::Waiting(_,crate::state::interaction::Job::Apply(_))){
-                    button data-action="cancel" aria-label="Cancel"{(dark("close"))}
+                    button data-action=(Action::Cancel) aria-label="Cancel"{(dark("close"))}
                 }
             }
             @match dialog{
@@ -419,7 +427,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                 }
                 Dialog::Property{value,max_length,..}=>{
                     p{"Up to "(max_length)" characters. This changes the draft."}
-                    (editor(value,"Enter text","save-property","Update draft"))
+                    (editor(value,"Enter text",Action::SaveProperty,"Update draft"))
                 }
                 Dialog::Closed=>{p{"This request ended when its window closed."}}
                 Dialog::OutcomeUnknown=>{p{"The window closed before we could confirm the result. The change may have taken effect. Check the app before retrying."}}
@@ -428,26 +436,26 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         p{"For "(s.windows.names[&id]) (if s.plugins.contains_key(&s.context){" · integration enabled"}else{" · local controls only"})}
                     }@else if s.context==App::Local{p{"Standalone · local controls only"}}@else{p{"For " (s.context.registration().unwrap().0.title)}}
                     div.actions{
-                        @if s.plugins.contains_key(&s.context){button data-action="inspect"{"App controls"}}
+                        @if s.plugins.contains_key(&s.context){button data-action=(Action::Inspect){"App controls"}}
                         @if let Some((descriptor,_))=s.context.registration(){
-                            @for preset in descriptor.presets{button data-action=(preset.command){(preset.label)}}
+                            @for preset in descriptor.presets{button data-action=(Action::Preset(preset)){(preset.label)}}
                         }
-                        button data-action="tickets"{"Ticket forecast"}
-                        @if s.context.capabilities()==folio_html::Capabilities::Local{button data-action="print-estimate"{"Print estimate"}}
+                        button data-action=(Action::Preset(&TICKET_PRESET)){(TICKET_PRESET.label)}
+                        @if s.context.capabilities()==folio_html::Capabilities::Local{button data-action=(Action::Preset(&PRINT_PRESET)){(PRINT_PRESET.label)}}
                     }
                     @if s.pending.is_some(){p{"Waiting for local model…"}}
-                    @else if s.model.is_some(){(editor("","Describe a panel…","generate","Generate"))}
+                    @else if s.model.is_some(){(editor("","Describe a panel…",Action::Generate,"Generate"))}
                 }
-                Dialog::Session(_,form)=>{(editor(&form.initial,form.placeholder,"submit-session",form.submit))}
-                Dialog::Search=>{(editor(if cal{&s.calendar.query}else{s.browser(s.context).files.query()},"Contains…","filter","Search"))}
+                Dialog::Session(_,form)=>{(editor(&form.initial,form.placeholder,Action::SubmitSession,form.submit))}
+                Dialog::Search=>{(editor(if cal{&s.calendar.query}else{s.browser(s.context).files.query()},"Contains…",Action::Filter,"Search"))}
                 Dialog::Draft(slot,title)=>{
                     p{(slot.date.strftime("%A, %B %-d").to_string())" · "(slot.label())}
-                    (editor(title,"Event title","save","Save event"))
+                    (editor(title,"Event title",Action::Calendar(CalendarAction::Save),"Save event"))
                 }
                 Dialog::Event(id)=>@if let Some(e)=s.calendar.event(*id){
                     h2{(e.title)}
                     p{(e.slot.date.strftime("%A, %B %-d").to_string())" · "(e.slot.label())}
-                    button.danger data-action="remove"{"Remove event"}
+                    button.danger data-action=(Action::Calendar(CalendarAction::Remove)){"Remove event"}
                 }
                 Dialog::File(id)=>@if let Some(e)=s.browser(s.context).files.entry(*id){
                     @let browser=s.browser(s.context);
@@ -461,7 +469,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         @if let Some(to)=&row.to{p{(row.from)" → "strong{(to)}}}
                     }
                     @if s.browser(s.context).files.demo(){
-                        button.primary data-action="apply-names"{"Apply to demo"}
+                        button.primary data-action=(Action::ApplyNames){"Apply to demo"}
                     }@else{
                         p{"Read-only folder. No files will be changed."}
                     }
@@ -469,7 +477,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                 Dialog::Review(source,panel)=>{
                     p{(if panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}
                     pre{(source)}
-                    button.primary data-action="accept"{"Apply"}
+                    button.primary data-action=(Action::Accept){"Apply"}
                 }
             }
         }
