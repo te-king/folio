@@ -13,7 +13,7 @@ use folio_files::storage::Source;
 use std::{ffi::OsString, fs, path::PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
+enum Mode {
     Calendar,
     Files,
     Both,
@@ -110,7 +110,7 @@ fn commands(args: &[OsString]) -> Result<Vec<&[OsString]>> {
     );
     Ok(groups)
 }
-pub fn run(default: Mode) -> Result<()> {
+pub fn run() -> Result<()> {
     let options = Options::parse();
     let clients = commands(&options.embed)?;
     let launches = windows::Launches::new(&clients, &options.client_ids)?;
@@ -120,19 +120,16 @@ pub fn run(default: Mode) -> Result<()> {
     let standalone = options.panel.is_some()
         && options.panel_placement == state::Presentation::Window
         && options.app.is_none()
-        && default == Mode::Both
         && !embedding;
     let guest_target = embedding
         && options.app.is_none()
         && options.panel_placement != state::Presentation::Inline;
     let include_app = options.app.is_some() || (options.panel.is_some() && !guest_target);
-    let mode = options
-        .app
-        .unwrap_or(if embedding && default == Mode::Both {
-            Mode::Calendar
-        } else {
-            default
-        });
+    let mode = options.app.unwrap_or(if embedding {
+        Mode::Calendar
+    } else {
+        Mode::Both
+    });
     let paired = if embedding {
         clients.len() > 1 || include_app
     } else {
@@ -208,8 +205,6 @@ pub fn run(default: Mode) -> Result<()> {
         layout.restore(&mut state.windows, area);
         if let Some(requested) = options.app {
             state.windows.request_builtins(requested);
-        } else if !embedding && default != Mode::Both {
-            state.windows.request_builtins(default);
         }
         if !panel
             && let Some(app) = state.windows.recent().find_map(|w| match w {

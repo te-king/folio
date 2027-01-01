@@ -1,6 +1,5 @@
 [package]
 name = "folio-desktop"
-default-run = "folio"
 edition.workspace = true
 version.workspace = true
 rust-version.workspace = true
