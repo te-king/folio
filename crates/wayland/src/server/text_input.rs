@@ -34,6 +34,8 @@ struct Input {
 pub(super) struct TextInputs {
     inputs: Vec<Input>,
     focus: Option<WlSurface>,
+    /// What the host knows.
+    published: Option<TextField>,
 }
 impl TextInputs {
     pub(super) fn create_global(display: &DisplayHandle) {
@@ -86,7 +88,11 @@ impl Server {
                 purpose: field.purpose,
             })
         });
-        self.pending.text_field = Some(field);
+        // Most focus changes do not involve a field. Do not wake the host.
+        if self.text.published != field {
+            self.text.published = field.clone();
+            self.pending.text_field = Some(field);
+        }
     }
 
     pub(super) fn compose(&mut self, id: WindowId, change: Compose) {
