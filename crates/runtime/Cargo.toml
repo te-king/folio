@@ -1,9 +1,0 @@
-[package]
-name = "folio-runtime"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-
-[dependencies]
-folio-app = { path = "../app" }
-anyhow.workspace = true

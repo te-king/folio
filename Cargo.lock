@@ -1156,6 +1156,9 @@ checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 [[package]]
 name = "folio-app"
 version = "0.2.0"
+dependencies = [
+ "anyhow",
+]
 
 [[package]]
 name = "folio-assistant"
@@ -1163,7 +1166,9 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "folio-html",
- "folio-ollama",
+ "serde",
+ "serde_json",
+ "ureq",
 ]
 
 [[package]]
@@ -1197,10 +1202,8 @@ dependencies = [
  "folio-interaction",
  "folio-layout",
  "folio-notes",
- "folio-panels",
  "folio-plugins",
  "folio-renderer",
- "folio-runtime",
  "folio-shell",
  "folio-ui",
  "folio-wayland",
@@ -1223,8 +1226,8 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
+ "folio-assistant",
  "folio-html",
- "folio-ollama",
  "serde",
  "serde_json",
 ]
@@ -1284,26 +1287,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "folio-ollama"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "serde",
- "serde_json",
- "ureq",
-]
-
-[[package]]
-name = "folio-panels"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "clap",
- "folio-html",
- "folio-interaction",
-]
-
-[[package]]
 name = "folio-plugin-sdk"
 version = "0.2.0"
 dependencies = [
@@ -1336,14 +1319,6 @@ dependencies = [
  "kurbo",
  "maud",
  "peniko",
-]
-
-[[package]]
-name = "folio-runtime"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "folio-app",
 ]
 
 [[package]]

@@ -78,7 +78,7 @@ fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
                     );
                     let instructions = app.instructions();
                     let start = Instant::now();
-                    let result = folio_ollama::generate(
+                    let result = folio_assistant::ollama::generate(
                         model,
                         &folio_html::prompt(turn.prompt, current.as_deref()),
                         &instructions.system,

@@ -27,7 +27,7 @@ pub struct ResultRow {
     pub response: Option<String>,
 
     pub elapsed_ms: Option<u64>,
-    pub ollama: Option<folio_ollama::Stats>,
+    pub ollama: Option<folio_assistant::ollama::Stats>,
     #[serde(flatten)]
     pub score: Score,
 }

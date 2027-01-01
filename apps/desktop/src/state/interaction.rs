@@ -2,10 +2,10 @@
 //! consumed by one launch and expires with its first native toplevel.
 mod binding;
 use super::*;
+pub use crate::panels::{Binding, ChangeMode, Edit, Job, Proposal};
 #[cfg(test)]
 use folio_interaction::Snapshot;
 use folio_interaction::{Reply, Request};
-pub use folio_panels::{Binding, ChangeMode, Edit, Job, Proposal};
 use std::{
     os::unix::net::UnixStream,
     time::{Duration, Instant},

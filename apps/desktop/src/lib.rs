@@ -1,6 +1,7 @@
 //! One document for the desktop. Only trusted Rust templates produce DOM.
 mod applications;
 mod host;
+mod panels;
 mod state;
 mod view;
 mod windows;
