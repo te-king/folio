@@ -193,6 +193,13 @@ impl Client {
                 changed = true;
             }
         }
+        if let Some(list) = &next.programs
+            && previous.programs.as_ref().map(|p| &p.0) != Some(&list.0)
+        {
+            let id = dom.get_element_by_id("programs").expect("open dialog");
+            dom.mutate().set_inner_html(id, &list.0);
+            changed = true;
+        }
         self.previous = next;
         changed
     }

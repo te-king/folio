@@ -81,6 +81,10 @@ Ask Folio targets the selected window. Opening or cancelling Ask preserves that 
 - Choosing a document in the dock or switcher leads to the modal prompt that blocks it. A click still reaches the window under the pointer. Modal hints are advisory and grant nothing.
 - A window without an image keeps its place but cannot take keys.
 
+### Starting programs
+
+`programs.rs` reads `.desktop` entries each time the list opens, and splits `Exec` lines without a shell. `host/launcher.rs` starts the chosen program and opens its window at once, before the first frame. The display starts with the first program and runs until Folio closes. Client indices are never reused, but the layout file lets a program take the place of an earlier one that has closed. A program that disconnects may keep running to finish its work.
+
 ### Closing Folio
 
 `state/quit.rs` closes Folio by asking its programs to close, one window at a time and dialogs first. The display stays up, and the window being closed takes input so that it can show a save prompt. New prompts are not asked to close. Escape, **Keep working** or a second close request cancels. **Quit now** ends the remaining programs without waiting. The layout file keeps the arrangement from before.

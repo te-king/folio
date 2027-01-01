@@ -28,7 +28,7 @@ use smithay::{
             shell::server::xdg_toplevel,
         },
         wayland_server::{
-            Client, Display, Resource,
+            Client, Display, DisplayHandle, Resource,
             backend::{ClientData, ClientId, DisconnectReason},
             protocol::{
                 wl_buffer::WlBuffer, wl_callback::WlCallback, wl_output, wl_seat::WlSeat,
@@ -137,12 +137,13 @@ impl Window {
 
 struct Peer {
     connection: Arc<Connection>,
-    process: Option<ManagedProcess>,
+    process: ManagedProcess,
     next: u32,
     size: Size,
     disconnected: Option<Instant>,
 }
 struct Server {
+    display: DisplayHandle,
     compositor: CompositorState,
     shell: XdgShellState,
     shm: ShmState,
@@ -168,7 +169,7 @@ pub(super) fn run(
     mailbox: Arc<Mailbox>,
 ) -> Result<()> {
     let mut display = Display::<Server>::new()?;
-    let mut dh = display.handle();
+    let dh = display.handle();
     let mut seat_state = SeatState::new();
     let mut seat = seat_state.new_wl_seat(&dh, "Folio");
     seat.add_pointer();
@@ -186,35 +187,9 @@ pub(super) fn run(
             model: "Embedded".into(),
         },
     );
-    let mut windows = BTreeMap::new();
-    let mut peers = BTreeMap::new();
-    for super::Connected {
-        index,
-        socket,
-        child,
-        size,
-    } in clients
-    {
-        let connection = Arc::new(Connection {
-            index,
-            ..Default::default()
-        });
-        dh.insert_client(socket, connection.clone())?;
-        peers.insert(
-            index,
-            Peer {
-                connection,
-                process: Some(child),
-                next: 0,
-                size,
-                disconnected: None,
-            },
-        );
-        windows.insert(WindowId::first(index), Window::new(size));
-    }
-    let size = windows
-        .values()
-        .fold((1, 1), |(x, y), w| (x.max(w.size.0), y.max(w.size.1)));
+    let size = clients
+        .iter()
+        .fold((1, 1), |(x, y), c| (x.max(c.size.0), y.max(c.size.1)));
     let mode = Mode {
         size: size.into(),
         refresh: 60_000,
@@ -233,11 +208,12 @@ pub(super) fn run(
         shell: XdgShellState::new::<Server>(&dh),
         data: DataDeviceState::new::<Server>(&dh),
         shm: ShmState::new::<Server>(&dh, vec![]),
+        display: dh.clone(),
         seat_state,
         seat,
         output,
-        windows,
-        peers,
+        windows: BTreeMap::new(),
+        peers: BTreeMap::new(),
         pending: Changes::default(),
         start: Instant::now(),
         focused: None,
@@ -247,6 +223,9 @@ pub(super) fn run(
         serials: VecDeque::new(),
         stop: false,
     };
+    for client in clients {
+        server.connect(client)?;
+    }
     let mut events = EventLoop::<Server>::try_new()?;
     events
         .handle()
@@ -274,11 +253,7 @@ pub(super) fn run(
             .values()
             .any(|w| w.visible && !w.callbacks.is_empty())
             .then(|| frame_at.saturating_duration_since(Instant::now()));
-        if server
-            .peers
-            .values()
-            .any(|p| p.disconnected.is_some() && p.process.is_some())
-        {
+        if server.peers.values().any(|p| p.disconnected.is_some()) {
             delay = Some(delay.unwrap_or(Duration::MAX).min(Duration::from_millis(5)));
         }
         events.dispatch(delay, &mut server)?;
@@ -310,9 +285,6 @@ pub(super) fn run(
         }
         server.sync_input();
         mailbox.publish(std::mem::take(&mut server.pending));
-        if server.peers.values().all(|p| p.process.is_none()) {
-            return Ok(());
-        }
         if advanced {
             frame_at = Instant::now() + Duration::from_micros(16_667);
         }
@@ -325,11 +297,10 @@ pub(super) fn run(
     // Give all children the same grace period, then ManagedProcess reaps them.
     let deadline = Instant::now() + CLIENT_EXIT_GRACE;
     while Instant::now() < deadline {
-        if peers.values_mut().all(|p| {
-            p.process
-                .as_mut()
-                .is_none_or(|child| matches!(child.0.try_wait(), Ok(Some(_))))
-        }) {
+        if peers
+            .values_mut()
+            .all(|p| matches!(p.process.0.try_wait(), Ok(Some(_))))
+        {
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -342,16 +313,40 @@ impl Server {
     fn time(&self) -> u32 {
         self.start.elapsed().as_millis() as u32
     }
+    fn connect(&mut self, client: super::Connected) -> Result<()> {
+        let super::Connected {
+            index,
+            socket,
+            child,
+            size,
+        } = client;
+        let connection = Arc::new(Connection {
+            index,
+            ..Default::default()
+        });
+        self.display.insert_client(socket, connection.clone())?;
+        self.peers.insert(
+            index,
+            Peer {
+                connection,
+                process: child,
+                next: 0,
+                size,
+                disconnected: None,
+            },
+        );
+        self.windows
+            .insert(WindowId::first(index), Window::new(size));
+        Ok(())
+    }
     fn reap(&mut self) {
+        let mut gone = vec![];
         for (&index, peer) in &mut self.peers {
-            let Some(child) = &mut peer.process else {
-                continue;
-            };
             if !peer.connection.gone.load(Ordering::Acquire) {
                 continue;
             }
             let since = peer.disconnected.get_or_insert_with(Instant::now);
-            let result = match child.0.try_wait() {
+            let result = match peer.process.0.try_wait() {
                 Ok(None) if since.elapsed() < CLIENT_EXIT_GRACE => continue,
                 Ok(Some(status)) if !status.success() => {
                     Err(format!("Wayland client exited with {status}"))
@@ -359,9 +354,14 @@ impl Server {
                 Err(e) => Err(e.to_string()),
                 _ => Ok(()),
             };
-            peer.process = None;
+            gone.push(index);
             self.windows.retain(|id, _| id.client != index);
             self.pending.exits.insert(index, result);
+        }
+        for index in gone {
+            if let Some(peer) = self.peers.remove(&index) {
+                peer.process.detach();
+            }
         }
         self.release_missing_focus();
     }
@@ -454,6 +454,12 @@ impl Server {
 
     fn request(&mut self, req: Request) {
         match req {
+            Request::Connect(client) => {
+                let index = client.index;
+                if let Err(e) = self.connect(client) {
+                    self.pending.exits.insert(index, Err(format!("{e:#}")));
+                }
+            }
             Request::Input(id, input, press) => self.input(id, input, press),
             Request::Size(id, size) => {
                 if let Some(w) = self.windows.get_mut(&id) {

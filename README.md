@@ -15,7 +15,7 @@ cargo run --locked -p folio-desktop -- --root "$HOME/Documents"
 cargo run --locked -p folio-desktop -- --embed weston-terminal
 ```
 
-Without `--embed`, Folio opens Files on your home folder. Windows start [tiled](previews/desktop.png). Drag a title or a blank part of a header to move a window. Drag an edge or corner to resize. The first drag detaches the windows at their current positions. Start with `--cascade` for a fresh overlapping arrangement.
+Folio opens Files on your home folder. Choose **Programs** in the dock, or press **Ctrl+Alt+Space** anywhere, to start an installed program. Type to search, use the arrow keys and press **Enter**. Windows start [tiled](previews/desktop.png). Drag a title or a blank part of a header to move a window. Drag an edge or corner to resize. The first drag detaches the windows at their current positions. Start with `--cascade` for a fresh overlapping arrangement.
 
 - Click a window or its dock icon to bring it forward. Each window remembers its maximized state across switches. Restoring it brings back its previous placement.
 - Drag to the left or right edge for a half, a corner for a quarter, or the top to maximize. Release when the outline appears. Hold **Shift** to bypass snapping. Drag away to restore the previous size.
@@ -96,6 +96,10 @@ target/debug/folio --layout my-workspace.json
 ```
 
 ## Run Wayland apps together
+
+**Programs** lists the `.desktop` entries in `$XDG_DATA_HOME` and `$XDG_DATA_DIRS`. Programs that need a terminal appear if Folio finds `xdg-terminal-exec`, Foot, Kitty, Alacritty or WezTerm. Folio runs Wayland programs only, so an X11 program in the list reports an error and closes.
+
+To start programs together with Folio, name them on the command line.
 
 Each native window lives in its own `<folio-surface>` and shares the dock with Files. Install the `weston` package for these examples. Smithay supplies the display, so you can leave Weston itself stopped.
 

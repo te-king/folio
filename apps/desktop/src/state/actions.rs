@@ -23,6 +23,10 @@ pub enum Action {
     Place(Presentation),
     CycleAnchor,
     NewFiles,
+    /// Show the installed programs.
+    Programs,
+    /// Start a listed program, or the selected one.
+    Launch(Option<usize>),
     Ask,
     Generate,
     Activate,
@@ -65,6 +69,9 @@ impl Action {
             ["accept"] => Accept,
             ["dismiss"] => Dismiss,
             ["new-files"] => NewFiles,
+            ["programs"] => Programs,
+            ["launch"] => Launch(None),
+            ["launch", index] => Launch(Some(index.parse()?)),
             ["quit-now"] => QuitNow,
             args => {
                 if let Some(preset) = app.presets().iter().find(|p| p.command == cmd) {
@@ -112,6 +119,9 @@ impl fmt::Display for Action {
             QuitNow => "quit-now",
             Dismiss => "dismiss",
             NewFiles => "new-files",
+            Programs => "programs",
+            Launch(None) => "launch",
+            Launch(Some(index)) => return write!(f, "launch:{index}"),
             Files(action) => return action.fmt(f),
         })
     }
@@ -125,6 +135,7 @@ impl Dialog {
                 Self::Files(FilesDialog::Search) => {
                     matches!(command, Files(FilesAction::Filter))
                 }
+                Self::Programs(_) => matches!(command, Launch(_)),
                 Self::Ask { .. } => matches!(command, Generate | Preset(_) | Inspect),
                 Self::Waiting(..) => false,
                 Self::Proposal(_) => matches!(command, Confirm),
@@ -162,6 +173,9 @@ mod tests {
                     Show(App::FILES),
                     Show(App::Files(2)),
                     NewFiles,
+                    Programs,
+                    Launch(None),
+                    Launch(Some(7)),
                     Cancel,
                     Tile,
                     Maximize,

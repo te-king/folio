@@ -11,6 +11,7 @@ use crate::{
     App,
     files::{FilesDialog, FilesWindow, FilesWindows, Response},
     panels::Panels,
+    programs::{Catalog, Launcher, Program},
     windows::{Content, WindowBindings},
 };
 use actions::Action;
@@ -40,6 +41,7 @@ pub enum Dialog {
         pending: Option<u64>,
     },
     Files(FilesDialog),
+    Programs(Launcher),
     Review(String, Option<Panel>),
     Quit(Quit),
 }
@@ -77,6 +79,7 @@ pub enum Effect {
     /// The arrangement of windows was committed and may need saving.
     Commit,
     CloseClient(folio_wayland::WindowId),
+    Launch(Program),
     Quit,
 }
 
@@ -92,6 +95,7 @@ pub struct Desktop {
     pub files: FilesWindows,
     pub panels: Panels,
     pub plugins: Plugins,
+    pub programs: Catalog,
     pub assistant: Assistant,
     pub dialog: Option<Modal>,
     pub error: Option<String>,
@@ -119,6 +123,7 @@ impl Desktop {
             files,
             panels: Panels::default(),
             plugins: Plugins::default(),
+            programs: Catalog::from_env(),
             assistant: Assistant {
                 model,
                 service: folio_assistant::Service::new(folio_assistant::Ollama),
@@ -138,6 +143,19 @@ impl Desktop {
     }
     fn open_dialog(&mut self, owner: App, kind: Dialog) {
         self.dialog = Some(Modal { owner, kind });
+    }
+    /// The open list of programs.
+    pub fn launcher(&self) -> Option<&Launcher> {
+        match &self.dialog.as_ref()?.kind {
+            Dialog::Programs(launcher) => Some(launcher),
+            _ => None,
+        }
+    }
+    pub fn launcher_mut(&mut self) -> Option<&mut Launcher> {
+        match &mut self.dialog.as_mut()?.kind {
+            Dialog::Programs(launcher) => Some(launcher),
+            _ => None,
+        }
     }
     fn take_dialog(&mut self) -> Option<Dialog> {
         self.dialog.take().map(|d| d.kind)

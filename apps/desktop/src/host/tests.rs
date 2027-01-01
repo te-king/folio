@@ -477,6 +477,7 @@ fn multiple_dock_entries_and_four_window_grid_fit() {
         c.dom.resolve_at_time_origin();
         let dock = c.rect("#dock nav");
         for selector in [
+            "[data-action=programs]",
             "[data-action='show:guest-0-0']",
             "[data-action='show:guest-1-0']",
         ] {
@@ -791,6 +792,7 @@ fn wait_until(c: &mut Client, mut predicate: impl FnMut(&mut Client) -> bool) {
 
 mod dialogs;
 mod interaction;
+mod launcher;
 mod navigation;
 mod quit;
 mod rendering;

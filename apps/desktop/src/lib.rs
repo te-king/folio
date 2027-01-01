@@ -4,6 +4,7 @@ mod clock;
 mod files;
 mod host;
 mod panels;
+mod programs;
 mod state;
 mod view;
 mod windows;

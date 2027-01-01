@@ -12,8 +12,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     os::unix::net::UnixStream,
+    path::Path,
     process::{Child, Command, Stdio},
-    sync::{Arc, Condvar, Mutex},
+    sync::{
+        Arc, Condvar, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     thread::{self, JoinHandle},
     time::Duration,
 };
@@ -88,8 +92,8 @@ impl std::str::FromStr for WindowId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PressId(u64);
 
-#[derive(Debug)]
 enum Request {
+    Connect(Connected),
     Input(WindowId, Input, Option<PressId>),
     Size(WindowId, Size),
     Visible(WindowId, bool),
@@ -204,9 +208,21 @@ impl Control {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Launch<'a> {
     pub argv: &'a [OsString],
     pub size: Size,
+    /// The working directory, if it differs from Folio's.
+    pub dir: Option<&'a Path>,
+}
+impl<'a> Launch<'a> {
+    pub fn new(argv: &'a [OsString], size: Size) -> Self {
+        Self {
+            argv,
+            size,
+            dir: None,
+        }
+    }
 }
 struct Connected {
     index: usize,
@@ -216,7 +232,7 @@ struct Connected {
 }
 fn spawn(
     index: usize,
-    Launch { argv, size }: &Launch<'_>,
+    Launch { argv, size, dir }: Launch<'_>,
     channel: Option<UnixStream>,
 ) -> Result<Connected> {
     let (program, args) = argv.split_first().context("Missing Wayland program")?;
@@ -237,6 +253,9 @@ fn spawn(
         parent_fd: remote.into(),
         child_fd: 3,
     }];
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
     if let Some(socket) = channel {
         command.env("FOLIO_INTERACTION_FD", "4");
         descriptors.push(FdMapping {
@@ -254,13 +273,15 @@ fn spawn(
         index,
         socket,
         child,
-        size: *size,
+        size,
     })
 }
 
 /// A shared display and seat. Each child receives its own inherited socket.
 pub struct Compositor {
     pids: BTreeMap<usize, u32>,
+    /// How many clients were started. An index is never reused.
+    launched: Arc<AtomicUsize>,
     tx: Sender<Request>,
     mailbox: Arc<Mailbox>,
     thread: Option<JoinHandle<()>>,
@@ -273,6 +294,21 @@ impl Compositor {
         self.pids.get(&index).copied()
     }
 
+    /// Start another program. Returns its client index.
+    pub fn launch(&mut self, launch: Launch<'_>) -> Result<usize> {
+        let index = self.launched.load(Ordering::Relaxed);
+        let client = spawn(index, launch, None)?;
+        let pid = client.child.0.id();
+        // Count it first, so that a display failing now reports it too.
+        self.launched.store(index + 1, Ordering::Relaxed);
+        self.tx
+            .send(Request::Connect(client))
+            .ok()
+            .context("The Wayland display has stopped")?;
+        self.pids.insert(index, pid);
+        Ok(index)
+    }
+
     /// Optional, per-launch private application channels. The compositor
     /// only transfers the descriptor and never parses application messages.
     pub fn start_with_channels(
@@ -280,14 +316,13 @@ impl Compositor {
         mut channels: BTreeMap<usize, UnixStream>,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self> {
-        ensure!(!launches.is_empty(), "No Wayland clients requested");
         ensure!(
             channels.keys().all(|i| *i < launches.len()),
             "Unknown client channel"
         );
         let mut clients = Vec::new();
         let mut initial = Changes::default();
-        for (index, launch) in launches.iter().enumerate() {
+        for (index, &launch) in launches.iter().enumerate() {
             match spawn(index, launch, channels.remove(&index)) {
                 Ok(client) => clients.push(client),
                 Err(e) => {
@@ -301,7 +336,8 @@ impl Compositor {
             anyhow::bail!("{e}");
         }
         let pids = clients.iter().map(|c| (c.index, c.child.0.id())).collect();
-        let count = launches.len();
+        let launched = Arc::new(AtomicUsize::new(launches.len()));
+        let count = launched.clone();
         let (tx, rx) = channel::channel();
         let mailbox = Arc::new(Mailbox {
             latest: Mutex::new(initial),
@@ -314,13 +350,16 @@ impl Compositor {
             .spawn(move || {
                 if let Err(e) = server::run(clients, rx, shared.clone()) {
                     shared.publish(Changes {
-                        exits: (0..count).map(|i| (i, Err(format!("{e:#}")))).collect(),
+                        exits: (0..count.load(Ordering::Relaxed))
+                            .map(|i| (i, Err(format!("{e:#}"))))
+                            .collect(),
                         ..Changes::default()
                     });
                 }
             })?;
         Ok(Self {
             pids,
+            launched,
             tx,
             mailbox,
             thread: Some(thread),
@@ -377,8 +416,15 @@ impl Drop for Compositor {
     }
 }
 
-/// Always reap the process, including on a display setup or dispatch error.
+/// Reap the process and end it if needed, including on a display setup or dispatch error.
 struct ManagedProcess(Child);
+impl ManagedProcess {
+    /// A program may keep working after its last window closes, for example
+    /// to finish saving. Let it, and reap it when it ends.
+    fn detach(mut self) {
+        thread::spawn(move || self.0.wait());
+    }
+}
 impl Drop for ManagedProcess {
     fn drop(&mut self) {
         if !matches!(self.0.try_wait(), Ok(Some(_))) {
@@ -391,7 +437,6 @@ impl Drop for ManagedProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn window_ids_round_trip_and_reject_malformed_components() {

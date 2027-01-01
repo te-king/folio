@@ -19,6 +19,9 @@ impl Client {
             Code::Tab => Key::Named(NamedKey::Tab),
             Code::Enter => Key::Named(NamedKey::Enter),
             Code::Escape => Key::Named(NamedKey::Escape),
+            Code::ArrowUp => Key::Named(NamedKey::ArrowUp),
+            Code::ArrowDown => Key::Named(NamedKey::ArrowDown),
+            Code::Space => Key::Character(" ".into()),
             Code::Backquote => Key::Character("`".into()),
             _ => unreachable!(),
         };

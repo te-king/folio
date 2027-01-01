@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 #[ignore = "requires the Weston Terminal 14 context menu"]
 fn open_terminal_from_menu() -> anyhow::Result<()> {
     let display = Compositor::start(
-        &[Launch {
-            argv: &["weston-terminal".into(), "--shell=/bin/cat".into()],
-            size: (700, 520),
-        }],
+        &[Launch::new(
+            &["weston-terminal".into(), "--shell=/bin/cat".into()],
+            (700, 520),
+        )],
         || {},
     )?;
     let id = WindowId::first(0);

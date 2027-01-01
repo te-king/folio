@@ -1,6 +1,7 @@
 //! CSS owns the slot. The connection and latest image outlive individual DOM
 //! nodes, so switching windows never restarts the client.
 use super::frames::Press;
+use crate::programs::Program;
 use anyhow::Result;
 use anyrender::{PaintScene, Scene};
 use blitz_dom::{BaseDocument, BoundingRect, Widget};
@@ -163,7 +164,7 @@ impl Session {
                     .filter(|&(w, h)| w > 0 && h > 0)
                     // A compact layout may not mount this client until it is activated.
                     .unwrap_or((800, 550));
-                Launch { argv: args, size }
+                Launch::new(args, size)
             })
             .collect();
         let display = Compositor::start_with_channels(&launches, channels, wake)?;
@@ -180,6 +181,18 @@ impl Session {
             session.bind(dom, id);
         }
         Ok(session)
+    }
+    /// Start another program. Its first window has this ID.
+    pub fn launch(&mut self, program: &Program) -> Result<WindowId> {
+        // The real size follows once the window has a place.
+        let size = (800, 550);
+        let client = self.display.launch(Launch {
+            dir: program.dir.as_deref(),
+            ..Launch::new(&program.argv, size)
+        })?;
+        let id = WindowId::first(client);
+        self.add(id, Some(size));
+        Ok(id)
     }
     pub fn add(&mut self, id: WindowId, size: Option<Size>) {
         self.slots.insert(

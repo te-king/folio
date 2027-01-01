@@ -3,6 +3,7 @@
 pub mod panels;
 use crate::{
     App, files,
+    programs::Launcher,
     state::{Desktop, Dialog, Modal, Presentation, actions::Action},
     windows::{Content, HANDLES, Rect},
 };
@@ -17,6 +18,8 @@ pub struct Scene {
     pub layout: &'static str,
     pub windows: Vec<Window>,
     pub regions: [(&'static str, Markup); 3],
+    /// The matches in the list of programs.
+    pub programs: Option<Markup>,
 }
 
 pub struct Window {
@@ -99,6 +102,7 @@ pub fn scene(s: &Desktop) -> Scene {
             ("overlay", panels::dialog(s)),
             ("notice", error),
         ],
+        programs: s.launcher().map(programs),
     }
 }
 
@@ -132,6 +136,7 @@ fn closing(s: &Desktop, id: folio_wayland::WindowId) -> Scene {
         layout: "expanded",
         windows: vec![window],
         regions: [("dock", dock), ("overlay", html! {}), ("notice", html! {})],
+        programs: None,
     }
 }
 fn dock_style(s: &Desktop) -> String {
@@ -293,6 +298,22 @@ pub fn switcher(state: &Desktop, windows: &[WindowId], selected: usize) -> Strin
     }.into_string()
 }
 
+/// Every row has this height, so the host can scroll to the selected one.
+pub const PROGRAM_ROW: usize = 48;
+fn programs(launcher: &Launcher) -> Markup {
+    html! {
+        @for (i,(index,entry)) in launcher.matches().enumerate() {
+            button.choice.selected[i==launcher.selected()] role="option" aria-selected=((i==launcher.selected()).to_string())
+                style={"height:" (PROGRAM_ROW) "px"} data-action=(Action::Launch(Some(index))) title=(entry.comment) {
+                (dark(guest_icon(&entry.name))) span{(entry.name)}
+            }
+        }
+        @if launcher.matches().next().is_none() {
+            p{(if launcher.is_empty(){"No programs found"}else{"No matches"})}
+        }
+    }
+}
+
 fn handles() -> Markup {
     html! {
         @for (edge,_) in HANDLES {
@@ -319,6 +340,7 @@ fn dock(s: &Desktop) -> Markup {
         button.ask data-action=(Action::Ask) {(mark()) "Ask Folio" (dark("down"))}
         i.divider{}
         div.tasks.with-guest[additional>0]{
+            button.task aria-label="Programs" title="Programs" data-action=(Action::Programs){(dark("grid"))}
             (task(s,Content::Window(App::FILES),"Files"))
             button.task aria-label="Tile windows" data-action=(Action::Tile){(dark("split"))}
             @for app in s.files.others() {(task(s,Content::Window(app),&app.key()))}

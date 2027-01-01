@@ -4,6 +4,7 @@ mod embedded;
 mod focus;
 mod frames;
 mod input;
+mod launcher;
 mod rendering;
 mod switcher;
 use crate::windows::{Content, FocusBatch, LayoutSession};
@@ -299,6 +300,11 @@ impl Client {
                     session.display.control(id).close();
                 }
             }
+            Ok(Effect::Launch(program)) => {
+                if let Err(e) = self.start_program(program) {
+                    self.state.error = Some(format!("{e:#}"));
+                }
+            }
             Ok(Effect::Quit) => {
                 // Keep the layout from before the windows started closing.
                 self.layout = None;
@@ -374,6 +380,7 @@ impl Document for Client {
             .is_some_and(|s| s.other_pointer(&event.data))
             || self.switch_event(&event.data)
             || self.frame_event(&event.data)
+            || self.launcher_event(&event.data)
         {
             return;
         }
@@ -461,6 +468,12 @@ impl Document for Client {
         }) = self.html_input(event, click)
         {
             let Trigger::Command(text) = trigger else {
+                if let Some(launcher) = self.state.launcher_mut() {
+                    launcher.search(&value);
+                    self.update();
+                    self.show_selected_program();
+                    return;
+                }
                 if let Some(app) = app
                     && self.state.dialog.is_none()
                     && self.state.windows.active() == Some(self.state.panels.target(app))

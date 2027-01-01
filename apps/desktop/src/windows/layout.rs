@@ -5,19 +5,25 @@ use crate::App;
 use anyhow::Result;
 use folio_layout::{Entry, Key, Snapshot, State, Store, Writer};
 use folio_shell::Saved;
-use std::{collections::HashMap, ffi::OsString, path::Path, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashMap},
+    ffi::OsString,
+    path::Path,
+    path::PathBuf,
+    sync::Arc,
+};
 
 /// Includes records for closed windows, so the file cannot grow forever.
 const MAX_RECORDS: usize = 64;
 
 pub struct LayoutSession {
-    /// Program name and launch order among equals, indexed by client.
-    launches: Vec<(String, usize)>,
+    /// Program name and order among equals, by client.
+    launches: BTreeMap<usize, (String, usize)>,
     saved: Arc<Snapshot>,
     writer: Option<Writer>,
 }
 
-fn launches(clients: &[&[OsString]]) -> Vec<(String, usize)> {
+fn launches(clients: &[&[OsString]]) -> BTreeMap<usize, (String, usize)> {
     let mut counts = HashMap::<String, usize>::new();
     clients
         .iter()
@@ -32,6 +38,7 @@ fn launches(clients: &[&[OsString]]) -> Vec<(String, usize)> {
             *next += 1;
             (program, *next - 1)
         })
+        .enumerate()
         .collect()
 }
 
@@ -65,11 +72,21 @@ impl LayoutSession {
         })
     }
 
+    /// A program started later. It takes the place of an earlier one that has
+    /// closed.
+    pub fn launched(&mut self, client: usize, program: String, ws: &WindowBindings) {
+        self.launches
+            .retain(|client, _| ws.names.keys().any(|id| id.client == *client));
+        let taken = |n| self.launches.values().any(|l| *l == (program.clone(), n));
+        let instance = (0..).find(|&n| !taken(n)).expect("a free number");
+        self.launches.insert(client, (program, instance));
+    }
+
     fn key(&self, content: Content) -> Option<Key> {
         match content {
             Content::Window(App::Files(n)) => Some(Key::Files(n)),
             Content::Window(App::Guest(id)) => {
-                let (program, instance) = self.launches.get(id.client)?;
+                let (program, instance) = self.launches.get(&id.client)?;
                 Some(Key::Native {
                     program: program.clone(),
                     instance: *instance,

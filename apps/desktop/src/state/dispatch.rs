@@ -30,6 +30,20 @@ impl Desktop {
                 return self.arrange(app, action, from_panel);
             }
             A::Ask => self.open_dialog(app, Dialog::Ask { pending: None }),
+            A::Programs => {
+                let launcher = Launcher::open(&self.programs);
+                self.open_dialog(App::Local, Dialog::Programs(launcher));
+                return Ok(Effect::None);
+            }
+            A::Launch(index) => {
+                let launcher = self.launcher().context("Open the list of programs first")?;
+                // Enter with no match leaves the list open.
+                let Some(program) = launcher.program(&self.programs, index) else {
+                    return Ok(Effect::None);
+                };
+                self.cancel();
+                return Ok(Effect::Launch(program));
+            }
             A::Generate => {
                 self.request(app, value)?;
                 return Ok(Effect::None);

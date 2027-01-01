@@ -8,7 +8,7 @@ const FIRST: WindowId = WindowId {
 };
 
 fn start(argv: &[OsString], size: (i32, i32)) -> Result<Compositor> {
-    Compositor::start(&[Launch { argv, size }], || {})
+    Compositor::start(&[Launch::new(argv, size)], || {})
 }
 use std::time::{Duration, Instant};
 
@@ -148,14 +148,11 @@ fn popup_is_composited_then_dismissed_on_focus_transfer() -> Result<()> {
     let second = WindowId::first(1);
     let display = Compositor::start(
         &[
-            Launch {
-                argv: &["weston-terminal".into(), "--shell=/bin/cat".into()],
-                size: (640, 480),
-            },
-            Launch {
-                argv: &["weston-simple-shm".into()],
-                size: (400, 300),
-            },
+            Launch::new(
+                &["weston-terminal".into(), "--shell=/bin/cat".into()],
+                (640, 480),
+            ),
+            Launch::new(&["weston-simple-shm".into()], (400, 300)),
         ],
         || {},
     )?;
@@ -297,18 +294,9 @@ fn a_stale_sender_cannot_type_into_another_window() -> Result<()> {
     let peer = WindowId::first(1);
     let display = Compositor::start(
         &[
-            Launch {
-                argv: &argv,
-                size: (680, 480),
-            },
-            Launch {
-                argv: &argv,
-                size: (680, 480),
-            },
-            Launch {
-                argv: &["/nonexistent/folio-test".into()],
-                size: (680, 480),
-            },
+            Launch::new(&argv, (680, 480)),
+            Launch::new(&argv, (680, 480)),
+            Launch::new(&["/nonexistent/folio-test".into()], (680, 480)),
         ],
         || {},
     )?;
@@ -361,5 +349,57 @@ fn a_stale_sender_cannot_type_into_another_window() -> Result<()> {
             break;
         }
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires weston-terminal on PATH"]
+fn programs_start_on_a_display_that_is_already_running() -> Result<()> {
+    let argv = ["weston-terminal".into(), "--shell=/bin/cat".into()];
+    let mut display = Compositor::start(&[], || {})?;
+    assert!(!display.wait_for_updates(Duration::from_millis(50)));
+    assert!(
+        display
+            .launch(Launch::new(&["/nonexistent/folio-test".into()], (1, 1)))
+            .is_err()
+    );
+    for index in 0..2 {
+        assert_eq!(display.launch(Launch::new(&argv, (680, 480)))?, index);
+        let id = WindowId::first(index);
+        display.wait_for_frame(id, WAIT)?;
+        display.control(id).close();
+        assert!(display.take().exits.is_empty());
+        let start = Instant::now();
+        // The display outlives its last program.
+        while !display.take().exits.contains_key(&index) {
+            assert!(start.elapsed() < WAIT);
+            display.wait_for_updates(WAIT);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires Unix socket pairs"]
+fn a_program_can_finish_its_work_after_disconnecting() -> Result<()> {
+    let dir = std::env::temp_dir().join(format!("folio-detach-{}", std::process::id()));
+    std::fs::create_dir(&dir)?;
+    let argv = ["sh", "-c", "exec 3>&-; sleep 1; echo done > saved"].map(OsString::from);
+    let mut display = Compositor::start(&[], || {})?;
+    display.launch(Launch {
+        dir: Some(&dir),
+        ..Launch::new(&argv, (100, 100))
+    })?;
+    let start = Instant::now();
+    while !display.take().exits.contains_key(&0) {
+        assert!(start.elapsed() < WAIT);
+        display.wait_for_updates(WAIT);
+    }
+    assert!(!dir.join("saved").exists());
+    while !dir.join("saved").exists() {
+        assert!(start.elapsed() < WAIT, "The program was ended early");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::remove_dir_all(dir)?;
     Ok(())
 }

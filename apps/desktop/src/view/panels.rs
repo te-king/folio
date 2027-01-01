@@ -315,6 +315,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         Dialog::OutcomeUnknown=>{"Change unconfirmed"}
                         Dialog::Ask{..}=>{"Ask Folio"}
                         Dialog::Files(dialog)=>{(dialog.title())}
+                        Dialog::Programs(_)=>{"Programs"}
                         Dialog::Review(_,_)=>{"Review suggestion"}
                         Dialog::Quit(_)=>{}
                     }
@@ -353,6 +354,11 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     @else if s.assistant.model.is_some(){(editor("","Describe a panel…",Action::Generate,"Generate"))}
                 }
                 Dialog::Files(dialog)=>{(dialog.html(s.browser(owner)))}
+                Dialog::Programs(_)=>{
+                    input id="editor" data-field="editor" data-enter=(Action::Launch(None)) placeholder="Search programs" aria-label="Search programs" autocomplete="off";
+                    // The host fills this in, so typing keeps the field.
+                    div id="programs" role="listbox" aria-label="Programs"{}
+                }
                 Dialog::Quit(_)=>{}
                 Dialog::Review(source,panel)=>{
                     p{(if panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}

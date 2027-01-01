@@ -36,13 +36,7 @@ fn closing_the_window_waits_for_programs_and_can_be_cancelled() -> Result<()> {
         EDITOR.into(),
         dir.path().into(),
     ];
-    let display = Compositor::start(
-        &[Launch {
-            argv: &args,
-            size: (800, 600),
-        }],
-        || {},
-    )?;
+    let display = Compositor::start(&[Launch::new(&args, (800, 600))], || {})?;
     let wait_for = |name: &str| -> Result<()> {
         let start = Instant::now();
         while !dir.path().join(name).exists() {
