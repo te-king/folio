@@ -89,6 +89,7 @@ pub enum Message {
     Plugin(App, u64, Result<folio_interaction::Reply>),
     Disk(App, u64, reads::Completion),
     Thumbnail,
+    Minute,
     Model(u64, App, Result<String>),
 }
 /// Only committed shell decisions need a persistence check.
@@ -99,6 +100,7 @@ pub enum LayoutEffect {
 }
 
 pub struct Desktop {
+    pub clock: String,
     pub registrations: Registrations,
     pub plugins: BTreeMap<App, Plugin>,
     pub default_presentation: Presentation,
@@ -137,7 +139,16 @@ impl Desktop {
         let (tx, rx) = mpsc::channel();
         let wake = Arc::new(AtomicWaker::new());
         let files = FilesController::new(source, live, App::FILES, 0, &tx, &wake)?;
+        if live {
+            let (tx, wake) = (tx.clone(), wake.clone());
+            crate::clock::start(move || {
+                let sent = tx.send(Message::Minute).is_ok();
+                wake.wake();
+                sent
+            });
+        }
         let state = Self {
+            clock: crate::clock::label(&jiff::ZonedDateTime::now()),
             registrations: Default::default(),
             plugins: BTreeMap::new(),
             windows: WindowBindings::new(mode, active),
@@ -267,6 +278,7 @@ impl Desktop {
     }
     fn receive(&mut self, msg: Message) -> Result<()> {
         match msg {
+            Message::Minute => self.clock = crate::clock::label(&jiff::ZonedDateTime::now()),
             Message::Plugin(app, id, result) => self.plugin_reply(app, id, result)?,
             Message::Disk(app, incarnation, c) => {
                 if let Some(browser) = self.browsers.get_mut(&app)

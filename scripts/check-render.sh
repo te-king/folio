@@ -12,14 +12,21 @@ render() {
     grep -q '<folio-surface' "$out/$name.html"
     grep -q '<folio-mark' "$out/$name.html"
 }
+# Compare exports without the clock, which can change between renders.
+same() {
+    for name in "$1" "$2"; do
+        sed 's|<time>[^<]*</time>||' "$out/$name.html" > "$out/$name.cmp"
+    done
+    cmp -s "$out/$1.cmp" "$out/$2.cmp"
+}
 render desktop
 render floating --cascade
 render snapped --layout examples/side-by-side.json
-if cmp -s "$out/floating.png" "$out/snapped.png" || cmp -s "$out/desktop.png" "$out/snapped.png"; then
+if same floating snapped || same desktop snapped; then
     echo 'The saved split layout did not restore' >&2
     exit 1
 fi
-if cmp -s "$out/desktop.png" "$out/floating.png"; then
+if same desktop floating; then
     echo 'Cascading windows did not change the desktop' >&2
     exit 1
 fi
@@ -42,8 +49,8 @@ grep -q "tool-calendar" "$out/detached.html"
 grep -q "tool-local" "$out/standalone.html"
 test -s "$out/standalone.png"
 render cleared --app calendar --panel examples/dismiss.html
-cmp "$out/calendar.png" "$out/cleared.png"
-if cmp -s "$out/calendar.png" "$out/focus.png" || cmp -s "$out/files.png" "$out/files-images.png"; then
+same calendar cleared
+if same calendar focus || same files files-images; then
     echo 'A panel failed to change its application' >&2
     exit 1
 fi

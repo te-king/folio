@@ -8,7 +8,7 @@ use folio_files::storage::Source;
 use keyboard_types::{Code, Location};
 
 fn client(mode: Mode, w: u32, h: u32) -> Client {
-    let d = Desktop::new(
+    let mut d = Desktop::new(
         mode,
         "2026-05-13".parse().unwrap(),
         Source::Demo,
@@ -16,6 +16,7 @@ fn client(mode: Mode, w: u32, h: u32) -> Client {
         false,
     )
     .unwrap();
+    d.clock = "Wed 09:30".into();
     let mut client = Client::new(d, w, h);
     client.dom.resolve_at_time_origin();
     client

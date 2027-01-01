@@ -324,7 +324,7 @@ fn dock(s: &Desktop) -> Markup {
             }
         }
         i.divider{}
-        div.status aria-label="System status" {(dark("wifi"))(dark("sound"))(dark("battery"))time{(s.calendar.today.strftime("%a").to_string())" 9:41"}}
+        div.status{time{(s.clock)}}
     }}
 }
 

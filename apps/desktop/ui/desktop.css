@@ -144,13 +144,13 @@ footer button {padding:5px 10px;font-size:20px}
 .ask {height:42px;font-weight:bold;padding:0 10px;gap:8px;border-radius:22px}
 folio-mark {display:block;width:26px;height:26px}
 .divider {width:1px;height:25px;background:rgba(43,43,85,.23)}
-.tasks,.status {gap:12px}
-.status {gap:21px;padding:0 12px}
+.tasks {gap:12px}
+.status {padding:0 12px}
 .task {position:relative;width:38px;height:38px;border-radius:12px}
-.task svg,.status svg {width:22px;height:22px}
+.task svg {width:22px;height:22px}
 .task.selected {background:transparent}
 .task.selected::after {position:absolute;content:"";bottom:-2px;width:6px;height:6px;border-radius:50%;background:#ff715f}
-time {font-size:14px;font-weight:bold}
+time {font-size:14px;font-weight:bold;white-space:nowrap}
 
 /* Model panels and transient controls */
 .panel {width:236px;overflow:auto;background:#f6f7fd;padding:14px 13px;flex-shrink:0}
@@ -262,14 +262,13 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
   #dock .ask folio-mark svg {display:block}
   .tasks {gap:2px}
   .task {width:30px;height:34px}
-  .task svg,.status svg {width:17px;height:17px}
-  .status {gap:10px;padding:0 6px}
+  .task svg {width:17px;height:17px}
+  .status {padding:0 6px}
   time {white-space:nowrap;font-size:12px}
 }
 @media (max-width:380px) {
   .rail button,.paired .rail button {padding:0 6px;font-size:12px}
-  .status svg:first-child {display:none}
-  .status {gap:5px;padding:0 3px}
+  .status {padding:0 3px}
   .dayname,.paired .dayname {font-size:10px}
   .event,.paired .event {font-size:10px;padding:0 1px}
 }
@@ -295,16 +294,13 @@ main.grid {--heading:48px;--inset:10px}
 .crowded .ask,.crowded .status {flex-shrink:0}
 @media (min-width:721px) and (max-width:860px) {
   .multiple .tasks {gap:6px}
-  .multiple .status {gap:10px}
 }
 @media (max-width:480px) {
   .multiple .tasks {gap:2px}
   .multiple .task {width:26px}
-  .multiple .status {gap:4px;padding:0 2px}
-  .multiple .status svg {display:none}
+  .multiple .status {padding:0 2px}
 }
 @media (max-width:380px) {
-  .tasks.with-guest ~ .status svg {display:none}
   .multiple .tasks .task {width:23px}
 }
 
@@ -312,7 +308,6 @@ main.grid {--heading:48px;--inset:10px}
 .guest folio-surface {display:block;min-height:0;width:100%;background:#fcfcff;cursor:default}
 @media (max-width:420px) {
   .tasks.with-guest .task {width:26px}
-  .tasks.with-guest ~ .status svg:first-child {display:none}
 }
 
 /* Keep the entire window stack under the dock, dialogs and notifications. */
