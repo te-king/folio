@@ -50,6 +50,23 @@ impl LayoutSession {
         )
     }
 
+    pub fn explicit(
+        mode: Mode,
+        path: PathBuf,
+        launches: Launches,
+        live: bool,
+        fresh: bool,
+    ) -> Result<Self> {
+        // Session apps have no durable window key. Their snapshot could erase
+        // the user's existing built-in windows even on the first commit.
+        Self::open(
+            path,
+            launches,
+            live && !matches!(mode, Mode::Session(_)),
+            fresh,
+        )
+    }
+
     pub fn open(path: PathBuf, launches: Launches, writable: bool, fresh: bool) -> Result<Self> {
         let (previous, store) = Store::open(path, writable)?;
         let plan = Plan::new(if fresh { Snapshot::default() } else { previous });

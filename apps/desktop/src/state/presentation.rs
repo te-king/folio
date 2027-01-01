@@ -48,8 +48,14 @@ impl Desktop {
         self.discard(app);
         if self.context == app {
             if self.dialog.is_some() {
+                // Closing a window cannot retract an apply already sent to a provider.
+                let applying = matches!(self.dialog, Some(Dialog::Waiting(_, Job::Apply(_))));
                 self.cancel();
-                self.dialog = Some(Dialog::Closed);
+                self.dialog = Some(if applying {
+                    Dialog::OutcomeUnknown
+                } else {
+                    Dialog::Closed
+                });
             }
             self.context = self
                 .windows

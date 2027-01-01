@@ -141,7 +141,7 @@ impl Dialog {
                 Self::Proposal(_) => matches!(command, Confirm),
                 Self::Draft(..) => matches!(command, Calendar(CalendarAction::Save)),
                 Self::Event(_) => matches!(command, Calendar(CalendarAction::Remove)),
-                Self::File(..) | Self::Closed => false,
+                Self::File(..) | Self::Closed | Self::OutcomeUnknown => false,
                 Self::Names(..) => matches!(command, ApplyNames),
                 Self::Review(..) => matches!(command, Accept),
             }
