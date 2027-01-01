@@ -4,7 +4,7 @@ use crate::App;
 pub use folio_shell::{Area, Drag, HANDLES, Rect, Target};
 use folio_shell::{Minimum, WindowId};
 use folio_wayland::WindowId as Surface;
-pub use layout::{Launches, LayoutSession};
+pub use layout::LayoutSession;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -35,8 +35,6 @@ impl Content {
 pub struct WindowBindings {
     pub shell: folio_shell::Workspace,
     contents: BTreeMap<WindowId, Content>,
-    // Remember deliberate closes separately from apps absent from a launch preset.
-    closed_builtins: Vec<App>,
     pub names: BTreeMap<Surface, String>,
 }
 
@@ -53,7 +51,6 @@ impl WindowBindings {
         let mut ws = Self {
             shell: folio_shell::Workspace::new(Area::new(1280, 800)),
             contents: BTreeMap::new(),
-            closed_builtins: vec![],
             names: BTreeMap::new(),
         };
         ws.register(Builtin(App::FILES));
@@ -73,9 +70,6 @@ impl WindowBindings {
     fn register(&mut self, window: Content) -> WindowId {
         if let Some(id) = self.lookup(window) {
             return id;
-        }
-        if let Builtin(app) = window {
-            self.closed_builtins.retain(|&a| a != app);
         }
         let id = self.shell.open(window.minimum(), false);
         self.contents.insert(id, window);
@@ -155,11 +149,6 @@ impl WindowBindings {
             .is_some_and(|id| self.shell.maximized(id))
     }
 
-    /// An explicit launch request overrides an earlier close in the profile.
-    pub fn request_files(&mut self) {
-        self.register(Builtin(App::FILES));
-    }
-
     pub fn hide(&mut self, window: Content) {
         if let Some(id) = self.lookup(window) {
             self.shell.hide(id);
@@ -167,12 +156,6 @@ impl WindowBindings {
     }
 
     pub fn close(&mut self, window: Content) {
-        if let Builtin(app) = window
-            && app.extra_slot().is_none()
-            && !self.closed_builtins.contains(&app)
-        {
-            self.closed_builtins.push(app);
-        }
         if let Some(id) = self.lookup(window) {
             self.shell.close(id);
             self.contents.remove(&id);

@@ -8,12 +8,11 @@ pub struct Switcher {
 }
 
 impl Workspace {
-    pub fn switcher(&mut self, reverse: bool) -> Option<Switcher> {
+    pub fn switcher(&self, reverse: bool) -> Option<Switcher> {
         let candidates: Vec<_> = self.recent().collect();
         if candidates.is_empty() || (candidates.len() == 1 && self.active().is_some()) {
             return None;
         }
-        self.dismiss_startup_focus();
         let selected = candidates
             .iter()
             .position(|&id| Some(id) == self.active())

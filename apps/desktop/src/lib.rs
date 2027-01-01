@@ -15,7 +15,7 @@ use std::{ffi::OsString, fs, path::PathBuf};
 #[derive(Parser)]
 #[command(version, about = "Folio desktop • native HTML and CSS on Blitz")]
 struct Options {
-    /// Open Files alongside embedded programs, even if it was closed last time.
+    /// Open Files alongside embedded programs.
     #[arg(long)]
     files: bool,
     /// Start with overlapping windows instead of responsive tiles.
@@ -51,9 +51,6 @@ struct Options {
     /// Export a static self-contained HTML document.
     #[arg(long)]
     html: Option<PathBuf>,
-    /// Stable layout label per --embed, in order. Supply all labels before the first --embed.
-    #[arg(long = "client-id", value_name = "LABEL")]
-    client_ids: Vec<String>,
     /// Opt in a launch by 1-based index. Use N=app, N=./trusted-executable or N=manifest:./file.json.
     #[arg(long = "plugin", value_name = "N=PROVIDER")]
     plugins: Vec<String>,
@@ -88,7 +85,6 @@ fn commands(args: &[OsString]) -> Result<Vec<&[OsString]>> {
 pub fn run() -> Result<()> {
     let options = Options::parse();
     let clients = commands(&options.embed)?;
-    let launches = windows::Launches::new(&clients, &options.client_ids)?;
     let registrations =
         state::interaction::Registrations::parse(options.plugins, options.inspect, clients.len())?;
     let embedding = !clients.is_empty();
@@ -145,15 +141,15 @@ pub fn run() -> Result<()> {
     } else if let Some(path) = options.layout {
         Some(windows::LayoutSession::open(
             path,
-            launches,
+            &clients,
             live,
             options.cascade,
         )?)
     } else if live
         && !options.no_layout
-        && let Some(path) = windows::LayoutSession::default_path(embedding, include_files)
+        && let Some(path) = windows::LayoutSession::default_path()
     {
-        match windows::LayoutSession::open(path, launches, true, options.cascade) {
+        match windows::LayoutSession::open(path, &clients, true, options.cascade) {
             Ok(file) => Some(file),
             Err(e) => {
                 eprintln!("Workspace persistence disabled. {e:#}");
@@ -166,10 +162,7 @@ pub fn run() -> Result<()> {
     if options.cascade {
         state.windows.shell.float(&[]);
     } else if let Some(layout) = &mut layout {
-        layout.restore(&mut state.windows, area);
-        if options.files {
-            state.windows.request_files();
-        }
+        layout.restore(&mut state.windows);
         if !panel {
             state.context = state.windows.target();
         }

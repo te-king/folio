@@ -77,20 +77,15 @@ See [dependencies, protocol and examples](docs/Interactions.md). Omit `--inspect
 
 Hold **Alt** and press **Tab** to cycle through open windows in most-recently-used order. Add **Shift** to reverse. Release **Alt** to switch, or press **Escape** to cancel. If the host desktop takes Alt+Tab, use **Ctrl+Backquote** and release **Ctrl**. Minimized windows stay in the list. Ask Folio temporarily takes keyboard input. Cancel to return to the previous window, including a native client.
 
-Live sessions automatically save window placement under `$XDG_STATE_HOME/folio` (normally `~/.local/state/folio`). Files on its own, embedded sessions, and embedded sessions with Files use separate profiles. Use `--no-layout` to bypass loading and saving, or `--layout FILE` to keep a named workspace. The tile button clears manual positions in the current layout.
+Live sessions save window placement to `$XDG_STATE_HOME/folio/layout.json` (normally `~/.local/state/folio`). Use `--no-layout` to bypass loading and saving, or `--layout FILE` to keep a named workspace. The tile button clears manual positions in the current layout.
 
-Folio remembers sizes, snap regions, stacking, focus, minimization and maximization. If you close Files it stays closed on the next default launch. Use its dock icon or `--files` to reopen it. To restore native windows, launch their programs again with `--embed`. Layout files never start programs.
+Folio remembers the size, snap region, stacking and maximization of each window, including ones you have closed. It starts the programs you ask for and puts them back where they were. Without programs it opens Files. Layout files never start programs.
 
-Native windows that open later keep their saved places across restarts. Switching to another window while waiting keeps your newer focus choice. **Tile windows** and a fresh `--cascade` clear pending placements.
+Windows that open later also return to their saved places. A fresh `--cascade` forgets earlier positions.
 
-By default, launches of the same executable use their order on the command line. Folio skips ambiguous matches if the number of unnamed instances changes. To reorder two instances reliably, give each a short, unique `--client-id`. Put all labels before the first `--embed` in the same order as the commands. Reuse the labels with their respective programs. Labels are stored in the layout, so keep them free of private information. Multiple windows created by one client still use creation order.
+Programs are matched by executable name. Several launches of the same executable use their order on the command line, and windows from one launch use their creation order.
 
-```sh
-target/debug/folio --layout terminals.json --client-id work --client-id notes \
-  --embed weston-terminal --embed weston-terminal
-```
-
-Exports ignore automatic profiles. To try the included layout without editing it, render it directly or copy it before launching interactively.
+Exports ignore the automatic layout. To try the included layout without editing it, render it directly or copy it before launching interactively.
 
 ```sh
 target/debug/folio --layout examples/side-by-side.json --snapshot split.png

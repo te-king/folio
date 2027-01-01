@@ -46,14 +46,15 @@ The shell switcher freezes its candidates and validates them again before commit
 
 ### Workspace files
 
-`windows/layout.rs` coordinates a layout session. The shell knows runtime IDs and visible slots. File paths, executable names, client arguments and serialization versions stay outside the shell.
+Launch options decide which windows open. The layout file only remembers where each window goes. `windows/layout.rs` matches windows to records and `crates/layout` owns the file.
 
-- `layout/identity.rs` matches built-ins by name. Native keys combine the executable basename, launch instance and per-connection toplevel number. A launch instance is an ordinal or a unique `--client-id` label. The order of distinct programs can change. When the number of anonymous duplicates changes, the old ordinal matching is skipped for that executable. A label disambiguates launches even when their order changes. Folio never executes a saved key or stores launch arguments, program directories or window titles.
-- `layout/plan.rs` maps records to the windows already registered at startup. Unclaimed native records stay pending. Each arrival can claim one record once. The plan projects the full focus order and visible slots separately onto the mapped windows. Saves merge pending positions back into both orders. A provisional startup selection preserves the original ordering until a user activation, modal or switcher takes priority. A late arrival can then regain its geometry without taking focus. A confirmed close removes the corresponding record, including a toplevel destroyed before its first frame. The tile command and a fresh cascade discard pending records.
-- `crates/layout/src/storage.rs` reads up to 1 MiB of JSON. It stores the workspace layout as `tiled`, `solo` or `floating`, separate per-window maximization, and deliberate built-in closes. Entries follow switch order. Each entry has a tile slot, or null if minimized. A pending window without a floating placement receives a cascade position when it appears. Invalid or unsupported files are preserved. Explicit load errors are reported at startup. An invalid automatic profile disables persistence for that run.
-- `crates/layout/src/writer.rs` accepts immutable snapshots after committed actions, successful launch and native lifecycle changes. Rendering, viewport changes, tentative switcher choices and drag motion do not schedule writes. A native change during a drag is committed when the gesture finishes or is cancelled. One background worker writes a snapshot while retaining at most one newer waiting snapshot. Shutdown drains the queue and joins the worker. A temporary file in the same directory is synced, renamed over the target, then the parent directory is synced. A write error stops the writer and leaves the in-memory restore plan available.
+- A record is keyed by Files window number, or by executable name, launch order and window order for native programs. Launch arguments, directories and titles are never stored.
+- Records hold placement, maximization and whether the window was open, minimized or closed. Open windows come first in focus order. Closed windows keep their records, up to 64 in total.
+- At startup the shell applies the saved order and placement to the windows being opened. When Files is one of them, its other open windows return too. A native window that appears later gets its placement without taking focus.
+- `crates/layout/src/storage.rs` reads up to 1 MiB of versioned JSON. Invalid or unsupported files are preserved. An invalid automatic file disables saving for that run, and an invalid `--layout` file is an error.
+- `crates/layout/src/writer.rs` writes snapshots on a background thread after committed actions and native lifecycle changes, keeping at most one newer snapshot waiting. Drag motion and rendering do not write. Each write syncs a temporary file and renames it over the target.
 
-Exports only read an explicitly supplied layout and have no writer. A profile is intended for one live session at a time. Separate simultaneous sessions can use distinct `--layout` paths.
+Exports only read an explicitly supplied layout. Simultaneous sessions should use distinct `--layout` paths.
 
 ### Display, clients and lifetime
 

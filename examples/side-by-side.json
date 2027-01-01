@@ -1,32 +1,18 @@
 {
-  "version": 2,
-  "layout": "floating",
+  "version": 3,
+  "floating": true,
   "windows": [
     {
-      "window": {
-        "files-window": 2
-      },
-      "slot": 1,
+      "window": { "files": 2 },
       "placement": {
-        "free": {
-          "x": 819,
-          "y": 70,
-          "width": 741,
-          "height": 651
-        },
+        "free": { "x": 819, "y": 70, "width": 741, "height": 651 },
         "snap": "right"
       }
     },
     {
-      "window": "files",
-      "slot": 0,
+      "window": { "files": 1 },
       "placement": {
-        "free": {
-          "x": 40,
-          "y": 70,
-          "width": 741,
-          "height": 651
-        },
+        "free": { "x": 40, "y": 70, "width": 741, "height": 651 },
         "snap": "left"
       }
     }

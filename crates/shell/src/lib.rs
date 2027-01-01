@@ -46,8 +46,7 @@ struct Window {
 #[derive(Clone, Copy, Debug)]
 pub struct Saved {
     pub id: WindowId,
-    pub rank: usize,
-    pub slot: Option<usize>,
+    pub minimized: bool,
     pub placement: Option<Placement>,
     pub maximized: bool,
 }
@@ -57,7 +56,6 @@ pub struct Workspace {
     area: Area,
     floating: bool,
     solo: bool,
-    startup_focus: bool,
     // Front to back. A minimized window remains in the switch order.
     stack: Vec<Window>,
     // Stable tile order, independent of the current page and compact presentation.
@@ -70,7 +68,6 @@ impl Workspace {
         Self {
             next: 0,
             area,
-            startup_focus: false,
             floating: false,
             solo: false,
             stack: vec![],
@@ -101,9 +98,7 @@ impl Workspace {
         });
         self.tiles.push(id);
         if activate || self.active.is_none() {
-            let provisional = !activate && self.startup_focus;
             self.activate(id);
-            self.startup_focus = provisional;
         }
         id
     }
@@ -131,7 +126,6 @@ impl Workspace {
         let Some(index) = self.stack.iter().position(|w| w.id == id) else {
             return;
         };
-        self.startup_focus = false;
         if !self.tiles.contains(&id) {
             self.tiles.push(id);
         }
@@ -146,19 +140,6 @@ impl Workspace {
         }
         self.solo = !self.floating;
         self.activate(id);
-    }
-
-    pub fn solo(&self) -> bool {
-        self.solo && !self.floating
-    }
-
-    /// True while the previous front window has not yet arrived and no newer selection was made.
-    pub fn awaiting_startup_focus(&self) -> bool {
-        self.startup_focus
-    }
-
-    pub fn dismiss_startup_focus(&mut self) {
-        self.startup_focus = false;
     }
 
     pub fn hide(&mut self, id: WindowId) {
@@ -319,69 +300,43 @@ impl Workspace {
         self.fallback();
     }
 
+    /// Every window, front to back.
     pub fn saved(&self) -> impl Iterator<Item = Saved> + '_ {
-        self.stack.iter().enumerate().map(|(rank, w)| Saved {
+        self.stack.iter().map(|w| Saved {
             id: w.id,
-            rank,
-            slot: self.tiles.iter().position(|&id| id == w.id),
+            minimized: self.minimized(w.id),
             placement: w.placement,
             maximized: w.maximized,
         })
     }
 
-    pub fn restore(&mut self, saved: &[Saved], floating: bool, solo: bool) {
+    /// Apply saved state front to back. Windows without a record go behind.
+    pub fn restore(&mut self, saved: &[Saved], floating: bool) {
         if floating {
             self.float(&[]);
         } else {
             self.tile();
         }
-        self.solo = solo && !floating;
-        let find = |id| saved.iter().find(|s| s.id == id);
-        for w in &mut self.stack {
-            if let Some(s) = find(w.id) {
-                if floating {
-                    w.placement = s.placement.or(w.placement);
-                }
-                w.maximized = s.maximized;
-            }
+        for s in saved {
+            self.place(s.id, s.placement, s.maximized);
         }
-        self.stack
-            .sort_by_key(|w| find(w.id).map_or(usize::MAX, |s| s.rank));
+        self.stack.sort_by_key(|w| {
+            saved
+                .iter()
+                .position(|s| s.id == w.id)
+                .unwrap_or(usize::MAX)
+        });
         self.tiles
-            .retain(|&id| find(id).is_none_or(|s| s.slot.is_some()));
-        self.tiles
-            .sort_by_key(|&id| find(id).and_then(|s| s.slot).unwrap_or(usize::MAX));
-        self.startup_focus = !saved.iter().any(|s| s.rank == 0);
+            .retain(|&id| !saved.iter().any(|s| s.id == id && s.minimized));
         self.active = self.front_visible();
     }
 
-    /// Rank and slot refer to mapped windows. A projected rank of zero may
-    /// be temporary while the original front window is still missing.
-    pub fn restore_arrival(&mut self, saved: Saved, original_front: bool) {
-        let id = saved.id;
-        let Some(index) = self.stack.iter().position(|w| w.id == id) else {
-            return;
-        };
-        let mut window = self.stack.remove(index);
-        if self.floating {
-            window.placement = saved.placement.or(window.placement);
+    /// Put a window where it was last time, without changing focus.
+    pub fn place(&mut self, id: WindowId, placement: Option<Placement>, maximized: bool) {
+        if let Some(placement) = placement {
+            self.position(id, placement);
         }
-        window.maximized = saved.maximized;
-        let protect_active = !self.startup_focus && self.active.is_some_and(|w| w != id);
-        let rank = saved.rank.max(usize::from(protect_active));
-        self.stack.insert(rank.min(self.stack.len()), window);
-        self.tiles.retain(|&w| w != id);
-        if let Some(slot) = saved.slot {
-            self.tiles.insert(slot.min(self.tiles.len()), id);
-        }
-        if self.startup_focus {
-            // A provisional selection must not promote a window in the saved
-            // order. Only an explicit activation changes that order.
-            self.active = self.front_visible();
-            self.startup_focus = !original_front;
-        } else if self.active == Some(id) && saved.slot.is_none() {
-            self.fallback();
-        }
+        self.set_maximized(id, maximized);
     }
 }
 

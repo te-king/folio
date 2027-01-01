@@ -214,10 +214,10 @@ impl Client {
                                 .guest()
                                 .is_some_and(|w| w.client == id.client);
                         self.state.windows.open(id, title, false);
-                        let restored = self.layout.as_mut().is_some_and(|store| {
-                            store.restore_arrival(&mut self.state.windows, Content::Native(id))
-                        });
-                        if activate && !restored {
+                        if let Some(layout) = &self.layout {
+                            layout.place(&mut self.state.windows, Content::Native(id));
+                        }
+                        if activate {
                             self.state.windows.activate(Content::Native(id));
                         }
                         session.add(id, image.size);
@@ -237,10 +237,6 @@ impl Client {
                     session.present(id, frame);
                 }
                 Update::Closed => {
-                    // A toplevel may be destroyed before it produces its first frame.
-                    if let Some(layout) = &mut self.layout {
-                        layout.forget(Content::Native(id));
-                    }
                     session.remove(id);
                     self.state.guest_exited(id);
                     rebuild = true;
@@ -447,12 +443,6 @@ impl Document for Client {
                 Err(e) => self.state.error = Some(e.to_string()),
                 Ok(LayoutEffect::Unchanged) => {}
                 Ok(LayoutEffect::Commit) => self.commit_layout(),
-                Ok(LayoutEffect::Reset) => {
-                    if let Some(layout) = &mut self.layout {
-                        layout.reset();
-                    }
-                    self.commit_layout();
-                }
             }
             self.update();
         }

@@ -1,93 +1,181 @@
-//! The host supplies committed transitions. The restore plan handles matching
-//! and ordering, and the storage adapter handles versioned files.
-mod identity;
-mod plan;
-
-use super::{Area, Content, WindowBindings};
+//! Remember where each window goes. Launch options decide which windows open,
+//! and a window that opens later finds its own record.
+use super::{Content, WindowBindings};
 use crate::App;
 use anyhow::Result;
-use folio_layout::{Entry, Key, Layout, Snapshot, Store, Writer};
-use identity::Ambiguous;
-pub use identity::Launches;
-use plan::Plan;
+use folio_layout::{Entry, Key, Snapshot, State, Store, Writer};
+use folio_shell::Saved;
+use std::{collections::HashMap, ffi::OsString, path::Path, path::PathBuf, sync::Arc};
 
-use std::path::PathBuf;
-use std::sync::Arc;
+/// Includes records for closed windows, so the file cannot grow forever.
+const MAX_RECORDS: usize = 64;
 
 pub struct LayoutSession {
-    launches: Launches,
-    plan: Plan,
+    /// Program name and launch order among equals, indexed by client.
+    launches: Vec<(String, usize)>,
+    saved: Arc<Snapshot>,
     writer: Option<Writer>,
 }
 
+fn launches(clients: &[&[OsString]]) -> Vec<(String, usize)> {
+    let mut counts = HashMap::<String, usize>::new();
+    clients
+        .iter()
+        .map(|args| {
+            // The command line and window title may be private.
+            let program = Path::new(&args[0])
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let next = counts.entry(program.clone()).or_default();
+            *next += 1;
+            (program, *next - 1)
+        })
+        .collect()
+}
+
 impl LayoutSession {
-    pub fn default_path(embedded: bool, include_files: bool) -> Option<PathBuf> {
-        let state_dir = std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute())
-                    .map(|p| p.join(".local/state"))
-            })?;
-        let profile = match (embedded, include_files) {
-            (false, _) => "workspace.json",
-            (true, false) => "clients.json",
-            (true, true) => "workspace-clients.json",
+    pub fn default_path() -> Option<PathBuf> {
+        let absolute = |name| {
+            std::env::var_os(name)
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
         };
-        Some(state_dir.join("folio").join(profile))
+        let state = absolute("XDG_STATE_HOME")
+            .or_else(|| absolute("HOME").map(|home| home.join(".local/state")))?;
+        Some(state.join("folio/layout.json"))
     }
 
-    pub fn open(path: PathBuf, launches: Launches, writable: bool, fresh: bool) -> Result<Self> {
-        let (previous, store) = Store::open(path, writable)?;
-        let plan = Plan::new(if fresh { Snapshot::default() } else { previous });
+    /// A fresh session ignores earlier records and replaces them.
+    pub fn open(
+        path: PathBuf,
+        clients: &[&[OsString]],
+        writable: bool,
+        fresh: bool,
+    ) -> Result<Self> {
+        let (saved, store) = Store::open(path, writable)?;
         let writer = store
             .map(|store| Writer::start(move |snapshot| store.write(snapshot)))
             .transpose()?;
         Ok(Self {
-            launches,
-            plan,
+            launches: launches(clients),
+            saved: Arc::new(if fresh { Snapshot::default() } else { saved }),
             writer,
         })
     }
 
-    pub fn restore(&mut self, ws: &mut WindowBindings, area: Area) {
-        ws.shell.resize(area);
-        self.plan.restore(ws, &self.launches);
-    }
-
-    pub fn restore_arrival(&mut self, ws: &mut WindowBindings, window: Content) -> bool {
-        let Some(id) = ws.lookup(window) else {
-            return false;
-        };
-        let Some((saved, original_front)) = self
-            .launches
-            .key(window)
-            .and_then(|k| self.plan.claim(&k, id))
-        else {
-            return false;
-        };
-        ws.shell.restore_arrival(saved, original_front);
-        true
-    }
-
-    pub fn forget(&mut self, content: Content) {
-        if let Some(key) = self.launches.key(content) {
-            self.plan.forget(&key);
+    fn key(&self, content: Content) -> Option<Key> {
+        match content {
+            Content::Builtin(App::Builtin(i)) => Some(Key::Files(i.slot)),
+            Content::Native(id) => {
+                let (program, instance) = self.launches.get(id.client)?;
+                Some(Key::Native {
+                    program: program.clone(),
+                    instance: *instance,
+                    window: id.number,
+                })
+            }
+            Content::Tool(_) | Content::Builtin(_) => None,
         }
     }
 
-    pub fn reset(&mut self) {
-        self.plan.reset();
+    fn record(&self, content: Content) -> Option<&Entry> {
+        let key = self.key(content)?;
+        self.saved.windows.iter().find(|e| e.window == key)
+    }
+
+    /// Arrange the windows opened at startup. When Files is one of them, its
+    /// other windows come back too.
+    pub fn restore(&self, ws: &mut WindowBindings) {
+        if ws.lookup(Content::Builtin(App::FILES)).is_some() {
+            self.reopen_files(ws);
+        }
+        let mut saved: Vec<(usize, Saved)> = ws
+            .shell
+            .recent()
+            .filter_map(|id| {
+                let key = self.key(ws.content(id))?;
+                let rank = self.saved.windows.iter().position(|e| e.window == key)?;
+                let entry = &self.saved.windows[rank];
+                let saved = Saved {
+                    id,
+                    minimized: entry.state == State::Minimized,
+                    placement: entry.placement,
+                    maximized: entry.maximized,
+                };
+                Some((rank, saved))
+            })
+            .collect();
+        saved.sort_by_key(|(rank, _)| *rank);
+        let saved: Vec<_> = saved.into_iter().map(|(_, s)| s).collect();
+        ws.shell.restore(&saved, self.saved.floating);
+    }
+
+    fn reopen_files(&self, ws: &mut WindowBindings) {
+        let open: Vec<_> = self
+            .saved
+            .windows
+            .iter()
+            .filter(|e| e.state != State::Closed)
+            .filter_map(|e| match e.window {
+                Key::Files(n) => Some(Content::Builtin(App::files(n))),
+                Key::Native { .. } => None,
+            })
+            .collect();
+        for &window in &open {
+            ws.register(window);
+        }
+        // Keep the first window closed only if another one stands in for it.
+        let first = Content::Builtin(App::FILES);
+        if !open.is_empty() && !open.contains(&first) {
+            ws.close(first);
+        }
+    }
+
+    /// Put a window that opened after startup back in its place.
+    pub fn place(&self, ws: &mut WindowBindings, window: Content) {
+        if let Some(entry) = self.record(window)
+            && let Some(id) = ws.lookup(window)
+        {
+            ws.shell.place(id, entry.placement, entry.maximized);
+        }
     }
 
     pub fn commit(&mut self, ws: &WindowBindings) {
         let Some(writer) = &self.writer else { return };
-        let next = self.plan.snapshot(ws, &self.launches);
-        if next != *self.plan.previous {
-            self.plan.previous = Arc::new(next);
-            writer.submit(self.plan.previous.clone());
+        let mut windows: Vec<_> = ws
+            .shell
+            .saved()
+            .filter_map(|w| {
+                Some(Entry {
+                    window: self.key(ws.content(w.id))?,
+                    state: if w.minimized {
+                        State::Minimized
+                    } else {
+                        State::Open
+                    },
+                    placement: w.placement,
+                    maximized: w.maximized,
+                })
+            })
+            .collect();
+        for entry in &self.saved.windows {
+            if !windows.iter().any(|w| w.window == entry.window) {
+                windows.push(Entry {
+                    state: State::Closed,
+                    ..entry.clone()
+                });
+            }
+        }
+        windows.truncate(MAX_RECORDS);
+        let next = Snapshot {
+            floating: ws.shell.floating(),
+            windows,
+        };
+        if next != *self.saved {
+            self.saved = Arc::new(next);
+            writer.submit(self.saved.clone());
         }
     }
 

@@ -90,7 +90,6 @@ pub enum Message {
 pub enum LayoutEffect {
     Unchanged,
     Commit,
-    Reset,
 }
 
 pub struct Desktop {
@@ -419,7 +418,6 @@ impl Desktop {
             }
             A::Tile => {
                 self.windows.shell.tile_all();
-                return Ok(LayoutEffect::Reset);
             }
             A::Maximize => self.windows.toggle_zoom(target),
             A::Minimize => self.windows.hide(target),
@@ -454,7 +452,6 @@ impl Desktop {
             }
             A::Ask => {
                 self.context = app;
-                self.windows.shell.dismiss_startup_focus();
                 self.dialog = Some(Dialog::Ask);
             }
             A::Generate => {
@@ -537,9 +534,7 @@ impl Desktop {
                 if for_panel && self.popup(app) {
                     self.popup_focus = Some(app);
                 }
-                if self.windows.active() == Some(target)
-                    && !self.windows.shell.awaiting_startup_focus()
-                {
+                if self.windows.active() == Some(target) {
                     return Ok(LayoutEffect::Unchanged);
                 }
                 self.windows.activate(target);

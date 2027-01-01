@@ -112,36 +112,31 @@ fn maximize_is_per_window_and_cancel_restores_the_previous_mode() {
 }
 
 #[test]
-fn a_late_window_can_restore_its_size_without_stealing_focus() {
+fn saved_windows_keep_their_order_and_a_late_one_does_not_steal_focus() {
     let (mut ws, a, b) = pair();
-    let mut records: Vec<_> = ws.saved().collect();
-    for entry in &mut records {
-        entry.rank += 1;
-    }
-    ws.restore(&records, true, false);
-    assert_eq!(ws.active(), Some(a));
+    ws.float(&[]);
     ws.activate(b);
-    let late = ws.open(MIN, false);
+    ws.hide(a);
+    let records: Vec<_> = ws.saved().collect();
+    let (mut next, a2, b2) = pair();
+    assert_eq!((a2, b2), (a, b));
+    let unsaved = next.open(MIN, false);
+    next.restore(&records, true);
+    assert_eq!(next.active(), Some(b));
+    assert!(next.minimized(a));
+    assert_eq!(next.recent().collect::<Vec<_>>(), [b, a, unsaved]);
+    assert_eq!(next.placement(b), ws.placement(b));
+    let late = next.open(MIN, false);
     let placement = Placement::new(Rect {
         x: 12,
         y: 13,
         width: 780,
         height: 500,
     });
-    ws.restore_arrival(
-        Saved {
-            id: late,
-            rank: 0,
-            slot: Some(2),
-            placement: Some(placement),
-            maximized: true,
-        },
-        true,
-    );
-    assert_eq!(ws.placement(late), Some(placement));
-    assert_eq!(ws.active(), Some(b));
-    assert!(!ws.maximized(b));
-    assert!(ws.maximized(late));
+    next.place(late, Some(placement), true);
+    assert_eq!(next.placement(late), Some(placement));
+    assert_eq!(next.active(), Some(b));
+    assert!(next.maximized(late));
 }
 
 #[test]

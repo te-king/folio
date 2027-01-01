@@ -1,5 +1,5 @@
 //! Only this adapter knows about JSON versions, paths and atomic replacement.
-use super::{Key, Layout, Snapshot};
+use super::{Key, Snapshot};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 const MAX_BYTES: u64 = 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -27,44 +27,19 @@ struct Document<'a> {
 fn decode(bytes: &[u8]) -> Result<Snapshot> {
     let version = serde_json::from_slice::<Header>(bytes)?.version;
     ensure!(version == VERSION, "Unsupported layout version {version}");
-    let mut snapshot: Snapshot = serde_json::from_slice(bytes)?;
+    let snapshot: Snapshot = serde_json::from_slice(bytes)?;
     let mut keys = HashSet::new();
-    let mut slots = HashSet::new();
-    for key in &snapshot.closed {
-        ensure!(
-            *key == Key::Files && keys.insert(key),
-            "Invalid closed built-in"
-        );
-    }
     for entry in &snapshot.windows {
-        if let Key::FilesWindow(n) = entry.window {
+        if let Key::Files(n) = entry.window {
             ensure!(
-                (2..=crate::MAX_FILES_WINDOWS).contains(&n),
-                "Invalid Files window slot"
+                (1..=crate::MAX_FILES_WINDOWS).contains(&n),
+                "Invalid Files window number"
             );
         }
         ensure!(keys.insert(&entry.window), "Duplicate window in layout");
-        if let Some(slot) = entry.slot {
-            ensure!(slots.insert(slot), "Duplicate visible slot in layout");
-        }
         if let Some(p) = entry.placement {
-            ensure!(
-                snapshot.layout == Layout::Floating,
-                "Unexpected floating placement"
-            );
             ensure!(p.free.width > 0 && p.free.height > 0, "Invalid window size");
         }
-    }
-    // Profiles may contain gaps. The order, never the numeric magnitude,
-    // determines where a later window should go.
-    let mut visible: Vec<_> = snapshot
-        .windows
-        .iter_mut()
-        .filter_map(|e| e.slot.as_mut())
-        .collect();
-    visible.sort_unstable();
-    for (i, slot) in visible.into_iter().enumerate() {
-        *slot = i;
     }
     Ok(snapshot)
 }
