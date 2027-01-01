@@ -3,7 +3,7 @@
 pub mod panels;
 use crate::{
     App, files,
-    state::{Desktop, Dialog, Presentation, actions::Action},
+    state::{Desktop, Dialog, Modal, Presentation, actions::Action},
     windows::{Content, HANDLES, Rect},
 };
 
@@ -108,8 +108,9 @@ impl Window {
         let content = s.windows.content(key);
         let app = content.app();
         let panel = s
-            .layer(app)
-            .filter(|_| s.panel_target(app) == content)
+            .panels
+            .get(app)
+            .filter(|_| s.panels.target(app) == content)
             .map(|layer| panels::panel(s, app, layer));
         let (title, _) = label(s, content);
         let title = title.to_owned();
@@ -190,7 +191,8 @@ impl Window {
 fn label(s: &Desktop, content: Content) -> (&str, &'static str) {
     match content {
         Content::Tool(app) => (
-            s.layer(app)
+            s.panels
+                .get(app)
                 .map_or("Folio panel", |l| l.panel.title.as_str()),
             "spark",
         ),

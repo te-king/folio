@@ -44,7 +44,7 @@ pub fn snapshot(
         client.layout = layout;
         client.embed(argv)?;
         client.session.as_ref().unwrap().snapshot()?;
-        if let Some(index) = client.state.registrations.inspect.take() {
+        if let Some(index) = client.state.plugins.registrations.inspect.take() {
             let app = App::Guest(WindowId::first(index));
             client.state.inspect_for_export(app)?;
             client.update();
@@ -192,10 +192,15 @@ impl Client {
     }
     fn embed(&mut self, argv: &[&[OsString]]) -> Result<()> {
         let wake = self.state.outbox.wake.clone();
-        let channels = self.state.registrations.channels()?;
+        let channels = self.state.plugins.registrations.channels()?;
         let session = Session::start(&mut self.dom, argv, channels.guests, move || wake.wake())?;
-        self.state
-            .connect_plugins(&session.display, channels.host)?;
+        if let Some(warning) =
+            self.state
+                .plugins
+                .connect(&session.display, channels.host, &self.state.outbox)?
+        {
+            self.state.error = Some(warning);
+        }
         self.session = Some(session);
         self.apply_keyboard(false);
         Ok(())
@@ -236,10 +241,16 @@ impl Client {
                         rebuild = true;
                     }
                     if frame.is_some()
-                        && self.state.registrations.inspect.map(WindowId::first) == Some(id)
+                        && self
+                            .state
+                            .plugins
+                            .registrations
+                            .inspect
+                            .map(WindowId::first)
+                            == Some(id)
                         && self.state.dialog.is_none()
                     {
-                        self.state.registrations.inspect = None;
+                        self.state.plugins.registrations.inspect = None;
                         self.state.windows.activate(Content::Window(App::Guest(id)));
                         if let Err(e) = self.state.inspect(App::Guest(id)) {
                             self.state.error = Some(e.to_string());
@@ -300,9 +311,6 @@ impl Client {
         self.check_switcher();
         let editor = self.remember_editor();
         self.focus.prune(&self.state.windows);
-        if self.state.dialog.is_none() && self.state.windows.active().is_some() {
-            self.state.context = self.state.windows.target();
-        }
         self.state.prepare_previews();
         let changed = self.reconcile(view::scene(&self.state));
         self.apply_keyboard(editor.is_some_and(|id| self.dom.get_node(id).is_none()));
@@ -368,7 +376,7 @@ impl Document for Client {
                     .as_ref()
                     .and_then(|s| s.hit(&self.dom, p.coords))
                 {
-                    self.state.popup_focus = None;
+                    self.state.panels.focused = None;
                     self.state.windows.activate(Content::Window(App::Guest(id)));
                     self.apply_keyboard(false);
                 } else if let Some(node) = self
@@ -385,7 +393,7 @@ impl Document for Client {
                                 && self.within(node, &format!("panel-{}", panel.app.key()))
                         })
                         .map(|panel| panel.app);
-                    self.state.popup_focus = popup;
+                    self.state.panels.focused = popup;
                     if let Some(app) = popup {
                         self.state.windows.activate(app.owner());
                         self.apply_keyboard(false);
@@ -421,7 +429,7 @@ impl Document for Client {
             let Trigger::Command(text) = trigger else {
                 if let Some(app) = app
                     && self.state.dialog.is_none()
-                    && self.state.windows.active() == Some(self.state.panel_target(app))
+                    && self.state.windows.active() == Some(self.state.panels.target(app))
                 {
                     self.previous.record_edit(app, &value);
                     self.state.edit(app, value);
@@ -429,16 +437,9 @@ impl Document for Client {
                 }
                 return;
             };
-            let mut owner = app.unwrap_or(self.state.context);
-            let result = Action::decode(owner, &text).and_then(|action| {
-                if action == Action::Ask
-                    && app.is_none()
-                    && let Some(id) = self.state.windows.guest()
-                {
-                    owner = App::Guest(id);
-                }
-                self.state.dispatch(owner, action, &value, panel)
-            });
+            let owner = app.unwrap_or_else(|| self.state.target());
+            let result = Action::decode(owner, &text)
+                .and_then(|action| self.state.dispatch(owner, action, &value, panel));
             match result {
                 Err(e) => self.state.error = Some(e.to_string()),
                 Ok(Effect::None) => {}

@@ -66,7 +66,7 @@ fn background_update_preserves_selection_and_scroll() {
     assert!(!c.update());
     c.send(UiEventData::Paste("tal".into()));
     assert_eq!(
-        c.state.layer(App::Files(2)).unwrap().draft.as_deref(),
+        c.state.panels.get(App::Files(2)).unwrap().draft.as_deref(),
         Some("Coastal")
     );
 }
@@ -221,7 +221,7 @@ fn two_files_windows_keep_drafts_and_selection_independent() {
     let mut c = client(1800, 820);
     c.click("[data-action=new-files]");
     let other = App::Files(2);
-    assert_eq!(c.state.context, other);
+    assert_eq!(c.state.target(), other);
     for app in [App::FILES, other] {
         c.state.install(app, crate::state::SEARCH.into()).unwrap();
     }
@@ -235,11 +235,11 @@ fn two_files_windows_keep_drafts_and_selection_independent() {
     assert_eq!(c.state.browser(App::FILES).files.query(), "Fern");
     assert_eq!(c.state.browser(other).files.query(), "");
     assert_eq!(
-        c.state.layer(other).unwrap().draft.as_deref(),
+        c.state.panels.get(other).unwrap().draft.as_deref(),
         Some("Coast")
     );
     c.click("#window-files-2 [data-action=close]");
-    assert!(c.state.layer(other).is_none());
+    assert!(c.state.panels.get(other).is_none());
     assert_eq!(c.state.browser(App::FILES).files.query(), "Fern");
 }
 
@@ -277,7 +277,7 @@ fn number_controls_rebind_lists_and_duplicate_outputs() {
     c.dom.resolve_at_time_origin();
     c.click("[data-action='decrease:limit']");
     assert_eq!(
-        c.state.layer(App::FILES).unwrap().values.get("limit"),
+        c.state.panels.get(App::FILES).unwrap().values.get("limit"),
         Some(3)
     );
     assert_eq!(c.dom.get_node(c.node(".panel")).unwrap().children.len(), 6);
@@ -300,7 +300,7 @@ fn rename_preview_retains_editor_then_reviews() {
     c.click("[data-action='increase:start']");
     let window = c.state.browser(App::FILES);
     let preview = window
-        .plan_names(c.state.layer(App::FILES).unwrap())
+        .plan_names(c.state.panels.get(App::FILES).unwrap())
         .unwrap();
     let b = &window.files;
     assert_eq!(preview.changes(), 3);
@@ -312,7 +312,7 @@ fn rename_preview_retains_editor_then_reviews() {
     );
     c.click("[data-action=review-names]");
     assert!(matches!(
-        c.state.dialog,
+        c.state.open(),
         Some(crate::state::Dialog::Files(FilesDialog::Names(_)))
     ));
 }

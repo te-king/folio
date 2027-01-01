@@ -257,7 +257,7 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::panels::Layer) -> Pane
         blocks.push(PanelBlock::Interaction {
             changed: binding.proposed(layer) != binding.snapshot.values(),
             undo: binding.undo.is_some(),
-            available: s.plugins.contains_key(&app),
+            available: s.plugins.connected(app),
         });
     }
     PanelView {
@@ -299,37 +299,38 @@ pub fn editor(
     button.primary data-action=(action.to_string()){(text)}}
 }
 pub(super) fn dialog(s: &Desktop) -> Markup {
-    let Some(dialog) = &s.dialog else {
+    let Some(Modal { owner, kind }) = &s.dialog else {
         return html! {};
     };
+    let owner = *owner;
     html! {div.scrim{
         section.modal role="dialog" aria-modal="true"{
             div.heading{
                 strong{
-                    @match dialog{
+                    @match kind{
                         Dialog::Waiting(..)=>{"App controls"}
                         Dialog::Proposal(p)=>{(match p.change.mode{ChangeMode::Undo=>"Review undo",ChangeMode::Action(_)=>"Review action",ChangeMode::Edit=>"Review changes"})}
                         Dialog::Property{label,..}=>{(label)}
                         Dialog::Closed=>{"Window closed"}
                         Dialog::OutcomeUnknown=>{"Change unconfirmed"}
-                        Dialog::Ask=>{"Ask Folio"}
+                        Dialog::Ask{..}=>{"Ask Folio"}
                         Dialog::Files(dialog)=>{(dialog.title())}
                         Dialog::Review(_,_)=>{"Review suggestion"}
                     }
                 }
-                @if !matches!(dialog,Dialog::Waiting(_,crate::state::interaction::Job::Apply(_))){
+                @if !matches!(kind,Dialog::Waiting(_,crate::state::interaction::Job::Apply(_))){
                     button data-action=(Action::Cancel) aria-label="Cancel"{(dark("close"))}
                 }
             }
-            @match dialog{
+            @match kind{
                 Dialog::Waiting(_,job)=>p{(match job{
                     crate::state::interaction::Job::Inspect=>"Reading this window…",
                     crate::state::interaction::Job::Prepare(_)=>"Checking the selection…",
                     crate::state::interaction::Job::Apply(_)=>"Applying reviewed changes…",
                 })},
-                Dialog::Proposal(proposal)=>@if let Some(binding)=s.binding(s.context){
-                    @if let App::Guest(_) = s.context {
-                        small{"Application · "(s.windows.title(s.context))}
+                Dialog::Proposal(proposal)=>@if let Some(binding)=s.binding(owner){
+                    @if let App::Guest(_) = owner {
+                        small{"Application · "(s.windows.title(owner))}
                     }
                     (interaction::review(&binding.snapshot,proposal))
                 }
@@ -339,18 +340,18 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                 }
                 Dialog::Closed=>{p{"This request ended when its window closed."}}
                 Dialog::OutcomeUnknown=>{p{"The window closed before we could confirm the result. The change may have taken effect. Check the app before retrying."}}
-                Dialog::Ask=>{
-                    @if let App::Guest(_)=s.context{
-                        p{"For "(s.windows.title(s.context)) (if s.plugins.contains_key(&s.context){" · integration enabled"}else{" · local controls only"})}
-                    }@else if s.context==App::Local{p{"Standalone · local controls only"}}@else{p{"For " (s.windows.title(s.context))}}
+                Dialog::Ask{pending}=>{
+                    @if let App::Guest(_)=owner{
+                        p{"For "(s.windows.title(owner)) (if s.plugins.connected(owner){" · integration enabled"}else{" · local controls only"})}
+                    }@else if owner==App::Local{p{"Standalone · local controls only"}}@else{p{"For " (s.windows.title(owner))}}
                     div.actions{
-                        @if s.plugins.contains_key(&s.context){button data-action=(Action::Inspect){"App controls"}}
-                        @for preset in s.context.presets(){button data-action=(Action::Preset(preset)){(preset.label)}}
+                        @if s.plugins.connected(owner){button data-action=(Action::Inspect){"App controls"}}
+                        @for preset in owner.presets(){button data-action=(Action::Preset(preset)){(preset.label)}}
                     }
-                    @if s.pending.is_some(){p{"Waiting for local model…"}}
-                    @else if s.model.is_some(){(editor("","Describe a panel…",Action::Generate,"Generate"))}
+                    @if pending.is_some(){p{"Waiting for local model…"}}
+                    @else if s.assistant.model.is_some(){(editor("","Describe a panel…",Action::Generate,"Generate"))}
                 }
-                Dialog::Files(dialog)=>{(dialog.html(s.browser(s.context)))}
+                Dialog::Files(dialog)=>{(dialog.html(s.browser(owner)))}
                 Dialog::Review(source,panel)=>{
                     p{(if panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}
                     pre{(source)}

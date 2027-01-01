@@ -1,14 +1,15 @@
 pub mod interaction;
-use interaction::{ChangeMode, Job, Plugin, Proposal, Registrations};
+use interaction::{ChangeMode, Job, Plugins, Proposal};
 mod presentation;
 pub use crate::panels::{Anchor, Presentation};
-pub(crate) mod actions;
+pub mod actions;
+mod dispatch;
 #[cfg(test)]
 pub use crate::app::{IMAGES, LARGEST, PRINT, RENAME, SEARCH, TICKETS};
 use crate::{
     App,
     files::{FilesDialog, FilesWindow, FilesWindows, Response},
-    panels::Layer,
+    panels::Panels,
     windows::{Content, WindowBindings},
 };
 use actions::Action;
@@ -32,9 +33,17 @@ pub enum Dialog {
     Proposal(Proposal),
     Closed,
     OutcomeUnknown,
-    Ask,
+    Ask {
+        /// The model request this dialog is waiting for.
+        pending: Option<u64>,
+    },
     Files(FilesDialog),
     Review(String, Option<Panel>),
+}
+/// Only one dialog is open at a time. It accepts commands from its owner only.
+pub struct Modal {
+    pub owner: App,
+    pub kind: Dialog,
 }
 pub enum Message {
     Plugin(App, u64, Result<folio_interaction::Reply>),
@@ -67,24 +76,23 @@ pub enum Effect {
     CloseClient(folio_wayland::WindowId),
 }
 
+/// A local model, if one was chosen.
+pub struct Assistant {
+    pub model: Option<String>,
+    service: folio_assistant::Service,
+}
+
 pub struct Desktop {
     pub clock: String,
-    pub registrations: Registrations,
-    pub plugins: BTreeMap<App, Plugin>,
-    pub default_presentation: Presentation,
-    pub anchor: Anchor,
-    pub popup_focus: Option<App>,
     pub windows: WindowBindings,
     pub files: FilesWindows,
-    /// Target supplying assistant context, independent of keyboard ownership.
-    pub context: App,
-    layers: BTreeMap<App, Layer>,
-    pub dialog: Option<Dialog>,
+    pub panels: Panels,
+    pub plugins: Plugins,
+    pub assistant: Assistant,
+    pub dialog: Option<Modal>,
     pub error: Option<String>,
-    pub model: Option<String>,
-    generator: folio_assistant::Service,
-    pub pending: Option<(App, u64)>,
-    revision: u64,
+    /// Numbers the requests sent to plugins and the model.
+    requests: u64,
     pub outbox: Outbox,
     pub(crate) rx: mpsc::Receiver<Message>,
 }
@@ -101,27 +109,38 @@ impl Desktop {
             let outbox = outbox.clone();
             crate::clock::start(move || outbox.send(Message::Minute));
         }
-        let state = Self {
+        Ok(Self {
             clock: crate::clock::label(&jiff::ZonedDateTime::now()),
-            registrations: Default::default(),
-            plugins: BTreeMap::new(),
             windows: WindowBindings::new(),
-            default_presentation: Presentation::Inline,
-            anchor: Anchor::default(),
-            popup_focus: None,
             files,
-            context: App::FILES,
-            layers: BTreeMap::new(),
+            panels: Panels::default(),
+            plugins: Plugins::default(),
+            assistant: Assistant {
+                model,
+                service: folio_assistant::Service::new(folio_assistant::Ollama),
+            },
             dialog: None,
             error: None,
-            model,
-            generator: folio_assistant::Service::new(folio_assistant::Ollama),
-            pending: None,
-            revision: 0,
+            requests: 0,
             outbox,
             rx,
-        };
-        Ok(state)
+        })
+    }
+    /// The app that commands without a window of their own act on.
+    pub fn target(&self) -> App {
+        self.dialog
+            .as_ref()
+            .map_or_else(|| self.windows.target(), |d| d.owner)
+    }
+    fn open_dialog(&mut self, owner: App, kind: Dialog) {
+        self.dialog = Some(Modal { owner, kind });
+    }
+    fn take_dialog(&mut self) -> Option<Dialog> {
+        self.dialog.take().map(|d| d.kind)
+    }
+    fn next_request(&mut self) -> u64 {
+        self.requests += 1;
+        self.requests
     }
     /// Start the Files windows that the saved layout brought back.
     pub fn open_restored(&mut self) -> Result<()> {
@@ -139,9 +158,6 @@ impl Desktop {
         };
         self.files.get(n).expect("open Files window")
     }
-    pub fn layer(&self, app: App) -> Option<&Layer> {
-        self.layers.get(&app)
-    }
     pub fn install(&mut self, app: App, source: String) -> Result<()> {
         self.ensure_open(app)?;
         let parsed = folio_html::parse(app.capabilities(), &source)?;
@@ -149,55 +165,23 @@ impl Desktop {
         Ok(())
     }
     fn publish(&mut self, app: App, source: String, parsed: Option<Panel>) {
-        let previous = self.layers.remove(&app);
-        if let Some(panel) = parsed {
-            let mut presentation = previous
-                .as_ref()
-                .map_or(self.default_presentation, |l| l.presentation);
-            if app == App::Local {
-                presentation = Presentation::Window;
+        match parsed {
+            Some(panel) => {
+                if self.panels.insert(app, source, panel) == Presentation::Window {
+                    self.windows.activate(Content::Tool(app));
+                }
             }
-            if matches!(app, App::Guest(_)) && presentation == Presentation::Inline {
-                presentation = Presentation::Popup;
-            }
-            let anchor = previous.as_ref().map_or(self.anchor, |l| l.anchor);
-            let values = folio_html::Values::new(&panel, previous.as_ref().map(|l| &l.values));
-            let draft = previous
-                .filter(|old| old.panel.field() == panel.field())
-                .and_then(|old| old.draft);
-            self.layers.insert(
-                app,
-                Layer {
-                    binding: None,
-                    panel,
-                    source,
-                    draft,
-                    values,
-                    excluded: vec![],
-                    presentation,
-                    anchor,
-                },
-            );
-            if presentation == Presentation::Window {
-                self.windows.activate(Content::Tool(app));
-            }
-            if presentation == Presentation::Popup {
-                self.popup_focus = Some(app);
-            }
-        } else {
-            self.discard(app);
+            None => self.discard_panel(app),
         }
         self.cancel();
     }
     pub fn edit(&mut self, app: App, value: String) {
-        if let Some(layer) = self.layers.get_mut(&app) {
+        if let Some(layer) = self.panels.get_mut(app) {
             layer.draft = Some(value)
         }
     }
     fn cancel(&mut self) {
-        self.generator.cancel();
-        self.pending = None;
-        self.revision += 1;
+        self.assistant.service.cancel();
         self.dialog = None;
         self.error = None;
     }
@@ -217,49 +201,62 @@ impl Desktop {
             Message::Plugin(app, id, result) => self.plugin_reply(app, id, result)?,
             Message::Disk(n, opened, read) => {
                 self.files.complete(n, opened, read)?;
-                if let Some(Dialog::Files(FilesDialog::File(id))) = self.dialog
-                    && self.context == App::Files(n)
-                    && self.browser(self.context).files.entry(id).is_none()
+                if let Some(Modal {
+                    owner,
+                    kind: Dialog::Files(FilesDialog::File(id)),
+                }) = self.dialog
+                    && owner == App::Files(n)
+                    && self.browser(owner).files.entry(id).is_none()
                 {
                     self.dialog = None;
                 }
             }
-            Message::Model(id, app, result)
-                if self.pending == Some((app, id)) && app == self.context =>
-            {
-                self.pending = None;
-                let html = result?;
-                ensure!(
-                    html != "REFUSE",
-                    "This request is outside the available controls"
-                );
-                let parsed = self.parse_proposal(app, &html)?;
-                self.dialog = Some(Dialog::Review(html, parsed));
+            Message::Model(id, app, result) => {
+                if let Some(Modal {
+                    owner,
+                    kind: Dialog::Ask { pending },
+                }) = &mut self.dialog
+                    && *owner == app
+                    && *pending == Some(id)
+                {
+                    *pending = None;
+                    let html = result?;
+                    ensure!(
+                        html != "REFUSE",
+                        "This request is outside the available controls"
+                    );
+                    let parsed = self.parse_proposal(app, &html)?;
+                    self.open_dialog(app, Dialog::Review(html, parsed));
+                }
             }
-            _ => {}
+            Message::Thumbnail => {}
         }
         Ok(())
     }
-    fn request(&mut self, prompt: &str) -> Result<()> {
-        ensure!(self.pending.is_none(), "Waiting for a response");
+    fn request(&mut self, app: App, prompt: &str) -> Result<()> {
+        let Some(Modal {
+            kind: Dialog::Ask { pending: None },
+            ..
+        }) = self.dialog
+        else {
+            bail!("Waiting for a response")
+        };
         ensure!(
             !prompt.trim().is_empty() && prompt.len() <= 1024,
             "Enter a short request"
         );
         let model = self
+            .assistant
             .model
             .clone()
             .context("Use --model to enable local generation")?;
-        let app = self.context;
-        let current = self.layer(app).map(|l| l.source.clone());
-        let (outbox, id) = (self.outbox.clone(), self.revision);
-        self.revision += 1;
-
+        let current = self.panels.get(app).map(|l| l.source.clone());
         let guide = match self.binding(app) {
             Some(binding) => folio_html::Instructions::for_grants(&binding.grants()),
             _ => app.capabilities().instructions(),
         };
-        self.generator.submit(
+        let (outbox, id) = (self.outbox.clone(), self.next_request());
+        self.assistant.service.submit(
             folio_assistant::Request {
                 model,
                 prompt: folio_html::prompt(prompt, current.as_deref()),
@@ -269,21 +266,27 @@ impl Desktop {
                 outbox.send(Message::Model(id, app, result));
             },
         )?;
-        self.pending = Some((app, id));
+        self.open_dialog(app, Dialog::Ask { pending: Some(id) });
         Ok(())
     }
 
     pub fn prepare_previews(&mut self) {
         let shown = self.windows.shell.shown();
         let dialog = match &self.dialog {
-            Some(Dialog::Files(dialog)) => Some(dialog),
+            Some(Modal {
+                owner,
+                kind: Dialog::Files(dialog),
+            }) => Some((*owner, dialog)),
             _ => None,
         };
         for (app, window) in self.files.iter_mut() {
             let visible = shown
                 .iter()
                 .any(|&id| self.windows.content(id) == Content::Window(app));
-            window.prepare_previews(visible, dialog.filter(|_| app == self.context));
+            window.prepare_previews(
+                visible,
+                dialog.filter(|(owner, _)| *owner == app).map(|(_, d)| d),
+            );
         }
     }
     fn ensure_open(&self, app: App) -> Result<()> {
@@ -318,143 +321,16 @@ impl Desktop {
         let action = Action::decode(app, cmd)?;
         self.dispatch(app, action, value, true)
     }
-    pub fn dispatch(
-        &mut self,
-        app: App,
-        action: Action,
-        value: &str,
-        from_panel: bool,
-    ) -> Result<Effect> {
-        use Action as A;
-        ensure!(
-            !from_panel || self.layer(app).is_some(),
-            "The panel has closed"
-        );
-        self.ensure_open(app)?;
-        if let Some(dialog) = &self.dialog
-            && (self.context != app || !dialog.allows(&action))
-        {
-            return Ok(Effect::None);
-        }
-        self.error = None;
-        let target = if from_panel {
-            self.panel_target(app)
-        } else {
-            app.owner()
-        };
-        match action {
-            A::Inspect => self.inspect(app)?,
-            A::Preview(mode) => self.prepare_change(app, mode)?,
-            A::Toggle(name) => self.edit_property(app, &name, interaction::Edit::Toggle)?,
-            A::Pick(name, index) => {
-                self.edit_property(app, &name, interaction::Edit::Pick(index))?
-            }
-            A::OpenProperty(name) => self.open_property(app, name)?,
-            A::SaveProperty => self.save_property(app, value)?,
-
-            A::Confirm => self.apply_change(app)?,
-            A::Place(mode) => self.place_panel(app, mode)?,
-            A::CycleAnchor => {
-                let layer = self.layers.get_mut(&app).context("No panel")?;
-                layer.anchor = layer.anchor.next();
-                self.place_panel(app, Presentation::Popup)?;
-            }
-            A::Cancel => {
-                self.cancel();
-                return Ok(Effect::None);
-            }
-            A::Show(app) => {
-                self.ensure_open(app)?;
-                if let App::Files(n) = app {
-                    self.files.open(n)?;
-                }
-                self.context = app;
-                self.windows.show(if from_panel {
-                    self.panel_target(app)
-                } else {
-                    app.owner()
-                });
-            }
-            A::Tile => {
-                self.windows.shell.tile_all();
-            }
-            A::Maximize => self.windows.toggle_zoom(target),
-            A::Minimize => self.windows.hide(target),
-            A::NewFiles => {
-                let n = self.files.vacant().context("Close a Files window first")?;
-                self.files.open(n)?;
-                self.context = App::Files(n);
-                self.windows.activate(self.context.owner());
-            }
-            A::Close => match app {
-                App::Files(n) => {
-                    self.files.close(n);
-                    self.discard(app);
-                    self.windows.close(app.owner());
-                    if self.context == app {
-                        self.cancel();
-                        self.context = self.windows.target();
-                    }
-                }
-                // The window goes away when the program agrees.
-                App::Guest(id) => return Ok(Effect::CloseClient(id)),
-                App::Local => bail!("Local tools close with their panel"),
-            },
-            A::Ask => {
-                self.context = app;
-                self.dialog = Some(Dialog::Ask);
-            }
-            A::Generate => {
-                self.request(value)?;
-                return Ok(Effect::None);
-            }
-            action => {
-                let for_panel = from_panel || matches!(action, A::Preset(_) | A::Accept);
-                match action {
-                    A::Activate => {}
-                    A::Adjust(name, up) => {
-                        let layer = self.layers.get_mut(&app).context("Missing panel")?;
-                        layer.values.adjust(&layer.panel, &name, up)?;
-                    }
-                    A::Accept => {
-                        if let Some(Dialog::Review(src, panel)) = self.dialog.take() {
-                            self.accept_proposal(app, src, panel)
-                        }
-                    }
-                    A::Preset(preset) => self.install(app, preset.source.into())?,
-                    A::Dismiss => self.publish(app, String::new(), None),
-                    A::Files(action) => {
-                        let App::Files(n) = app else {
-                            bail!("This is not a Files window")
-                        };
-                        let window = self.files.get_mut(n).context("This window is closed")?;
-                        match window.dispatch(action, value, self.layers.get_mut(&app))? {
-                            Response::Done => {}
-                            Response::Open(dialog) => self.dialog = Some(Dialog::Files(dialog)),
-                            Response::Finish => self.cancel(),
-                        }
-                    }
-                    _ => unreachable!("shell actions handled above"),
-                }
-                self.context = app;
-                if app == App::Local && self.layer(app).is_none() {
-                    return Ok(Effect::Commit);
-                }
-                let target = if for_panel {
-                    self.panel_target(app)
-                } else {
-                    app.owner()
-                };
-                if for_panel && self.popup(app) {
-                    self.popup_focus = Some(app);
-                }
-                if self.windows.active() == Some(target) {
-                    return Ok(Effect::None);
-                }
-                self.windows.activate(target);
-            }
-        }
-        Ok(Effect::Commit)
+    #[cfg(test)]
+    pub fn open(&self) -> Option<&Dialog> {
+        self.dialog.as_ref().map(|d| &d.kind)
+    }
+    /// Pretend the owner asked the model and wait for its answer.
+    #[cfg(test)]
+    pub fn wait_for_model(&mut self, owner: App) -> u64 {
+        let id = self.next_request();
+        self.open_dialog(owner, Dialog::Ask { pending: Some(id) });
+        id
     }
 }
 /// The sample folder shared by tests and documentation.
@@ -497,10 +373,8 @@ mod tests {
         s.prepare_previews();
         assert!(s.browser(App::FILES).previews.get(&path).is_some());
         s.windows.hide(Content::Window(App::FILES));
-        s.context = App::FILES;
-        s.dialog = Some(Dialog::Files(FilesDialog::File(
-            s.browser(App::FILES).files.id(image),
-        )));
+        let id = s.browser(App::FILES).files.id(image);
+        s.open_dialog(App::FILES, Dialog::Files(FilesDialog::File(id)));
         s.prepare_previews();
         assert!(s.browser(App::FILES).previews.get(&path).is_some());
         s.dialog = None;
@@ -509,38 +383,53 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_desktop_offers_local_tools() {
+        let mut d = desktop();
+        d.command(App::FILES, "close", "").unwrap();
+        assert_eq!(d.target(), App::Local);
+        d.command(d.target(), "ask", "").unwrap();
+        let page = crate::view::page(&d);
+        assert!(page.contains("print-estimate") && !page.contains("Largest files"));
+        // Other windows cannot act until the dialog closes.
+        d.command(App::FILES, "show:files", "").unwrap();
+        assert!(d.windows.active().is_none());
+        d.command(App::Local, "tickets", "").unwrap();
+        assert!(d.dialog.is_none());
+        assert_eq!(d.windows.active(), Some(Content::Tool(App::Local)));
+    }
+
+    #[test]
     fn stale_and_invalid_proposals_never_replace_user_work() {
         let mut d = desktop();
-        d.pending = Some((App::FILES, d.revision));
-        let request = d.revision;
+        let request = d.wait_for_model(App::FILES);
         d.install(App::FILES, IMAGES.into()).unwrap();
         d.receive(Message::Model(request, App::FILES, Ok(LARGEST.into())))
             .unwrap();
         assert!(d.dialog.is_none());
-        d.pending = Some((App::FILES, d.revision));
+        let request = d.wait_for_model(App::FILES);
         assert!(
             d.receive(Message::Model(
-                d.revision,
+                request,
                 App::FILES,
                 Ok(LARGEST.replace("largest", "events"))
             ))
             .is_err()
         );
-        assert_eq!(d.layer(App::FILES).unwrap().source, IMAGES);
+        assert_eq!(d.panels.get(App::FILES).unwrap().source, IMAGES);
     }
     #[test]
     fn valid_proposals_are_reviewed_and_bound_to_one_app() {
         let mut d = pair();
         d.install(App::Files(2), IMAGES.into()).unwrap();
-        d.pending = Some((App::FILES, d.revision));
-        d.receive(Message::Model(d.revision, App::FILES, Ok(LARGEST.into())))
+        let request = d.wait_for_model(App::FILES);
+        d.receive(Message::Model(request, App::FILES, Ok(LARGEST.into())))
             .unwrap();
-        assert!(d.layer(App::FILES).is_none());
+        assert!(d.panels.get(App::FILES).is_none());
         d.command(App::FILES, "accept", "").unwrap();
-        assert_eq!(d.layer(App::FILES).unwrap().source, LARGEST);
+        assert_eq!(d.panels.get(App::FILES).unwrap().source, LARGEST);
         d.command(App::FILES, "dismiss", "").unwrap();
-        assert!(d.layer(App::FILES).is_none());
-        assert_eq!(d.layer(App::Files(2)).unwrap().source, IMAGES);
+        assert!(d.panels.get(App::FILES).is_none());
+        assert_eq!(d.panels.get(App::Files(2)).unwrap().source, IMAGES);
     }
     #[test]
     fn stale_entry_commands_are_rejected_after_navigation() {
@@ -562,7 +451,7 @@ mod tests {
     fn reused_window_slots_reject_old_work_and_unknown_actions() -> Result<()> {
         let mut d = desktop();
         d.command(App::FILES, "new-files", "")?;
-        let other = d.context;
+        let other = d.target();
         assert!(d.command(other, "save", "").is_err());
         assert!(d.command(App::Local, "entry:0:1", "").is_err());
         assert!(
@@ -575,16 +464,16 @@ mod tests {
             d.browser(App::FILES).files.location
         );
         let instance = d.browser(other).opened();
-        let id = d.revision;
-        d.pending = Some((other, id));
+        let id = d.wait_for_model(other);
+        d.cancel();
         d.command(other, "close", "")?;
         assert!(d.command(other, "list", "").is_err());
         d.command(App::FILES, "new-files", "")?;
-        assert_eq!(other, d.context);
+        assert_eq!(other, d.target());
         assert_ne!(d.browser(other).opened(), instance);
         d.receive(Message::Model(id, other, Ok(IMAGES.into())))?;
         assert!(d.dialog.is_none());
-        assert!(d.layer(other).is_none());
+        assert!(d.panels.get(other).is_none());
         Ok(())
     }
 }

@@ -18,18 +18,27 @@ pub struct Plugin {
     connection: Connection,
     busy: Option<u64>,
 }
-impl Desktop {
-    pub fn connect_plugins(
+/// Providers named at launch and the connections to the running ones.
+#[derive(Default)]
+pub struct Plugins {
+    pub registrations: Registrations,
+    connections: BTreeMap<App, Plugin>,
+}
+impl Plugins {
+    /// Returns a message when an optional provider did not start.
+    pub fn connect(
         &mut self,
         display: &folio_wayland::Compositor,
         mut sockets: BTreeMap<usize, UnixStream>,
-    ) -> Result<()> {
+        outbox: &Outbox,
+    ) -> Result<Option<String>> {
+        let mut warning = None;
         for (index, endpoint) in self.registrations.take_endpoints() {
             let Some(pid) = display.pid(index) else {
                 continue;
             };
             let app = App::Guest(folio_wayland::WindowId::first(index));
-            let outbox = self.outbox.clone();
+            let outbox = outbox.clone();
             let deliver = move |id, result| {
                 outbox.send(Message::Plugin(app, id, result));
             };
@@ -44,13 +53,13 @@ impl Desktop {
                         let message =
                             format!("Plugin for launch {} disabled. {error:#}", index + 1);
                         eprintln!("{message}");
-                        self.error = Some(message);
+                        warning = Some(message);
                         continue;
                     }
                     Err(error) => return Err(error),
                 },
             };
-            self.plugins.insert(
+            self.connections.insert(
                 app,
                 Plugin {
                     pid,
@@ -59,38 +68,64 @@ impl Desktop {
                 },
             );
         }
-        Ok(())
+        Ok(warning)
     }
+    pub fn connected(&self, app: App) -> bool {
+        self.connections.contains_key(&app)
+    }
+    pub fn disconnect(&mut self, app: App) {
+        self.connections.remove(&app);
+    }
+    fn get_mut(&mut self, app: App) -> Result<&mut Plugin> {
+        self.connections
+            .get_mut(&app)
+            .context("No provider for this window")
+    }
+    /// Whether this reply answers the request in flight. A failed connection
+    /// is dropped.
+    fn finish(&mut self, app: App, id: u64, connected: bool) -> bool {
+        let Some(plugin) = self.connections.get_mut(&app) else {
+            return false;
+        };
+        if plugin.busy != Some(id) {
+            return false;
+        }
+        plugin.busy = None;
+        if !connected {
+            self.disconnect(app);
+        }
+        true
+    }
+}
+impl Desktop {
     pub fn binding(&self, app: App) -> Option<&Binding> {
-        self.layer(app)?.binding.as_ref()
+        self.panels.get(app)?.binding.as_ref()
     }
     pub fn inspect(&mut self, app: App) -> Result<()> {
-        let pid = self
-            .plugins
-            .get(&app)
-            .context("No provider for this window")?
-            .pid;
+        let pid = self.plugins.get_mut(app)?.pid;
         self.submit(app, Job::Inspect, Request::Inspect { pid })
     }
     fn submit(&mut self, app: App, job: Job, request: Request) -> Result<()> {
-        let plugin = self
-            .plugins
-            .get_mut(&app)
-            .context("No provider for this window")?;
+        let id = self.next_request();
+        let generating = matches!(
+            self.dialog,
+            Some(Modal {
+                kind: Dialog::Ask { pending: Some(_) },
+                ..
+            })
+        );
+        let plugin = self.plugins.get_mut(app)?;
         ensure!(
-            plugin.busy.is_none() && self.pending.is_none(),
+            plugin.busy.is_none() && !generating,
             "Wait for the previous request"
         );
-        self.revision += 1;
-        let id = self.revision;
         plugin.connection.send(id, request)?;
         plugin.busy = Some(id);
-        self.context = app;
-        self.dialog = Some(Dialog::Waiting(id, job));
+        self.open_dialog(app, Dialog::Waiting(id, job));
         Ok(())
     }
     pub(super) fn prepare_change(&mut self, app: App, mode: ChangeMode) -> Result<()> {
-        let layer = self.layer(app).context("No active panel")?;
+        let layer = self.panels.get(app).context("No active panel")?;
         let (change, request) = layer
             .binding
             .as_ref()
@@ -104,15 +139,13 @@ impl Desktop {
             token,
             change,
             ..
-        })) = self.dialog.take()
+        })) = self.take_dialog()
         else {
             bail!("Review the change first")
         };
         ensure!(
-            self.context == app
-                && self
-                    .binding(app)
-                    .is_some_and(|b| b.snapshot.revision == revision),
+            self.binding(app)
+                .is_some_and(|b| b.snapshot.revision == revision),
             "The panel has changed"
         );
         let request = match &change.mode {
@@ -126,20 +159,15 @@ impl Desktop {
         self.submit(app, Job::Apply(change), request)
     }
     pub(super) fn plugin_reply(&mut self, app: App, id: u64, result: Result<Reply>) -> Result<()> {
-        let Some(plugin) = self.plugins.get_mut(&app) else {
-            return Ok(());
-        };
-        if plugin.busy != Some(id) {
+        if !self.plugins.finish(app, id, result.is_ok()) {
             return Ok(());
         }
-        plugin.busy = None;
-        if result.is_err() {
-            self.plugins.remove(&app);
-        }
-        if app != self.context || !matches!(self.dialog,Some(Dialog::Waiting(n,_)) if n==id) {
+        // Ignore a reply that no dialog is waiting for.
+        if !matches!(&self.dialog, Some(Modal { owner, kind: Dialog::Waiting(n, _) }) if *owner == app && *n == id)
+        {
             return Ok(());
         }
-        let Some(Dialog::Waiting(_, job)) = self.dialog.take() else {
+        let Some(Dialog::Waiting(_, job)) = self.take_dialog() else {
             unreachable!()
         };
         let reply = result.context(if matches!(job, Job::Apply(_)) {
@@ -165,12 +193,15 @@ impl Desktop {
                         .is_some_and(|b| b.snapshot.revision == revision),
                     "Selection expired"
                 );
-                self.dialog = Some(Dialog::Proposal(Proposal {
-                    revision,
-                    token,
-                    note,
-                    change,
-                }));
+                self.open_dialog(
+                    app,
+                    Dialog::Proposal(Proposal {
+                        revision,
+                        token,
+                        note,
+                        change,
+                    }),
+                );
             }
             (Job::Apply(change), response) => {
                 let old = &self.binding(app).context("Missing target")?.snapshot;
@@ -208,7 +239,13 @@ impl Desktop {
     pub fn inspect_for_export(&mut self, app: App) -> Result<()> {
         self.inspect(app)?;
         let deadline = Instant::now() + Duration::from_secs(9);
-        while matches!(self.dialog, Some(Dialog::Waiting(..))) {
+        while matches!(
+            self.dialog,
+            Some(Modal {
+                kind: Dialog::Waiting(..),
+                ..
+            })
+        ) {
             let msg = self
                 .rx
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))?;
@@ -245,7 +282,7 @@ mod tests {
         let (tx, rx) = UnixStream::pair()?;
         rx.set_read_timeout(Some(Duration::from_secs(2)))?;
         let sender = d.outbox.clone();
-        d.plugins.insert(
+        d.plugins.connections.insert(
             owner,
             Plugin {
                 pid: 11,
@@ -292,10 +329,10 @@ mod tests {
         assert!(d.binding(owner).is_none());
         assert!(d.inspect(App::Guest(WindowId::first(1))).is_err());
         d.inspect(owner)?;
-        let id = d.revision;
+        let id = d.requests;
         d.guest_exited(WindowId::first(0));
         d.plugin_reply(owner, id, snapshot())?;
-        assert!(d.binding(owner).is_none() && !d.plugins.contains_key(&owner));
+        assert!(d.binding(owner).is_none() && !d.plugins.connected(owner));
         Ok(())
     }
 
@@ -305,7 +342,7 @@ mod tests {
         let (mut d, owner, socket) = setup()?;
         d.inspect(owner)?;
         exchange(&mut d, &socket, snapshot()?)?;
-        let source = &d.layer(owner).unwrap().source;
+        let source = &d.panels.get(owner).unwrap().source;
         assert!(source.contains("a1"));
         for private in ["Private", "Secret", "Cell A1", "12345", "secret_id"] {
             assert!(!source.contains(private));
@@ -316,13 +353,12 @@ mod tests {
             d.parse_proposal(App::Guest(WindowId::first(1)), html)
                 .is_err()
         );
-        d.command(owner, "ask", "")?;
-        d.pending = Some((owner, 70));
-        d.receive(Message::Model(70, owner, Ok(html.into())))?;
+        let request = d.wait_for_model(owner);
+        d.receive(Message::Model(request, owner, Ok(html.into())))?;
         d.command(owner, "accept", "")?;
-        assert_eq!(d.layer(owner).unwrap().values.get("a1"), Some(12345));
+        assert_eq!(d.panels.get(owner).unwrap().values.get("a1"), Some(12345));
         assert!(d.binding(owner).is_some());
-        assert!(d.plugins[&owner].busy.is_none());
+        assert!(d.plugins.connections[&owner].busy.is_none());
         assert!(d.command(owner, "confirm-change", "").is_err());
         d.panel_command(owner, "increase:a1", "")?;
         d.panel_command(owner, "preview-change", "")?;
@@ -337,7 +373,7 @@ mod tests {
         )?;
         d.command(owner, "confirm-change", "")?;
         d.command(owner, "cancel", "")?;
-        assert!(matches!(d.dialog, Some(Dialog::Waiting(_, Job::Apply(_)))));
+        assert!(matches!(d.open(), Some(Dialog::Waiting(_, Job::Apply(_)))));
         let Reply::Snapshot(mut unchanged) = snapshot()? else {
             unreachable!()
         };
@@ -388,7 +424,7 @@ mod tests {
         )?;
         exchange(&mut d, &socket, reply)?;
         let binding = d.binding(owner).unwrap();
-        let source = &d.layer(owner).unwrap().source;
+        let source = &d.panels.get(owner).unwrap().source;
         let instructions = folio_html::Instructions::for_grants(&binding.grants());
         for private in ["private", "Private", "Full colour", "Proof preview"] {
             assert!(!instructions.system.contains(private));
@@ -404,14 +440,13 @@ mod tests {
             d.parse_proposal(App::Guest(WindowId::first(1)), html)
                 .is_err()
         );
-        d.command(owner, "ask", "")?;
-        d.pending = Some((owner, 71));
-        d.receive(Message::Model(71, owner, Ok(html.into())))?;
+        let request = d.wait_for_model(owner);
+        d.receive(Message::Model(request, owner, Ok(html.into())))?;
         d.command(owner, "accept", "")?;
-        assert!(d.plugins[&owner].busy.is_none());
+        assert!(d.plugins.connections[&owner].busy.is_none());
         assert!(d.panel_command(owner, "toggle:color", "").is_err());
         let b = d.binding(owner).unwrap();
-        let proposed = b.proposed(d.layer(owner).unwrap());
+        let proposed = b.proposed(d.panels.get(owner).unwrap());
         assert_eq!(proposed["color"], Value::Boolean(true));
         assert_eq!(
             proposed["pages"],
@@ -427,17 +462,16 @@ mod tests {
                 note: "Generate only".into(),
             },
         )?;
-        let Some(Dialog::Proposal(proposal)) = &d.dialog else {
+        let Some(Dialog::Proposal(proposal)) = d.open() else {
             panic!("Expected review")
         };
         assert_eq!(proposal.change.values.len(), 1);
         assert_eq!(proposal.change.values["pages"], proposed["pages"]);
         d.command(owner, "cancel", "")?;
         assert!(d.command(owner, "confirm-change", "").is_err());
-        d.command(owner, "ask", "")?;
-        d.pending = Some((owner, 72));
+        let request = d.wait_for_model(owner);
         d.receive(Message::Model(
-            72,
+            request,
             owner,
             Ok(r#"<aside aria-label="Subset"><ol data-bind="pages"></ol></aside>"#.into()),
         ))?;
@@ -463,15 +497,15 @@ mod tests {
             },
         )?;
         d.command(owner, "confirm-change", "")?;
-        assert!(matches!(d.dialog, Some(Dialog::Waiting(_, Job::Apply(_)))));
+        assert!(matches!(d.open(), Some(Dialog::Waiting(_, Job::Apply(_)))));
         let mut request = String::new();
         use std::io::{BufRead, BufReader};
         BufReader::new(&socket).read_line(&mut request)?;
         assert!(request.contains("apply"));
         d.guest_exited(WindowId::first(0));
-        assert!(matches!(d.dialog, Some(Dialog::OutcomeUnknown)));
+        assert!(matches!(d.open(), Some(Dialog::OutcomeUnknown)));
         assert!(crate::view::page(&d).contains("Check the app before retrying"));
-        d.command(d.context, "cancel", "")?;
+        d.command(d.target(), "cancel", "")?;
         assert!(d.dialog.is_none());
         Ok(())
     }

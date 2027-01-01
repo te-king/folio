@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 fn wait_for_provider(c: &mut Client) {
     let start = Instant::now();
-    while matches!(c.state.dialog, Some(Dialog::Waiting(..))) {
+    while matches!(c.state.open(), Some(Dialog::Waiting(..))) {
         c.read_guest();
         if c.state.poll() {
             c.update();
@@ -23,7 +23,7 @@ fn exercise(program: &str, plugin: &str, key: &str, initial: i64) -> Result<()> 
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut c = client(1280, 800);
     c.state.windows.launch(["Client".into()], false);
-    c.state.registrations = Registrations::parse(vec![format!("1={plugin}")], None, 1)?;
+    c.state.plugins.registrations = Registrations::parse(vec![format!("1={plugin}")], None, 1)?;
     c.update();
     c.embed(&[&[root.join(program).into()]])?;
     c.session.as_ref().unwrap().snapshot()?;
@@ -33,7 +33,7 @@ fn exercise(program: &str, plugin: &str, key: &str, initial: i64) -> Result<()> 
     c.click(".ask");
     c.click("[data-action=inspect]");
     wait_for_provider(&mut c);
-    assert!(c.state.popup(owner));
+    assert!(c.state.panels.popup(owner));
     let value = |c: &Client| match c.state.binding(owner).unwrap().snapshot.values()[key] {
         folio_interaction::Value::Integer(n) => n,
         _ => panic!("expected number"),
@@ -44,7 +44,7 @@ fn exercise(program: &str, plugin: &str, key: &str, initial: i64) -> Result<()> 
     assert_eq!(value(&c), initial);
     c.click("[data-action=preview-change]");
     wait_for_provider(&mut c);
-    assert!(matches!(c.state.dialog, Some(Dialog::Proposal(_))));
+    assert!(matches!(c.state.open(), Some(Dialog::Proposal(_))));
     c.click("[data-action=cancel]");
     assert!(c.state.dialog.is_none());
     assert!(c.state.command(owner, "confirm-change", "").is_err());
@@ -97,7 +97,7 @@ fn interaction_accessibility_refuses_ambiguous_windows() -> Result<()> {
     let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/folio-atspi");
     let mut c = client(1280, 800);
     c.state.windows.launch(["Two windows".into()], false);
-    c.state.registrations =
+    c.state.plugins.registrations =
         Registrations::parse(vec![format!("1={}", adapter.display())], None, 1)?;
     c.update();
     let script = r#"import gi
@@ -117,7 +117,7 @@ Gtk.main()"#;
     let error = c.state.inspect_for_export(owner).unwrap_err().to_string();
     assert!(error.contains("Multiple accessible windows"), "{error}");
     assert!(c.state.binding(owner).is_none());
-    assert!(!c.state.plugins.contains_key(&App::Guest(WindowId {
+    assert!(!c.state.plugins.connected(App::Guest(WindowId {
         client: 0,
         number: 1
     })));
@@ -131,7 +131,7 @@ fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
     use folio_interaction::Value;
     let mut c = client(1400, 1050);
     c.state.windows.launch(["Print Studio".into()], false);
-    c.state.registrations = Registrations::parse(vec!["1=app".into()], None, 1)?;
+    c.state.plugins.registrations = Registrations::parse(vec!["1=app".into()], None, 1)?;
     c.update();
     let program = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/print-studio");
     c.embed(&[&[program.into()]])?;
@@ -147,7 +147,7 @@ fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
     assert!(c.state.panel_command(app, "pick:paper:4", "").is_err());
     assert!(c.state.panel_command(app, "invoke:print", "").is_err());
     c.click("[data-action='edit-property:job']");
-    assert!(matches!(c.state.dialog, Some(Dialog::Property { .. })));
+    assert!(matches!(c.state.open(), Some(Dialog::Property { .. })));
     c.click("#editor");
     c.send(UiEventData::Paste("Local".into()));
     c.click("[data-action=save-property]");
@@ -157,7 +157,7 @@ fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
     c.click("[data-action='pick:sections:0']");
     c.click("[data-action='increase:copies']");
     let binding = c.state.binding(app).unwrap();
-    let proposed = binding.proposed(c.state.layer(app).unwrap());
+    let proposed = binding.proposed(c.state.panels.get(app).unwrap());
     assert_eq!(proposed["paper"], Value::Text("A4".into()));
     assert_eq!(proposed["duplex"], Value::Boolean(false));
     assert_eq!(proposed["sections"], Value::Selection(vec!["pages".into()]));
@@ -177,7 +177,7 @@ fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
     c.click("[data-action='increase:copies']");
     c.click("[data-action='invoke:proof']");
     wait_for_provider(&mut c);
-    let Some(Dialog::Proposal(p)) = &c.state.dialog else {
+    let Some(Dialog::Proposal(p)) = c.state.open() else {
         panic!("Missing proposal")
     };
     assert!(matches!(&p.change.mode,ChangeMode::Action(name) if name=="proof"));

@@ -25,7 +25,6 @@ fn pair(w: u32, h: u32) -> Client {
     let mut d = desktop();
     d.command(App::FILES, "new-files", "").unwrap();
     d.windows.activate(Content::Window(App::FILES));
-    d.context = App::FILES;
     open(d, w, h)
 }
 impl Client {
@@ -136,29 +135,29 @@ fn panel_rows_open_quick_look_and_views_switch() {
     assert_eq!(c.state.browser(App::FILES).files.view, View::Grid);
     c.click(".ask");
     c.click("[data-action=images]");
-    assert!(c.state.layer(App::FILES).is_some());
+    assert!(c.state.panels.get(App::FILES).is_some());
     c.click(".panel li button");
     assert!(matches!(
-        c.state.dialog,
+        c.state.open(),
         Some(crate::state::Dialog::Files(FilesDialog::File(_)))
     ));
     c.click("[data-action=cancel]");
     c.click("[data-action=dismiss]");
-    assert!(c.state.layer(App::FILES).is_none());
+    assert!(c.state.panels.get(App::FILES).is_none());
 }
 #[test]
 fn dock_files_and_keyboard() {
     let mut c = client(1440, 860);
     c.click("[data-action=minimize]");
     c.click("[data-action='show:files']");
-    assert_eq!(c.state.context, App::FILES);
+    assert_eq!(c.state.target(), App::FILES);
     c.click("[data-action=search]");
     c.send(UiEventData::Paste("Fern".into()));
     c.enter();
     assert_eq!(c.state.browser(App::FILES).files.visible().len(), 1);
     c.click(".item");
     assert!(matches!(
-        c.state.dialog,
+        c.state.open(),
         Some(crate::state::Dialog::Files(FilesDialog::File(_)))
     ));
     c.click("[data-action=cancel]");
@@ -189,7 +188,7 @@ fn surface_inset_and_responsive_dock() {
         );
         assert!(dock.x >= 0. && dock.x + dock.width <= w as f64 && dock.y > frame.y + frame.height);
         c.click("[data-action=dismiss]");
-        assert!(c.state.layer(App::FILES).is_none());
+        assert!(c.state.panels.get(App::FILES).is_none());
     }
 }
 #[test]
@@ -511,7 +510,7 @@ fn moving_and_raising_changes_hit_testing_without_moving_siblings() {
     assert_eq!(c.rect("#window-files-2").x, files.x.round());
     assert_eq!(c.window_at(935., 310.), Some("window-files"));
     c.click("#window-files-2 h1");
-    assert_eq!(c.state.context, App::Files(2));
+    assert_eq!(c.state.target(), App::Files(2));
     assert_eq!(c.window_at(935., 310.), Some("window-files-2"));
     c.click("[data-action='show:files']");
     assert_eq!(c.window_at(935., 310.), Some("window-files"));
@@ -520,7 +519,7 @@ fn moving_and_raising_changes_hit_testing_without_moving_siblings() {
     c.click("#window-files [data-action=maximize]");
     assert_eq!(c.rect("#window-files").x, moved.x);
     c.click("#window-files [data-action=minimize]");
-    assert_eq!(c.state.context, App::Files(2));
+    assert_eq!(c.state.target(), App::Files(2));
     assert_eq!(c.window_at(935., 310.), Some("window-files-2"));
     c.click("[data-action='show:files']");
     assert_eq!(c.rect("#window-files").x, moved.x);

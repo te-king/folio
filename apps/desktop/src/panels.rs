@@ -1,9 +1,11 @@
 //! Host-owned panel drafts, typed grants and review state.
+use crate::{App, windows::Content};
 use anyhow::{Context, Result, bail, ensure};
 use clap::ValueEnum;
 use folio_files::model::EntryId;
 use folio_html::{Grant, Number, Panel};
 use folio_interaction::{Kind, Request, SelectionMode, Snapshot, Value, Values};
+use std::collections::BTreeMap;
 
 #[derive(Default, ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presentation {
@@ -36,6 +38,72 @@ impl Anchor {
             Self::BottomLeft => Self::TopLeft,
             Self::TopLeft => Self::TopRight,
         }
+    }
+}
+/// Every open panel, by the app it belongs to.
+#[derive(Default)]
+pub struct Panels {
+    layers: BTreeMap<App, Layer>,
+    /// Where new panels open.
+    pub placement: Presentation,
+    pub anchor: Anchor,
+    /// The popup that has the keyboard instead of the window below it.
+    pub focused: Option<App>,
+}
+impl Panels {
+    pub fn get(&self, app: App) -> Option<&Layer> {
+        self.layers.get(&app)
+    }
+    pub fn get_mut(&mut self, app: App) -> Option<&mut Layer> {
+        self.layers.get_mut(&app)
+    }
+    /// Replace the app's panel. Values, place and a matching draft carry over.
+    pub fn insert(&mut self, app: App, source: String, panel: Panel) -> Presentation {
+        let previous = self.layers.remove(&app);
+        let presentation = previous.as_ref().map_or(self.placement, |l| l.presentation);
+        let presentation = match (app, presentation) {
+            (App::Local, _) => Presentation::Window,
+            (App::Guest(_), Presentation::Inline) => Presentation::Popup,
+            _ => presentation,
+        };
+        let layer = Layer {
+            binding: None,
+            presentation,
+            anchor: previous.as_ref().map_or(self.anchor, |l| l.anchor),
+            values: folio_html::Values::new(&panel, previous.as_ref().map(|l| &l.values)),
+            draft: previous
+                .filter(|old| old.panel.field() == panel.field())
+                .and_then(|old| old.draft),
+            panel,
+            source,
+            excluded: vec![],
+        };
+        self.layers.insert(app, layer);
+        if presentation == Presentation::Popup {
+            self.focused = Some(app);
+        }
+        presentation
+    }
+    pub fn remove(&mut self, app: App) {
+        self.layers.remove(&app);
+        if self.focused == Some(app) {
+            self.focused = None;
+        }
+    }
+    /// The window that shows the app's panel.
+    pub fn target(&self, app: App) -> Content {
+        if self
+            .get(app)
+            .is_some_and(|l| l.presentation == Presentation::Window)
+        {
+            Content::Tool(app)
+        } else {
+            app.owner()
+        }
+    }
+    pub fn popup(&self, app: App) -> bool {
+        self.get(app)
+            .is_some_and(|l| l.presentation == Presentation::Popup)
     }
 }
 pub struct Layer {

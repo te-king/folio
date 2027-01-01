@@ -2,7 +2,7 @@
 
 ## Rendering
 
-`apps/desktop` hosts one Blitz document. The live desktop and static export share a `view::Scene` with frame bounds, stacking order, window content and three shell regions for the dock, modal and notice. The registered view adapters supply toolbars, rails and sections. Files owns its templates behind an optional `ui` feature. Shared Maud controls and icons live in `folio-ui`. The desktop still composes window frames, the dock and overlays. All screen sizes share `ui/desktop.css`.
+`apps/desktop` hosts one Blitz document. The live desktop and static export share a `view::Scene` with frame bounds, stacking order, window content and three shell regions for the dock, modal and notice. Files owns its templates behind an optional `ui` feature, and `files/view.rs` fits them into a window. Shared Maud controls and icons live in `folio-ui`. The desktop still composes window frames, the dock and overlays. All screen sizes share `ui/desktop.css`.
 
 `host/rendering.rs` matches visible windows by shell `WindowId`. It removes departed windows before inserting or reordering the remaining frames. Each continuously visible app window keeps its `folio-window` and `folio-surface` nodes. Activation and placement change attributes in place. Changing a header, sidebar, search label, app section or assistant panel leaves the other parts mounted. Drag motion updates one frame directly and records its bounds in the retained scene.
 
@@ -14,7 +14,7 @@ Blitz uses Stylo for styles and Taffy for layout. The interactive client uses bl
 
 The HTML export contains the complete stylesheet, inline SVG and data images. The Blitz host installs a data-URI-only resource provider. HTML exports have no scripts. Event handlers live in Rust.
 
-`folio-renderer` loads data-only documents, installs the native mark, reconciles retained children and paints CPU snapshots. The live event loop, input routing, window reconciliation and Wayland widget binding stay in the host. `apps/desktop/src/panels.rs` owns presentation choices, typed drafts and review state. The desktop state maps these to shell windows and app-specific effects.
+`folio-renderer` loads data-only documents, installs the native mark, reconciles retained children and paints CPU snapshots. The live event loop, input routing, window reconciliation and Wayland widget binding stay in the host. `apps/desktop/src/panels.rs` owns the open panels, their placement, typed drafts and review state. The desktop state maps these to shell windows and app-specific effects.
 
 ## Native integration
 
@@ -36,7 +36,7 @@ The shell returns the presented window IDs and a rectangle and stacking index fo
 
 A most-recent-first stack determines switch order, stacking and fallback focus. The separate tile order records which windows are available. Minimized windows leave the tile order but stay in the switcher. Compact mode, tile pagination, a dock selection in tiled mode and maximization can temporarily show fewer windows. Maximization belongs to each window and survives a switch. Tile windows restores the full set and clears manual placements and maximization.
 
-`crates/shell/src/geometry.rs` computes the dock metrics, tile bounds and available work area. Up to 720 logical pixels the shell shows only the active window. Responsive tiles use one window through 1180 pixels and up to four per page above that. Floating windows can overlap. Saved side snaps still show both halves wherever they fit. Two built-ins need 1112 pixels including gutters. If the active snap stops fitting, its window temporarily uses the work area. Widening restores the split. On a first drag, `gesture.rs` takes the initial bounds directly from the shell. A fresh cascade uses staggered positions.
+`crates/shell/src/geometry.rs` computes the dock metrics, tile bounds and available work area. Up to 720 logical pixels the shell shows only the active window. Responsive tiles use one window through 1180 pixels and up to four per page above that. Floating windows can overlap. Saved side snaps still show both halves wherever they fit. Two Files windows need 1112 pixels including gutters. If the active snap stops fitting, its window temporarily uses the work area. Widening restores the split. On a first drag, `gesture.rs` takes the initial bounds directly from the shell. A fresh cascade uses staggered positions.
 
 `host/frames.rs` routes a press on a title or resize handle before ordinary HTML or Wayland input. Pointer identity and the initial rectangle stay fixed during the drag. Escape and pointer cancellation restore the starting layout. Motion updates the frame's inline CSS properties in place. Blitz uses the same stacking order for painting and hit testing. A separate stacking context keeps the dock and dialogs above the windows.
 
@@ -60,7 +60,7 @@ Exports only read an explicitly supplied layout. Simultaneous sessions should us
 
 `crates/wayland` serves a single Smithay display and seat on a calloop thread. Each program inherits its own end of a fresh Unix socket pair via `WAYLAND_SOCKET`. No listening socket is created. The caller’s permissions apply to each child. Launch errors and disconnects are reported by launch index. Unrelated windows stay live. Closing a window sends `xdg_toplevel.close`. On shutdown Folio closes the display and reaps launched processes, forcibly if necessary.
 
-The first window for each launch is reserved before the handshake. Additional xdg-toplevels receive their own frames on first presentation. A mailbox coalesces frames per window. It preserves lifecycle changes separately from other windows' frames and uses a wakeup to schedule a repaint. The session binds a Wayland widget when its surface enters the document. Minimizing the window removes the widget and keeps its connection and latest image. Restoring it binds the new node to that same slot.
+The first window for each launch is reserved before the handshake. Additional xdg-toplevels receive their own frames on first presentation. A mailbox coalesces frames per window. It preserves lifecycle changes separately from other windows' frames and uses a wakeup to schedule a repaint. The session binds a Wayland widget when its surface enters the document. Minimizing the window removes the widget and keeps its connection and latest image. Restoring it binds the new node to the same connection.
 
 ### Geometry and rendering
 
@@ -86,25 +86,27 @@ This is a nested compositor. Shared-memory copies, default XKB input and clippin
 
 `clock.rs` formats local time and wakes the host on each minute. The files library owns listing snapshots, navigation, bounded feeds and preview workers. Disk paths are relative to a directory descriptor and resolved with Linux openat2 beneath the root, excluding symlinks and other mounts. Text and image previews have byte limits. A failed directory load leaves the old listing in place. File commands carry a snapshot ID so an old click cannot address a different listing.
 
-The desktop maps trusted controls to commands, reads text from the Blitz editor and drives the app libraries. Each target has one replaceable assistant panel. Drafts live with the target's panel and survive same-field edits. A generation is scoped to its requesting app and revision. Cancelled or superseded responses cannot replace the user's current panel. Cancelling an in-flight HTTP request discards the response when it arrives.
+The desktop maps trusted controls to commands, reads text from the Blitz editor and drives the app libraries. Each target has one replaceable assistant panel. Drafts live with the target's panel and survive same-field edits. A generation is scoped to its requesting app and dialog. Cancelled or superseded responses cannot replace the user's current panel. Cancelling an in-flight HTTP request discards the response when it arrives.
 
 `crates/html` tokenizes model HTML with html5ever. It rejects malformed or unrecognized fragments before they reach the DOM. Typed blocks are rendered through the same escaped templates as native controls. No model source is interpolated as raw HTML. `folio_assistant::ollama` supplies loopback transport, shared by the desktop and headless evaluator.
 
 See [the panel contract](HTML.md) and [evaluation](Evaluation.md).
 
-## Window controllers and capabilities
+## Windows, commands and dialogs
 
 The shell allocates a new window ID on every open. Each Files window has its own location, history, filter, page, selection, previews and worker queues. Saved layouts remember window numbers and geometry and omit paths, drafts and panel content.
 
+`Desktop` in `apps/desktop/src/state.rs` holds one part for each concern: window bindings, Files windows, panels, plugins, the assistant and the open dialog. `state/dispatch.rs` carries out each action. Background workers reply through an `Outbox`, which also wakes the event loop.
+
 The desktop decodes trusted controls into typed actions at the input boundary. Each action enum formats its own `data-action` text next to the decoder, so templates build commands from typed values. To add a command, add a variant, its text, its decoder arm and a case in that enum's round-trip test. Files handles browsing and is independent of HTML and the model transport. The host selects capabilities for each target and validates generated fragments against its collection and form grants. The same capabilities supply model instructions. A generated fragment cannot supply a window ID or a desktop command.
 
-Panel values belong to their owner. A single shell modal owns the current review, with one outstanding request identified by owner and request number. Cancellation invalidates that request. Disk completions must match the window's opening serial and the browser's current read serial. Thumbnail notifications only wake the presenter, which drains each window's own cache.
+Panel values belong to their owner. A single shell modal owns the current review, with one outstanding request identified by owner and request number. The modal records the app that opened it and accepts commands from that app only. Cancelling it invalidates the request. With no modal open, dock commands act on the active window, or on the local tools when the desktop is empty. Disk completions must match the window's opening serial and the browser's current read serial. Thumbnail notifications only wake the presenter, which drains each window's own cache.
 
 ## Generated windows
 
 The shell owns presentation. Only a host action or launch option chooses a placement or anchor. An inline panel is a child of the built-in content. A popup is an absolutely positioned sibling of the content inside the owning frame. Its coordinates follow the frame and CSS title height. This keeps the guest widget, Wayland buffer size and z-order relative to other windows intact. A generated window gets its own shell ID, participates in normal movement, snapping, minimization and switching, and is omitted from saved layouts.
 
-A panel always retains its original target and grants. Detachment preserves numeric controls and text drafts, and closing its source closes any detached tool. Standalone tools have a local profile and no parent. The local profile allows only bounded controls and calculations. It grants no feeds, forms, process, file or guest API access.
+A panel always retains its original target and grants. Detachment preserves numeric controls and text drafts, and closing its source closes any detached tool. Standalone tools have local capabilities and no parent. These allow only bounded controls and calculations. They grant no feeds, forms, process, file or guest API access.
 
 Clicks over a guest reach Smithay only when Blitz hits the actual native surface or an existing guest pointer grab owns the sequence. A focused popup suspends the guest keyboard seat and scopes Tab traversal to its own controls. A click back in the client or popup dismissal restores the seat. Native xdg popups retain their own lifecycle.
 
@@ -122,7 +124,6 @@ A snapshot grants typed properties. It can also grant read-only or selectable co
 
 - `folio-layout` owns the versioned file types, validation, atomic storage and coalescing writer. The desktop maps live windows and launch arguments to durable keys and reconciles late arrivals.
 - `folio-interaction` defines the wire contract and the name and integer range rules that `folio-html` also applies to generated panels. Files uses its unsafe character rule for displayed names. `folio-plugins` manages registration, sockets, worker deadlines and sidecar processes. An optional sidecar that cannot start leaves the client available. An explicit startup inspection still reports a failure.
-- `folio-app` holds app descriptors, slot IDs and the registry that resolves them.
 - `folio-assistant` accepts a provider and a prepared request. Its single worker retains only the latest waiting request. Cancellation drops queued work and suppresses stale responses. In-flight blocking Ollama calls can run until their existing timeout. The desktop also checks the owner and request ID on delivery.
 
 Run `sh scripts/check-boundaries.sh` to verify the non-graphical dependency boundaries.

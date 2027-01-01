@@ -163,14 +163,14 @@ fn switcher_excludes_closed_windows_and_does_not_dismiss_dialogs() {
     c.tab(false);
     c.key_event(Code::Escape, Modifiers::empty(), true);
     c.alt_up();
-    assert_eq!(c.state.context, App::FILES);
+    assert_eq!(c.state.target(), App::FILES);
     c.tab(false);
     c.send(UiEventData::WindowBlur);
     assert!(c.switcher.is_none());
     c.send(UiEventData::WindowFocus);
     c.key_event(Code::Backquote, Modifiers::CONTROL, true);
     c.key_event(Code::ControlLeft, Modifiers::empty(), false);
-    assert_eq!(c.state.context, App::Files(2));
+    assert_eq!(c.state.target(), App::Files(2));
     c.click(".ask");
     c.tab(false);
     assert!(c.switcher.is_none());
@@ -179,7 +179,7 @@ fn switcher_excludes_closed_windows_and_does_not_dismiss_dialogs() {
     c.click("#window-files-2 [data-action=close]");
     c.tab(false);
     assert!(c.switcher.is_none());
-    assert_eq!(c.state.context, App::FILES);
+    assert_eq!(c.state.target(), App::FILES);
 }
 
 #[test]
@@ -288,7 +288,6 @@ fn snapped_frames_match_a_fresh_render_of_the_saved_workspace() -> Result<()> {
     let mut next = pair(1600, 880);
     let file = LayoutSession::open(path, &[], false, false)?;
     file.restore(&mut next.state.windows);
-    next.state.context = App::Files(2);
     let html = view::page(&next.state);
     let restored = render(&mut parse(&html, 1600, 880), 1600, 880);
     assert!(pixels == restored, "Reload changed the visible desktop");
@@ -324,7 +323,7 @@ fn alt_tab_routes_text_to_the_current_window_only() {
     c.enter();
     assert!(c.state.browser(App::Files(2)).files.query().is_empty());
     assert_eq!(c.state.windows.active(), Some(Content::Window(App::FILES)));
-    let draft = c.state.layer(App::Files(2)).unwrap().draft.as_deref();
+    let draft = c.state.panels.get(App::Files(2)).unwrap().draft.as_deref();
     assert_eq!(
         draft,
         Some("before"),
@@ -404,7 +403,7 @@ fn editor_ownership_survives_blur_modal_and_switcher_cancellation() {
         c.dom.get_element_by_id("files-2-query")
     );
     assert_eq!(
-        c.state.layer(App::Files(2)).unwrap().draft.as_deref(),
+        c.state.panels.get(App::Files(2)).unwrap().draft.as_deref(),
         Some("Coast")
     );
     assert!(c.state.browser(App::Files(2)).files.query().is_empty());
@@ -598,9 +597,9 @@ fn popup_tracks_its_owner_and_detached_controls_return_intact() -> Result<()> {
     c.click("[data-panel][data-action='show:files']");
     c.click("#tool-files [data-action=popup]");
     assert!(c.dom.get_element_by_id("tool-files").is_none());
-    assert!(c.state.popup(App::FILES));
+    assert!(c.state.panels.popup(App::FILES));
     c.key_event(Code::Escape, Modifiers::empty(), true);
-    assert!(c.state.layer(App::FILES).is_none());
+    assert!(c.state.panels.get(App::FILES).is_none());
     assert_eq!(c.state.browser(App::FILES).files.query(), "Fern");
     Ok(())
 }
@@ -652,23 +651,29 @@ fn embedded_popup_uses_blitz_then_returns_keyboard_to_the_same_guest() -> Result
     assert!(c.state.install(owner, crate::state::SEARCH.into()).is_err());
     c.click(".ask");
     c.click("[data-action=tickets]");
-    assert!(c.state.popup(owner));
+    assert!(c.state.panels.popup(owner));
     assert_eq!(c.session.as_ref().unwrap().focused, None);
     let after = c.rect("#wayland-0-0");
     assert_eq!((before.width, before.height), (after.width, after.height));
     c.click("[data-action='increase:price']");
-    assert_eq!(c.state.layer(owner).unwrap().values.get("price"), Some(60));
+    assert_eq!(
+        c.state.panels.get(owner).unwrap().values.get("price"),
+        Some(60)
+    );
     c.key_event(Code::Tab, Modifiers::empty(), true);
     assert!(c.within(c.dom.get_focussed_node_id().unwrap(), "panel-guest-0-0"));
     c.click("#wayland-0-0");
     assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
     c.click("[data-action='decrease:price']");
     assert_eq!(c.session.as_ref().unwrap().focused, None);
-    assert_eq!(c.state.layer(owner).unwrap().values.get("price"), Some(55));
+    assert_eq!(
+        c.state.panels.get(owner).unwrap().values.get("price"),
+        Some(55)
+    );
     c.key_event(Code::Escape, Modifiers::empty(), true);
     assert_eq!(c.session.as_ref().unwrap().focused, Some(FIRST));
     assert_eq!(c.dom.get_element_by_id("wayland-0-0"), Some(node));
-    assert!(c.state.layer(owner).is_none());
+    assert!(c.state.panels.get(owner).is_none());
     Ok(())
 }
 
@@ -676,14 +681,13 @@ fn embedded_popup_uses_blitz_then_returns_keyboard_to_the_same_guest() -> Result
 fn standalone_calculator_has_no_implicit_provider_or_parent() -> Result<()> {
     let mut c = client(1280, 800);
     c.state.windows.launch([], false);
-    c.state.context = App::Local;
     c.state.install(App::Local, crate::state::TICKETS.into())?;
     c.update();
     c.dom.resolve_at_time_origin();
     assert_eq!(c.state.windows.shown(), [Content::Tool(App::Local)]);
     c.click("[data-action='increase:guests']");
     assert_eq!(
-        c.state.layer(App::Local).unwrap().values.get("guests"),
+        c.state.panels.get(App::Local).unwrap().values.get("guests"),
         Some(390)
     );
     assert!(

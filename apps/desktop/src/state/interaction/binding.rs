@@ -10,7 +10,7 @@ impl Desktop {
         name: &str,
         edit: Edit,
     ) -> Result<()> {
-        let layer = self.layers.get_mut(&app).context("Missing panel")?;
+        let layer = self.panels.get_mut(app).context("Missing panel")?;
         ensure!(
             visible(&layer.panel, name),
             "Field is absent from this layout"
@@ -22,7 +22,7 @@ impl Desktop {
             .edit(name, edit)
     }
     pub(in crate::state) fn open_property(&mut self, app: App, name: String) -> Result<()> {
-        let layer = self.layer(app).context("Missing panel")?;
+        let layer = self.panels.get(app).context("Missing panel")?;
         ensure!(
             visible(&layer.panel, &name),
             "Field is absent from this layout"
@@ -40,17 +40,21 @@ impl Desktop {
         let Some(Value::Text(value)) = b.draft.get(&name) else {
             bail!("Missing text")
         };
-        self.dialog = Some(Dialog::Property {
-            name,
+        let dialog = Dialog::Property {
             label: p.label.clone(),
             value: value.clone(),
             max_length,
-        });
-        self.context = app;
+            name,
+        };
+        self.open_dialog(app, dialog);
         Ok(())
     }
     pub(in crate::state) fn save_property(&mut self, app: App, text: &str) -> Result<()> {
-        let Some(Dialog::Property { name, .. }) = &self.dialog else {
+        let Some(Modal {
+            kind: Dialog::Property { name, .. },
+            ..
+        }) = &self.dialog
+        else {
             bail!("No active field")
         };
         self.edit_property(app, &name.clone(), Edit::Text(text.into()))?;
@@ -68,7 +72,11 @@ impl Desktop {
         }
         default.push_str("</aside>");
         let source = if reuse {
-            self.layer(app).context("Missing panel")?.source.clone()
+            self.panels
+                .get(app)
+                .context("Missing panel")?
+                .source
+                .clone()
         } else {
             default.clone()
         };
@@ -80,11 +88,10 @@ impl Desktop {
             }
         }
         self.publish(app, source, Some(panel));
-        let layer = self.layers.get_mut(&app).unwrap();
+        let layer = self.panels.get_mut(app).unwrap();
         layer.values = folio_html::Values::new(&layer.panel, None);
         layer.binding = Some(binding);
-        self.context = app;
-        self.windows.activate(self.panel_target(app));
+        self.windows.activate(self.panels.target(app));
         Ok(())
     }
     pub(in crate::state) fn parse_proposal(&self, app: App, html: &str) -> Result<Option<Panel>> {
@@ -100,9 +107,9 @@ impl Desktop {
         src: String,
         panel: Option<Panel>,
     ) {
-        let binding = self.layers.get_mut(&app).and_then(|l| l.binding.take());
+        let binding = self.panels.get_mut(app).and_then(|l| l.binding.take());
         self.publish(app, src, panel);
-        if let Some(layer) = self.layers.get_mut(&app)
+        if let Some(layer) = self.panels.get_mut(app)
             && let Some(mut binding) = binding
             && binding
                 .grants()

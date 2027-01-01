@@ -43,7 +43,7 @@ pub fn header(window: &FilesWindow, maximized: bool) -> Markup {
 
 pub fn body(s: &Desktop, app: App) -> AppView {
     let w = s.browser(app);
-    let highlight = s.layer(app).and_then(|l| l.panel.highlight).map(feed);
+    let highlight = s.panels.get(app).and_then(|l| l.panel.highlight).map(feed);
     let query = w.files.query();
     AppView {
         rail: ui::rail(&w.files),

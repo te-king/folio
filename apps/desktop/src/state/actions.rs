@@ -122,7 +122,7 @@ impl Dialog {
                 Self::Files(FilesDialog::Search) => {
                     matches!(command, Files(FilesAction::Filter))
                 }
-                Self::Ask => matches!(command, Generate | Preset(_) | Inspect),
+                Self::Ask { .. } => matches!(command, Generate | Preset(_) | Inspect),
                 Self::Waiting(..) => false,
                 Self::Proposal(_) => matches!(command, Confirm),
                 Self::Files(..) | Self::Closed | Self::OutcomeUnknown => false,

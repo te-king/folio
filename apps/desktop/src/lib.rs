@@ -107,13 +107,11 @@ pub fn run() -> Result<()> {
     let source = Source::open(&root)?;
     let live = options.snapshot.is_none() && options.html.is_none();
     let mut state = state::Desktop::new(source, options.model, live)?;
-    state.registrations = registrations;
-    let panel = options.panel.is_some();
-    state.default_presentation = options.panel_placement;
-    state.anchor = options.anchor;
+    state.plugins.registrations = registrations;
+    state.panels.placement = options.panel_placement;
+    state.panels.anchor = options.anchor;
     if standalone {
         state.windows.launch([], false);
-        state.context = App::Local;
     }
     if embedding {
         let titles = clients.iter().map(|args| {
@@ -164,9 +162,6 @@ pub fn run() -> Result<()> {
         state.windows.shell.float(&[]);
     } else if let Some(layout) = &mut layout {
         layout.restore(&mut state.windows);
-        if !panel {
-            state.context = state.windows.target();
-        }
     }
     state.open_restored()?;
     if let Some(path) = options.panel {
@@ -175,13 +170,17 @@ pub fn run() -> Result<()> {
         fs::File::open(path)?
             .take((folio_html::MAX_HTML + 1) as u64)
             .read_to_string(&mut src)?;
-        if guest_target {
-            state.context = App::Guest(folio_wayland::WindowId::first(0));
-        }
+        let app = if guest_target {
+            App::Guest(folio_wayland::WindowId::first(0))
+        } else if standalone {
+            App::Local
+        } else {
+            App::FILES
+        };
         if !standalone {
-            state.windows.activate(state.context.owner());
+            state.windows.activate(app.owner());
         }
-        state.install(state.context, src)?;
+        state.install(app, src)?;
     }
 
     if live {

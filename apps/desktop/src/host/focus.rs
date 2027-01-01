@@ -30,8 +30,9 @@ impl Client {
     }
 
     pub(super) fn focused_popup(&self) -> Option<crate::App> {
-        let app = self.state.popup_focus?;
-        (self.state.windows.active() == Some(app.owner()) && self.state.popup(app)).then_some(app)
+        let app = self.state.panels.focused?;
+        (self.state.windows.active() == Some(app.owner()) && self.state.panels.popup(app))
+            .then_some(app)
     }
     pub(super) fn within(&self, node: NodeId, root: &str) -> bool {
         let Some(root) = self.dom.get_element_by_id(root) else {
