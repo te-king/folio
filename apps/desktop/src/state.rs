@@ -11,6 +11,7 @@ use crate::{
 use actions::Action;
 use anyhow::{Context, Result, bail, ensure};
 pub use files::FilesController;
+use folio_app::Preset;
 use folio_files::{model::EntryId, reads, storage::Source};
 use std::collections::BTreeMap;
 
@@ -31,6 +32,16 @@ use std::sync::{Arc, mpsc};
 
 pub const PRINT: &str = include_str!("../../../examples/print.html");
 pub const TICKETS: &str = include_str!("../../../examples/tickets.html");
+pub static PRINT_PRESET: Preset = Preset {
+    command: "print-estimate",
+    label: "Print estimate",
+    source: PRINT,
+};
+pub static TICKET_PRESET: Preset = Preset {
+    command: "tickets",
+    label: "Ticket forecast",
+    source: TICKETS,
+};
 #[cfg(test)]
 pub use folio_files::application::{IMAGES, LARGEST, RENAME, SEARCH};
 
@@ -355,16 +366,17 @@ impl Desktop {
         );
         Ok(())
     }
+    #[cfg(test)]
     pub fn command(&mut self, app: App, cmd: &str, value: &str) -> Result<LayoutEffect> {
         let action = Action::decode(app, cmd, &self.windows)?;
         self.dispatch(app, action, value, false)
     }
+    #[cfg(test)]
     pub fn panel_command(&mut self, app: App, cmd: &str, value: &str) -> Result<LayoutEffect> {
-        ensure!(self.layer(app).is_some(), "The panel has closed");
         let action = Action::decode(app, cmd, &self.windows)?;
         self.dispatch(app, action, value, true)
     }
-    fn dispatch(
+    pub fn dispatch(
         &mut self,
         app: App,
         action: Action,
@@ -372,6 +384,10 @@ impl Desktop {
         from_panel: bool,
     ) -> Result<LayoutEffect> {
         use Action as A;
+        ensure!(
+            !from_panel || self.layer(app).is_some(),
+            "The panel has closed"
+        );
         self.ensure_instance(app)?;
         if let Some(dialog) = &self.dialog
             && (self.context != app || !dialog.allows(&action))
@@ -383,7 +399,10 @@ impl Desktop {
         match action {
             A::Inspect => self.inspect(app)?,
             A::Preview(mode) => self.prepare_change(app, mode)?,
-            A::EditProperty(name, edit) => self.edit_property(app, &name, edit)?,
+            A::Toggle(name) => self.edit_property(app, &name, interaction::Edit::Toggle)?,
+            A::Pick(name, index) => {
+                self.edit_property(app, &name, interaction::Edit::Pick(index))?
+            }
             A::OpenProperty(name) => self.open_property(app, name)?,
             A::SaveProperty => self.save_property(app, value)?,
 
@@ -407,6 +426,7 @@ impl Desktop {
             A::GuestZoom(id) => self.windows.toggle_zoom(Content::Native(id)),
             A::GuestFocus(id) => self.windows.activate(Content::Native(id)),
             A::GuestHide(id) => self.windows.hide(Content::Native(id)),
+            A::GuestClose(_) => bail!("Close native clients through their application"),
             A::Cancel => {
                 self.cancel();
                 return Ok(LayoutEffect::Unchanged);
@@ -494,7 +514,7 @@ impl Desktop {
                             self.accept_proposal(app, src, panel)
                         }
                     }
-                    A::Preset(src) => self.install(app, src.into())?,
+                    A::Preset(preset) => self.install(app, preset.source.into())?,
                     A::Dismiss => self.publish(app, String::new(), None),
                     A::Search => self.dialog = Some(Dialog::Search),
                     A::Filter | A::Clear => {
@@ -634,7 +654,7 @@ mod tests {
         assert!(
             d.command(
                 App::FILES,
-                &format!("entry:{}:{}", id.snapshot, id.index),
+                &Action::Files(actions::FilesAction::Entry(id)).to_string(),
                 ""
             )
             .is_err()
@@ -694,7 +714,7 @@ mod quick_look_tests {
         let id = files.id(files.entries().iter().position(|e| e.name == name).unwrap());
         d.command(
             App::FILES,
-            &format!("entry:{}:{}", id.snapshot, id.index),
+            &Action::Files(actions::FilesAction::Entry(id)).to_string(),
             "",
         )?;
         Ok(())

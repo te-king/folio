@@ -1,5 +1,6 @@
 //! Trusted shared controls and SVG glyphs.
 use maud::{Markup, html};
+use std::fmt::Display;
 
 pub const BIRD: &str = "M1 3 L10 5 L14 10 L18 7 L24 9 L19 11 L13 18 L6 22 L9 15 Z";
 pub fn mark() -> Markup {
@@ -39,9 +40,15 @@ pub fn glyph(name: &str, color: &str) -> Markup {
     };
     html! {svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" { path d=(path) stroke=(color) fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" {} }}
 }
-pub fn tool(cmd: &str, title: &str, glyph: &str, active: bool) -> Markup {
-    html! {button.tool.selected[active] aria-label=(title) title=(title) data-action=(cmd){(icon(glyph))}}
+pub fn tool(cmd: impl Display, title: &str, glyph: &str, active: bool) -> Markup {
+    html! {button.tool.selected[active] aria-label=(title) title=(title) data-action=(cmd.to_string()){(icon(glyph))}}
 }
-pub fn nav(cmd: &str, title: &str, glyph: &str, active: bool) -> Markup {
-    html! {button.nav.selected[active] aria-pressed=(active.to_string()) data-action=(cmd){(icon(glyph)) span{(title)}}}
+pub fn nav(cmd: impl Display, title: &str, glyph: &str, active: bool) -> Markup {
+    html! {button.nav.selected[active] aria-pressed=(active.to_string()) data-action=(cmd.to_string()){(icon(glyph)) span{(title)}}}
+}
+
+/// The host command that opens the assistant for the current window.
+pub const ASK: &str = "ask";
+pub fn ask() -> Markup {
+    nav(ASK, "Ask Folio", "spark", false)
 }
