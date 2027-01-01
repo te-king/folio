@@ -47,7 +47,7 @@ pub struct Layer<T> {
     pub values: folio_html::Values,
     pub excluded: Vec<T>,
 }
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChangeMode {
     Edit,
     Undo,

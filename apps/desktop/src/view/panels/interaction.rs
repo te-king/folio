@@ -33,7 +33,7 @@ impl Widget {
     pub fn html(&self) -> Markup {
         match self {
             Self::Invoke(key, label) => html! {
-                button.invoke data-action=(format!("invoke:{key}")){(label) (dark("next"))}
+                button.invoke data-action=(Action::Preview(ChangeMode::Action(key.clone()))){(label) (dark("next"))}
             },
             Self::Property(p, value) => html! {
                 div.property {
@@ -41,13 +41,13 @@ impl Widget {
                     @if p.readonly{strong{(property_text(p,value))}}
                     @else{
                         @match (&p.kind,value) {
-                            (Field::Boolean{..},Value::Boolean(on))=>button.switch aria-label=(p.label) aria-pressed=(on) data-action=(format!("toggle:{}",p.name)){(if *on{"On"}else{"Off"})},
+                            (Field::Boolean{..},Value::Boolean(on))=>button.switch aria-label=(p.label) aria-pressed=(on) data-action=(Action::Toggle(p.name.clone())){(if *on{"On"}else{"Off"})},
                             (Field::Choice{options,..},Value::Text(id))=>div.options{
                                 @for (i,item) in options.iter().enumerate(){
-                                    button aria-pressed=(item.id==*id) data-action=(format!("pick:{}:{i}",p.name)){(item.label)}
+                                    button aria-pressed=(item.id==*id) data-action=(Action::Pick(p.name.clone(),i)){(item.label)}
                                 }
                             },
-                            (Field::Text{..},Value::Text(text))=>button.editable data-action=(format!("edit-property:{}",p.name)){
+                            (Field::Text{..},Value::Text(text))=>button.editable data-action=(Action::OpenProperty(p.name.clone())){
                                 (if text.is_empty(){"Add text"}else{text.as_str()})
                             },
                             _=>{}
@@ -64,7 +64,7 @@ impl Widget {
                     @for (i,item) in c.items.iter().enumerate(){
                         @if c.selection.is_some(){
                             @let selected=ids.contains(&item.id);
-                            button.name-row aria-pressed=(selected) data-action=(format!("pick:{}:{i}",c.name)){
+                            button.name-row aria-pressed=(selected) data-action=(Action::Pick(c.name.clone(),i)){
                                 span.tick{@if selected{(dark("check"))}}
                                 span.names-text{strong{(item.label)} @if let Some(d)=&item.detail{small{(d)}}}
                             }
@@ -136,6 +136,6 @@ pub(super) fn review(snapshot: &Snapshot, p: &Proposal) -> Markup {
             }
         }
         p{(p.note)}
-        button.primary data-action="confirm-change"{(confirm)}
+        button.primary data-action=(Action::Confirm){(confirm)}
     }
 }

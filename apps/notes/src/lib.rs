@@ -1,7 +1,7 @@
 //! Example trusted session app. No access to desktop state, native clients or disk.
 use anyhow::{Context, Result, ensure};
 use folio_app::{AppId, Descriptor};
-use folio_ui::{Editor, SessionApp, SessionView, nav};
+use folio_ui::{Editor, SessionApp, SessionView, ask, session_command};
 use maud::html;
 
 pub static DESCRIPTOR: Descriptor = Descriptor {
@@ -11,6 +11,29 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     slots: 1,
     presets: &[],
 };
+enum Command {
+    New,
+    Edit(usize),
+}
+impl std::fmt::Display for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::New => f.write_str("new"),
+            Self::Edit(index) => write!(f, "edit-{index}"),
+        }
+    }
+}
+impl Command {
+    fn decode(command: &str) -> Result<Self> {
+        if command == "new" {
+            return Ok(Self::New);
+        }
+        let index = command
+            .strip_prefix("edit-")
+            .context("Unknown Notes command")?;
+        Ok(Self::Edit(index.parse()?))
+    }
+}
 #[derive(Default)]
 pub struct Notes {
     notes: Vec<String>,
@@ -18,25 +41,27 @@ pub struct Notes {
 impl SessionApp for Notes {
     fn view(&self) -> SessionView {
         SessionView {
-            toolbar: html! {div.spacer{} button.add data-action="app:new" aria-label="New note"{"+" span{" Note"}}},
-            rail: html! {div.spacer{} (nav("ask","Ask Folio","spark",false))},
+            toolbar: html! {div.spacer{} button.add data-action=(session_command(Command::New)) aria-label="New note"{"+" span{" Note"}}},
+            rail: html! {div.spacer{} (ask())},
             section: html! {section.notes{
                 h2{"Notes"}
                 p{"Saved for this session only."}
                 @if self.notes.is_empty(){
-                    button.primary data-action="app:new"{"Write your first note"}
+                    button.primary data-action=(session_command(Command::New)){"Write your first note"}
                 }
                 @for (id,note) in self.notes.iter().enumerate().rev(){
-                    button.note data-action=(format!("app:edit-{id}")) title="Edit note"{(note)}
+                    button.note data-action=(session_command(Command::Edit(id))) title="Edit note"{(note)}
                 }
             }},
         }
     }
     fn command(&mut self, command: &str) -> Result<Option<Editor>> {
-        let (title, initial) = if command == "new" {
-            ("New note", String::new())
-        } else {
-            ("Edit note", self.notes[self.index(command)?].clone())
+        let (title, initial) = match Command::decode(command)? {
+            Command::New => ("New note", String::new()),
+            Command::Edit(index) => (
+                "Edit note",
+                self.notes.get(index).context("Unknown note")?.clone(),
+            ),
         };
         Ok(Some(Editor {
             title,
@@ -51,26 +76,15 @@ impl SessionApp for Notes {
             !value.is_empty() && value.chars().count() <= 512,
             "Enter 1–512 characters"
         );
-        if command == "new" {
-            self.notes.push(value.into());
-        } else {
-            let index = self.index(command)?;
-            self.notes[index] = value.into();
+        match Command::decode(command)? {
+            Command::New => self.notes.push(value.into()),
+            Command::Edit(index) => {
+                *self.notes.get_mut(index).context("Unknown note")? = value.into();
+            }
         }
         Ok(())
     }
 }
-impl Notes {
-    fn index(&self, command: &str) -> Result<usize> {
-        let index = command
-            .strip_prefix("edit-")
-            .context("Unknown Notes command")?
-            .parse()?;
-        ensure!(index < self.notes.len(), "Unknown note");
-        Ok(index)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

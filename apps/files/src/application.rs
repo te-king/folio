@@ -34,7 +34,7 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
         },
     ],
 };
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FilesAction {
     Back,
     Forward,
@@ -47,6 +47,26 @@ pub enum FilesAction {
     Before,
     After,
     Entry(EntryId),
+}
+
+impl std::fmt::Display for FilesAction {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Back => "back",
+            Self::Forward => "forward",
+            Self::Parent => "parent",
+            Self::Refresh => "refresh",
+            Self::Place(n) => return write!(f, "place:{n}"),
+            Self::Pin(n) => return write!(f, "pin:{n}"),
+            Self::SetView(FileView::Grid) => "grid",
+            Self::SetView(FileView::List) => "list",
+            Self::Zoom(false) => "smaller",
+            Self::Zoom(true) => "larger",
+            Self::Before => "before",
+            Self::After => "after",
+            Self::Entry(id) => return write!(f, "entry:{}:{}", id.snapshot, id.index),
+        })
+    }
 }
 
 pub fn decode(args: &[&str]) -> Result<FilesAction> {
@@ -70,4 +90,36 @@ pub fn decode(args: &[&str]) -> Result<FilesAction> {
         }),
         _ => bail!("Unknown Files control"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_round_trip() {
+        use FilesAction as F;
+        for action in [
+            F::Back,
+            F::Forward,
+            F::Parent,
+            F::Refresh,
+            F::Place(1),
+            F::Pin(2),
+            F::SetView(FileView::Grid),
+            F::SetView(FileView::List),
+            F::Zoom(false),
+            F::Zoom(true),
+            F::Before,
+            F::After,
+            F::Entry(EntryId {
+                snapshot: 3,
+                index: 4,
+            }),
+        ] {
+            let text = action.to_string();
+            let args = text.split(':').collect::<Vec<_>>();
+            assert_eq!(decode(&args).unwrap(), action, "{text}");
+        }
+    }
 }

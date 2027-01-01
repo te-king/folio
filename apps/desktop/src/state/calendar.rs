@@ -10,7 +10,8 @@ pub(super) fn dispatch(
 ) -> Result<()> {
     match action {
         C::SetView(view) => c.view = view,
-        C::Move(delta) => c.navigate(delta),
+        C::Previous => c.navigate(-1),
+        C::Next => c.navigate(1),
         C::Today => c.date = c.today,
         C::Group(index) => {
             let visible = c.visible.get_mut(index).context("Unknown calendar")?;
