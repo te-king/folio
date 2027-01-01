@@ -25,11 +25,12 @@ jobs:
           cargo test --locked -p folio-desktop --lib embedded_ -- --ignored
       - name: Exercise app plugins, live Calc and the accessibility adapter
         run: |
-          sudo apt-get install -y at-spi2-core dbus-daemon gir1.2-atspi-2.0 gir1.2-gtk-3.0 python3-gi libreoffice-calc libreoffice-gtk3 python3-uno
+          sudo apt-get install -y at-spi2-core dbus-daemon gir1.2-atspi-2.0 gir1.2-gtk-3.0 python3-gi libreoffice-calc libreoffice-gtk3 python3-uno xwayland
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           export GSETTINGS_BACKEND=memory
           unset NO_AT_BRIDGE
           /usr/bin/python3 tests/interaction/providers.py
+          dbus-run-session -- cargo test --locked -p folio-wayland --test x11 -- --ignored
           dbus-run-session -- cargo test --locked -p folio-desktop --lib interaction_ -- --ignored --test-threads=1
       - name: Run the real window on a software GPU
         run: |

@@ -28,6 +28,8 @@ cargo test --locked -p folio-desktop --lib embedded_ -- --ignored
 
 These exercise multiple independent programs, two windows from one process, animated SHM buffers, image subsurfaces, Ctrl+wheel zoom, menu grabs and keyboard focus transfers. The desktop tests type through Blitz into a terminal running `/bin/cat` and inspect actual Vello pixels after window switches, resizing, overlap and popup creation.
 
+The X11 tests need `xwayland` and GTK 3 with PyGObject. Run them with `dbus-run-session -- cargo test --locked -p folio-wayland --test x11 -- --ignored`.
+
 With Weston 14, `cargo test --locked -p folio-wayland --test weston_menu -- --ignored` also selects **Open Terminal** in the real popup and waits for the new toplevel. Use `cargo test --locked -p folio-desktop --lib weston_title_bar -- --ignored` to check drag transfer from a client-side header. Both checks depend on that version’s decoration or menu layout.
 
 The loopback test starts a temporary HTTP listener. It needs no installed model. The render checks write to `target/render-check`. Use `FOLIO_BIN=target/release/folio` for a release binary and `FOLIO_OUT` to change the output directory. Make previews with `--root examples/launch` so they show no personal files.

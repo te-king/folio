@@ -3,6 +3,7 @@ mod cursor;
 mod dialog;
 mod input;
 mod text_input;
+mod x11;
 use super::{
     Changes, Input, Mailbox, ManagedProcess, ParentChange, PressId, Request, Size, Update, shm,
     tree::{Tree, belongs_to},
@@ -48,6 +49,7 @@ use smithay::{
         },
         cursor_shape::CursorShapeManagerState,
         output::{OutputHandler, OutputManagerState},
+        seat::WaylandFocus,
         selection::{
             SelectionHandler,
             data_device::{
@@ -64,6 +66,7 @@ use smithay::{
         shm::{ShmHandler, ShmState},
         socket::ListeningSocketSource,
     },
+    xwayland::{X11Surface, XWaylandClientData},
 };
 use std::collections::{BTreeMap, VecDeque};
 use std::{
@@ -87,8 +90,15 @@ impl ClientData for Connection {
     }
 }
 
+enum Top {
+    Xdg(ToplevelSurface),
+    /// Its surface follows the window later, and only while it is shown.
+    X11(X11Surface, Option<WlSurface>),
+}
 struct Window {
-    top: Option<ToplevelSurface>,
+    top: Option<Top>,
+    /// Only for X11 windows.
+    menus: Vec<x11::Menu>,
     tree: Tree,
     popups: Popups,
     size: Size,
@@ -100,6 +110,7 @@ impl Window {
     fn new(size: Size) -> Self {
         Self {
             top: None,
+            menus: vec![],
             tree: Tree::default(),
             popups: Popups::default(),
             size,
@@ -109,16 +120,31 @@ impl Window {
         }
     }
     fn root(&self) -> Option<&WlSurface> {
-        self.top.as_ref().map(|t| t.wl_surface())
+        match self.top.as_ref()? {
+            Top::Xdg(top) => Some(top.wl_surface()),
+            Top::X11(_, surface) => surface.as_ref(),
+        }
+    }
+    fn xdg(&self) -> Option<&ToplevelSurface> {
+        match &self.top {
+            Some(Top::Xdg(top)) => Some(top),
+            _ => None,
+        }
     }
     fn mapped(&self) -> bool {
         self.root().is_some_and(|root| self.tree.mapped(root))
     }
     fn owns(&self, s: &WlSurface) -> bool {
-        self.root().is_some_and(|r| belongs_to(s.clone(), r)) || self.popups.find(s).is_some()
+        self.root().is_some_and(|r| belongs_to(s.clone(), r))
+            || self.popups.find(s).is_some()
+            || self.owns_menu(s)
     }
     fn configure(&self, active: bool) {
-        let Some(top) = &self.top else { return };
+        let top = match &self.top {
+            Some(Top::Xdg(top)) => top,
+            Some(Top::X11(window, _)) => return self.configure_x11(window, active),
+            None => return,
+        };
         top.with_pending_state(|p| {
             p.size = Some(self.size.into());
             p.states.set(xdg_toplevel::State::Maximized);
@@ -135,22 +161,53 @@ impl Window {
     fn close(&mut self) {
         self.closing = true;
         self.popups.dismiss(&mut self.tree);
-        if let Some(top) = &self.top {
-            top.send_close();
+        match &self.top {
+            Some(Top::Xdg(top)) => top.send_close(),
+            Some(Top::X11(window, _)) => {
+                let _ = window.close();
+            }
+            None => {}
         }
     }
 }
 
 struct Peer {
     connection: Arc<Connection>,
-    client: Client,
     /// Only for programs that Folio started.
     process: Option<ManagedProcess>,
     pid: Option<u32>,
+    /// The X11 program that a script started by Folio runs.
+    x11_pid: Option<u32>,
+    /// It has X11 windows and no connection of its own.
+    x11_only: bool,
     next: u32,
     size: Size,
     disconnected: Option<Instant>,
 }
+impl Peer {
+    fn new(connection: Arc<Connection>, size: Size, process: Option<ManagedProcess>) -> Self {
+        Self {
+            connection,
+            pid: process.as_ref().map(|p| p.0.id()),
+            process,
+            x11_pid: None,
+            x11_only: false,
+            next: 0,
+            size,
+            disconnected: None,
+        }
+    }
+    fn is(&self, pid: u32) -> bool {
+        self.pid == Some(pid) || self.x11_pid == Some(pid)
+    }
+    fn take_id(&mut self, client: usize) -> WindowId {
+        let number = self.next;
+        self.next += 1;
+        WindowId { client, number }
+    }
+}
+/// Until the host sets the size, once the window has a place.
+const NEW_SIZE: Size = (800, 550);
 struct Server {
     next: Arc<AtomicUsize>,
     display: DisplayHandle,
@@ -163,6 +220,7 @@ struct Server {
     primary_selection: PrimarySelectionState,
     clipboard: clipboard::Clipboard,
     text: text_input::TextInputs,
+    x11: x11::X11,
     cursor: cursor::Pointer,
     events: LoopHandle<'static, Self>,
     output: Output,
@@ -179,10 +237,11 @@ struct Server {
 }
 
 pub(super) fn run(
-    clients: Vec<super::Connected>,
+    size: Size,
     listener: Option<ListeningSocketSource>,
     next: Arc<AtomicUsize>,
     keyboard: super::Keyboard,
+    started: std::sync::mpsc::Sender<Option<u32>>,
     rx: Channel<Request>,
     mailbox: Arc<Mailbox>,
 ) -> Result<()> {
@@ -214,9 +273,6 @@ pub(super) fn run(
             model: "Embedded".into(),
         },
     );
-    let size = clients
-        .iter()
-        .fold((1, 1), |(x, y), c| (x.max(c.size.0), y.max(c.size.1)));
     let mode = Mode {
         size: size.into(),
         refresh: 60_000,
@@ -239,6 +295,7 @@ pub(super) fn run(
         primary_selection: PrimarySelectionState::new::<Server>(&dh),
         clipboard: Default::default(),
         text: Default::default(),
+        x11: x11::X11::new(&dh),
         cursor: Default::default(),
         events: events.handle(),
         shm: ShmState::new::<Server>(&dh, vec![]),
@@ -257,9 +314,6 @@ pub(super) fn run(
         serials: VecDeque::new(),
         stop: false,
     };
-    for client in clients {
-        server.connect(client)?;
-    }
     events
         .handle()
         .insert_source(
@@ -289,6 +343,10 @@ pub(super) fn run(
         })
         .map_err(|e| e.error)?;
 
+    let x11 = x11::start(&mut server)
+        .inspect_err(|e| eprintln!("X11 programs cannot run, as Xwayland did not start. {e:#}"));
+    let _ = started.send(x11.ok());
+
     let mut frame_at = Instant::now();
     loop {
         let mut delay = server
@@ -315,9 +373,10 @@ pub(super) fn run(
         let due = Instant::now() >= frame_at;
         for (&id, w) in &mut server.windows {
             if w.tree.dirty
-                && let Some(top) = &w.top
+                && let Some(root) = w.root().cloned()
             {
-                let frame = w.tree.frame(top.wl_surface(), w.popups.layers());
+                let layers: Vec<_> = w.popups.layers().chain(w.menus()).collect();
+                let frame = w.tree.frame(&root, layers);
                 server.pending.windows.insert(id, Update::Present(frame));
             }
             if due && w.visible && !w.callbacks.is_empty() {
@@ -365,8 +424,7 @@ impl Server {
             child,
             size,
         } = client;
-        let pid = child.0.id();
-        self.insert(index, socket, size, Some(child))?.pid = Some(pid);
+        self.insert(index, socket, size, Some(child))?;
         self.windows
             .insert(WindowId::first(index), Window::new(size));
         Ok(())
@@ -374,12 +432,9 @@ impl Server {
     /// A program connected through the named socket.
     fn accept(&mut self, socket: std::os::unix::net::UnixStream) -> Result<()> {
         let index = self.next.fetch_add(1, Ordering::Relaxed);
-        // The host sets the size once the window has a place.
-        self.insert(index, socket, (800, 550), None)?;
-        let client = self.display.clone();
-        let pid = self.peers[&index]
-            .client
-            .get_credentials(&client)
+        let client = self.insert(index, socket, NEW_SIZE, None)?;
+        let pid = client
+            .get_credentials(&self.display)
             .ok()
             .map(|c| c.pid as u32);
         let opener = pid.and_then(|pid| self.opener(pid));
@@ -390,7 +445,7 @@ impl Server {
     /// The client whose process is this one or its closest ancestor.
     fn opener(&self, mut pid: u32) -> Option<usize> {
         for _ in 0..64 {
-            if let Some((&index, _)) = self.peers.iter().find(|(_, p)| p.pid == Some(pid)) {
+            if let Some((&index, _)) = self.peers.iter().find(|(_, p)| p.is(pid)) {
                 return Some(index);
             }
             let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
@@ -406,30 +461,25 @@ impl Server {
         socket: std::os::unix::net::UnixStream,
         size: Size,
         process: Option<ManagedProcess>,
-    ) -> Result<&mut Peer> {
+    ) -> Result<Client> {
         let connection = Arc::new(Connection {
             index,
             ..Default::default()
         });
         let client = self.display.insert_client(socket, connection.clone())?;
-        self.peers.insert(
-            index,
-            Peer {
-                connection,
-                client,
-                process,
-                pid: None,
-                next: 0,
-                size,
-                disconnected: None,
-            },
-        );
-        Ok(self.peers.get_mut(&index).unwrap())
+        self.peers
+            .insert(index, Peer::new(connection, size, process));
+        Ok(client)
     }
     fn reap(&mut self) {
         let mut gone = vec![];
         for (&index, peer) in &mut self.peers {
             if !peer.connection.gone.load(Ordering::Acquire) {
+                continue;
+            }
+            // It may have closed a connection that it does not use.
+            let mut windows = self.windows.iter().filter(|(id, _)| id.client == index);
+            if windows.any(|(_, w)| w.x11().is_some()) {
                 continue;
             }
             let since = peer.disconnected.get_or_insert_with(Instant::now);
@@ -481,7 +531,7 @@ impl Server {
     // handles by wl_surface, which a client can reuse for a new role.
     fn toplevel_id(&self, top: &ToplevelSurface) -> Option<WindowId> {
         self.windows.iter().find_map(|(&id, window)| {
-            (window.top.as_ref()?.xdg_toplevel() == top.xdg_toplevel()).then_some(id)
+            (window.xdg()?.xdg_toplevel() == top.xdg_toplevel()).then_some(id)
         })
     }
 
@@ -516,7 +566,9 @@ impl Server {
         if self.hovering == Some(id) {
             self.leave();
         }
-        let top = self.windows[&id].top.as_ref().unwrap();
+        let Some(top) = self.windows[&id].xdg() else {
+            return;
+        };
         let parent = if let Some(surface) = top.parent() {
             Self::set_parent(top, None);
             let parent = self.mapped_parent(id, &surface);
@@ -532,7 +584,7 @@ impl Server {
         // parent, or detaches them if no mapped ancestor remains.
         for (&child, window) in &self.windows {
             if child.client == id.client
-                && let Some(other) = &window.top
+                && let Some(other) = window.xdg()
                 && other.parent().as_ref() == Some(top.wl_surface())
             {
                 Self::set_parent(other, parent.as_ref().map(|(_, root)| root.clone()));
@@ -631,11 +683,7 @@ impl XdgShellHandler for Server {
         };
         let index = client.get_data::<Connection>().unwrap().index;
         let peer = self.peers.get_mut(&index).unwrap();
-        let id = WindowId {
-            client: index,
-            number: peer.next,
-        };
-        peer.next += 1;
+        let id = peer.take_id(index);
         let w = self
             .windows
             .entry(id)
@@ -643,7 +691,7 @@ impl XdgShellHandler for Server {
         // Creation precedes the first buffer, which can require another
         // configure round trip. A frame in this dispatch replaces None.
         self.pending.windows.insert(id, Update::Present(None));
-        w.top = Some(top);
+        w.top = Some(Top::Xdg(top));
         w.configure(self.focused == Some(id));
         if w.closing {
             w.close();
@@ -729,8 +777,8 @@ impl XdgShellHandler for Server {
             if self.focused == Some(id)
                 && self.seat.owns(&seat)
                 && self.serials.contains(&serial)
-                && let Some(top) = &w.top
-                && w.popups.grab(&popup, top.wl_surface())
+                && let Some(root) = w.root().cloned()
+                && w.popups.grab(&popup, &root)
             {
                 return;
             }
@@ -756,10 +804,14 @@ impl CompositorHandler for Server {
         &mut self.compositor
     }
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
-        &client.get_data::<Connection>().unwrap().compositor
+        match client.get_data::<XWaylandClientData>() {
+            Some(xwayland) => &xwayland.compositor_state,
+            None => &client.get_data::<Connection>().unwrap().compositor,
+        }
     }
     fn destroyed(&mut self, surface: &WlSurface) {
         self.drop_cursor(surface);
+        self.x11.keep(surface, None);
         for w in self.windows.values_mut() {
             w.tree.remove(surface);
         }
@@ -786,8 +838,12 @@ impl CompositorHandler for Server {
             // Cursors and dismissed popups still own their buffers.
             match assignment {
                 Some(BufferAssignment::NewBuffer(buffer)) => {
-                    let image = shm::capture(&buffer, scale, None);
-                    self.commit_cursor(surface, image.ok());
+                    let image = shm::capture(&buffer, scale, None).ok();
+                    if x11::X11::is_window(surface) {
+                        self.x11.keep(surface, image);
+                    } else {
+                        self.commit_cursor(surface, image);
+                    }
                     buffer.release();
                 }
                 Some(BufferAssignment::Removed) => self.commit_cursor(surface, None),
@@ -802,19 +858,24 @@ impl CompositorHandler for Server {
         w.callbacks.extend(callbacks);
         w.tree.dirty = true;
         let popup = w.popups.find(surface).cloned();
-        let top = w.top.as_ref().unwrap();
+        let (top, root) = (w.xdg().cloned(), w.root() == Some(surface));
         if let Some(p) = &popup {
             if p.wl_surface() == surface && !p.is_initial_configure_sent() {
                 let _ = p.send_configure();
             }
-        } else if top.wl_surface() == surface && !top.is_initial_configure_sent() {
+        } else if let Some(top) = &top
+            && root
+            && !top.is_initial_configure_sent()
+        {
             top.send_configure();
         }
         match assignment {
             Some(BufferAssignment::NewBuffer(buffer)) => {
                 if popup
                     .as_ref()
-                    .map_or_else(|| top.ensure_configured(), |p| p.ensure_configured())
+                    .map(|p| p.ensure_configured())
+                    .or_else(|| top.as_ref().map(|t| t.ensure_configured()))
+                    .unwrap_or(true)
                 {
                     self.output.enter(surface);
                     let result = if transform != wl_output::Transform::Normal {
@@ -834,9 +895,11 @@ impl CompositorHandler for Server {
                 self.output.leave(surface);
                 let mapped = w.tree.mapped(surface);
                 w.tree.remove(surface);
-                if surface == top.wl_surface() {
+                if root {
                     w.popups.dismiss(&mut w.tree);
-                    top.reset_initial_configure_sent();
+                    if let Some(top) = &top {
+                        top.reset_initial_configure_sent();
+                    }
                     if mapped {
                         self.unmap_toplevel(id);
                     }
@@ -851,7 +914,7 @@ impl CompositorHandler for Server {
     }
 }
 impl SeatHandler for Server {
-    type KeyboardFocus = WlSurface;
+    type KeyboardFocus = x11::Focus;
     type PointerFocus = WlSurface;
     type TouchFocus = WlSurface;
     fn seat_state(&mut self) -> &mut SeatState<Self> {
@@ -860,7 +923,9 @@ impl SeatHandler for Server {
     fn cursor_image(&mut self, _: &Seat<Self>, image: CursorImageStatus) {
         self.set_cursor(image);
     }
-    fn focus_changed(&mut self, _: &Seat<Self>, surface: Option<&WlSurface>) {
+    fn focus_changed(&mut self, _: &Seat<Self>, focus: Option<&x11::Focus>) {
+        let surface = focus.and_then(|f| f.wl_surface());
+        let surface = surface.as_deref();
         self.focus_clipboard(surface.and_then(|s| s.client()));
         self.focus_text(surface);
     }

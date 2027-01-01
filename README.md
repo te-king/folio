@@ -108,11 +108,13 @@ startup = ["foot"]
 layout = "de"
 ```
 
-## Run Wayland apps together
+## Run programs together
 
-**Programs** lists the `.desktop` entries in `$XDG_DATA_HOME` and `$XDG_DATA_DIRS`. Programs that need a terminal appear if Folio finds `xdg-terminal-exec`, Foot, Kitty, Alacritty or WezTerm. Folio runs Wayland programs only, so an X11 program in the list reports an error and closes.
+**Programs** lists the `.desktop` entries in `$XDG_DATA_HOME` and `$XDG_DATA_DIRS`. Programs that need a terminal appear if Folio finds `xdg-terminal-exec`, Foot, Kitty, Alacritty or WezTerm.
 
-Input methods for Japanese, Chinese and other languages work in programs that support them on Wayland, using the one from the desktop outside.
+X11 programs need Xwayland, from the `xwayland` package on Ubuntu. Folio starts it by itself. Without it, X11 programs report an error and close.
+
+Input methods for Japanese, Chinese and other languages work in Wayland programs, using the one from the desktop outside. They do not reach X11 programs yet.
 
 Copy and paste works between programs, Folio and the desktop outside. Programs exchange every format with each other, and text with everything else.
 
@@ -167,7 +169,7 @@ HTML exports are static, self-contained documents. Use the native binary for act
 
 ## Current boundary
 
-Folio runs inside one native window. Its nested compositor supports xdg-shell windows, subsurfaces and popups using shared-memory buffers. Menus stay inside their parent work area. Some toolkits draw their own title bars inside the Folio frame. GPU-only buffers, clipboard sharing, IME integration and a standalone desktop session remain future work.
+Folio runs inside one native window. Its nested compositor supports xdg-shell windows, subsurfaces and popups using shared-memory buffers. Menus stay inside their parent work area. Some toolkits draw their own title bars inside the Folio frame. GPU-only buffers and a standalone desktop session remain future work.
 
 The earlier FIS implementation and measurements are preserved in [the pre-pivot revision](https://github.com/te-king/folio/tree/215ecc2). This workspace uses HTML throughout.
 

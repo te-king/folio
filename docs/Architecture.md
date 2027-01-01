@@ -58,7 +58,7 @@ Exports only read an explicitly supplied layout. Simultaneous sessions should us
 
 ### Display, clients and lifetime
 
-`crates/wayland` serves a single Smithay display and seat on a calloop thread. Each program inherits its own end of a fresh Unix socket pair via `WAYLAND_SOCKET`. No listening socket is created. The caller’s permissions apply to each child. Launch errors and disconnects are reported by launch index. Unrelated windows stay live. Closing a window sends `xdg_toplevel.close`. On shutdown Folio closes the display and reaps launched processes, forcibly if necessary.
+`crates/wayland` serves a single Smithay display and seat on a calloop thread. Each program inherits its own end of a fresh Unix socket pair via `WAYLAND_SOCKET`. The caller’s permissions apply to each child. Launch errors and disconnects are reported by launch index. Unrelated windows stay live. Closing a window sends `xdg_toplevel.close`. On shutdown Folio closes the display and reaps launched processes, forcibly if necessary.
 
 The first window for each launch is reserved before the handshake. Additional xdg-toplevels receive their own frames on first presentation. A mailbox coalesces frames per window. It preserves lifecycle changes separately from other windows' frames and uses a wakeup to schedule a repaint. The session binds a Wayland widget when its surface enters the document. Minimizing the window removes the widget and keeps its connection and latest image. Restoring it binds the new node to the same connection.
 
@@ -86,6 +86,12 @@ Ask Folio targets the selected window. Opening or cancelling Ask preserves that 
 `programs.rs` reads `.desktop` entries each time the list opens, and splits `Exec` lines without a shell. `host/launcher.rs` starts the chosen program and opens its window at once, before the first frame. The display starts with the first program and runs until Folio closes. Client indices are never reused, but the layout file lets a program take the place of an earlier one that has closed. A program that disconnects may keep running to finish its work.
 
 Each launch inherits a connected socket, so its client index is known from the start. The display also listens on a named socket in `$XDG_RUNTIME_DIR` for programs started by those programs, and for programs that connect more than once. Such a client gets its name from its window title. Its first window comes forward only if the program in front started it, which the compositor learns from the parents of its process.
+
+### X11 programs
+
+`server/x11.rs` starts Xwayland with the display and acts as its window manager. Each X11 window becomes a window with the same controls, and its menus become layers of it. All windows sit at the origin of the X11 screen, so menus keep their offset, and the one under the pointer is raised within the X server. Xwayland is a single client, so the process of a window decides which program it belongs to. A program that Folio did not start ends for the host when its last window closes.
+
+Smithay never releases the event loop of a window manager. `Process` therefore ends the X server and frees its display number explicitly.
 
 ### Clipboard and pointer image
 
@@ -115,7 +121,7 @@ A client can initiate a drag from its own decorations with `xdg_toplevel.move` o
 
 `popup.rs` tracks parent chains and stacks up to 32 popups per window. The positioner uses the parent’s window geometry. Reposition tokens and reactive size changes are handled through xdg-shell. Hit testing and painting use the same committed offsets. A popup grab needs the focused client, the shared seat, a recent input serial and the current grab parent. The top grabbed menu takes keyboard focus. Dismissal proceeds from child to parent.
 
-This is a nested compositor. Shared-memory copies, default XKB input and clipping to each work area are deliberate limits. DMA-BUF, damage-based uploads, rotated buffers, cross-window popup placement, guest accessibility trees, text input protocols and desktop clipboard bridging remain open.
+This is a nested compositor. Shared-memory copies, default XKB input and clipping to each work area are deliberate limits. DMA-BUF, damage-based uploads, rotated buffers, cross-window popup placement, guest accessibility trees and input methods for X11 programs remain open.
 
 ## State and trust
 

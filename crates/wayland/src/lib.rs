@@ -364,6 +364,7 @@ fn spawn(
     Launch { argv, size, dir }: Launch<'_>,
     channel: Option<UnixStream>,
     display: &OsStr,
+    x11: Option<u32>,
 ) -> Result<Connected> {
     let (program, args) = argv.split_first().context("Missing Wayland program")?;
     ensure!(size.0 > 0 && size.1 > 0, "The embedded surface has no area");
@@ -374,11 +375,21 @@ fn spawn(
         .args(args)
         .env("WAYLAND_SOCKET", "3")
         .env("WAYLAND_DISPLAY", display)
-        .env_remove("DISPLAY")
-        .env("GDK_BACKEND", "wayland")
-        .env("QT_QPA_PLATFORM", "wayland")
         .stdin(Stdio::null())
         .env_remove("FOLIO_INTERACTION_FD");
+    // Without an X server of its own, do not let a program open its window on
+    // the desktop outside.
+    if let Some(number) = x11 {
+        command
+            .env("DISPLAY", format!(":{number}"))
+            .env("GDK_BACKEND", "wayland,x11")
+            .env("QT_QPA_PLATFORM", "wayland;xcb");
+    } else {
+        command
+            .env_remove("DISPLAY")
+            .env("GDK_BACKEND", "wayland")
+            .env("QT_QPA_PLATFORM", "wayland");
+    }
     let mut descriptors = vec![FdMapping {
         parent_fd: remote.into(),
         child_fd: 3,
@@ -414,6 +425,8 @@ pub struct Compositor {
     /// The next client index. It is never reused.
     next: Arc<AtomicUsize>,
     display: OsString,
+    /// The number of the X11 display, if there is one.
+    x11: Option<u32>,
     tx: Sender<Request>,
     mailbox: Arc<Mailbox>,
     thread: Option<JoinHandle<()>>,
@@ -430,14 +443,23 @@ impl Compositor {
     pub fn launch(&mut self, launch: Launch<'_>) -> Result<usize> {
         // Count it first, so that a display failing now reports it too.
         let index = self.next.fetch_add(1, Ordering::Relaxed);
-        let client = spawn(index, launch, None, &self.display)?;
+        self.start_program(index, launch, None)?;
+        Ok(index)
+    }
+    fn start_program(
+        &mut self,
+        index: usize,
+        launch: Launch<'_>,
+        channel: Option<UnixStream>,
+    ) -> Result<()> {
+        let client = spawn(index, launch, channel, &self.display, self.x11)?;
         let pid = client.child.0.id();
         self.tx
             .send(Request::Connect(client))
             .ok()
             .context("The Wayland display has stopped")?;
         self.pids.insert(index, pid);
-        Ok(index)
+        Ok(())
     }
 
     /// Optional, per-launch private application channels. The compositor
@@ -457,39 +479,28 @@ impl Compositor {
         let display = listener
             .as_ref()
             .map_or("folio-private".into(), |l| l.socket_name().to_owned());
-        let mut clients = Vec::new();
-        let mut initial = Changes::default();
-        for (index, &launch) in launches.iter().enumerate() {
-            match spawn(index, launch, channels.remove(&index), &display) {
-                Ok(client) => clients.push(client),
-                Err(e) => {
-                    initial.exits.insert(index, Err(format!("{e:#}")));
-                }
-            }
-        }
-        if clients.is_empty()
-            && let Some(Err(e)) = initial.exits.remove(&0)
-        {
-            anyhow::bail!("{e}");
-        }
-        let pids = clients.iter().map(|c| (c.index, c.child.0.id())).collect();
         let next = Arc::new(AtomicUsize::new(launches.len()));
         let count = next.clone();
         let (tx, rx) = channel::channel();
         let mailbox = Arc::new(Mailbox {
-            latest: Mutex::new(initial),
+            latest: Mutex::default(),
             ready: Condvar::new(),
             wake: Box::new(wake),
         });
         let shared = mailbox.clone();
+        let size = launches
+            .iter()
+            .fold((1, 1), |(x, y), l| (x.max(l.size.0), y.max(l.size.1)));
+        let (started, x11) = std::sync::mpsc::channel();
         let thread = thread::Builder::new()
             .name("folio-wayland".into())
             .spawn(move || {
                 if let Err(e) = server::run(
-                    clients,
+                    size,
                     listener,
                     count.clone(),
                     keyboard,
+                    started,
                     rx,
                     shared.clone(),
                 ) {
@@ -501,14 +512,31 @@ impl Compositor {
                     });
                 }
             })?;
-        Ok(Self {
-            pids,
+        let mut compositor = Self {
+            pids: BTreeMap::new(),
             next,
             display,
+            // Programs need to know it from the start.
+            x11: x11.recv().ok().flatten(),
             tx,
             mailbox,
             thread: Some(thread),
-        })
+        };
+        let mut failed = BTreeMap::new();
+        for (index, &launch) in launches.iter().enumerate() {
+            if let Err(e) = compositor.start_program(index, launch, channels.remove(&index)) {
+                failed.insert(index, Err(format!("{e:#}")));
+            }
+        }
+        if failed.len() == launches.len()
+            && let Some(Err(e)) = failed.remove(&0)
+        {
+            anyhow::bail!("{e}");
+        }
+        let mut latest = compositor.mailbox.latest.lock().unwrap();
+        latest.exits.extend(failed);
+        drop(latest);
+        Ok(compositor)
     }
     pub fn control(&self, id: WindowId) -> Control {
         Control(self.tx.clone(), id)

@@ -26,7 +26,12 @@ impl Server {
             .focused
             .and_then(|id| self.windows.get(&id))
             .filter(|w| w.mapped())
-            .and_then(|w| w.popups.keyboard(&w.tree).or_else(|| w.root().cloned()));
+            .and_then(|w| match w.x11() {
+                Some(window) => Some(x11::Focus::X11(window.clone())),
+                None => (w.popups.keyboard(&w.tree))
+                    .or_else(|| w.root().cloned())
+                    .map(x11::Focus::Wayland),
+            });
         let keyboard = self.seat.get_keyboard().unwrap();
         if keyboard.current_focus() != target {
             keyboard.set_focus(self, target, SERIAL_COUNTER.next_serial());
@@ -118,13 +123,21 @@ impl Server {
         if self.primary == Some(serial)
             && pointer.has_grab(serial)
             && self.seat.owns(&seat)
+            && let Some(id) = self.toplevel_id(&top)
+        {
+            self.drag(id, kind);
+        }
+    }
+    /// Let the host move or resize a window with the press that it just got.
+    pub(super) fn drag(&mut self, id: WindowId, kind: Drag) {
+        if self.primary.is_some()
             && self.buttons.len() == 1
             && let Some(&token) = self.buttons.get(&0x110)
-            && let Some(id) = self.toplevel_id(&top)
             && self.focused == Some(id)
             && self.hovering == Some(id)
-            && let Some(surface) = pointer.current_focus()
-            && belongs_to(surface, top.wl_surface())
+            && let Some(surface) = self.seat.get_pointer().unwrap().current_focus()
+            && let Some(root) = self.windows[&id].root()
+            && belongs_to(surface, root)
         {
             self.primary = None;
             self.pending.drag = Some((id, token, kind));
@@ -191,7 +204,9 @@ impl Server {
                 if !focused && !self.buttons.is_empty() {
                     return;
                 }
-                self.hovering = Some(id);
+                if self.hovering.replace(id) != Some(id) {
+                    self.raise_x11(id);
+                }
                 let target = self.windows[&id].tree.hit(x, y);
                 pointer.motion(
                     self,
