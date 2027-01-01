@@ -389,7 +389,6 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         Dialog::Waiting(..)=>{"App controls"}
                         Dialog::Proposal(p)=>{(match p.change.mode{ChangeMode::Undo=>"Review undo",ChangeMode::Action(_)=>"Review action",ChangeMode::Edit=>"Review changes"})}
                         Dialog::Property{label,..}=>{(label)}
-                        Dialog::Session(_,form)=>{(form.title)}
                         Dialog::Closed=>{"Window closed"}
                         Dialog::OutcomeUnknown=>{"Change unconfirmed"}
                         Dialog::Ask=>{"Ask Folio"}
@@ -438,7 +437,6 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     @if s.pending.is_some(){p{"Waiting for local model…"}}
                     @else if s.model.is_some(){(editor("","Describe a panel…","generate","Generate"))}
                 }
-                Dialog::Session(_,form)=>{(editor(&form.initial,form.placeholder,"submit-session",form.submit))}
                 Dialog::Search=>{(editor(if cal{&s.calendar.query}else{s.browser(s.context).files.query()},"Contains…","filter","Search"))}
                 Dialog::Draft(slot,title)=>{
                     p{(slot.date.strftime("%A, %B %-d").to_string())" · "(slot.label())}

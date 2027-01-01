@@ -7,8 +7,6 @@ use folio_wayland::WindowId as Guest;
 
 #[derive(Debug)]
 pub enum Action {
-    Session(String),
-    SubmitSession,
     Inspect,
     Preview(ChangeMode),
     EditProperty(String, interaction::Edit),
@@ -64,7 +62,6 @@ impl Action {
                     .context("Unknown window")?,
             ),
             ["cancel"] => Cancel,
-            ["submit-session"] => SubmitSession,
             ["split"] => Tile,
             ["maximize"] => Maximize,
             ["minimize"] => Minimize,
@@ -134,7 +131,6 @@ impl Dialog {
         (matches!(command, Cancel) && !matches!(self, Self::Waiting(_, Job::Apply(_))))
             || match self {
                 Self::Property { .. } => matches!(command, SaveProperty),
-                Self::Session(..) => matches!(command, SubmitSession),
                 Self::Search => matches!(command, Filter),
                 Self::Ask => matches!(command, Generate | Preset(_) | Inspect),
                 Self::Waiting(..) => false,

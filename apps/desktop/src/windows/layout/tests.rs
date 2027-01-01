@@ -550,27 +550,3 @@ fn generated_windows_are_ephemeral_and_leave_no_slot_gaps() -> Result<()> {
     );
     Ok(())
 }
-
-#[test]
-fn notes_preserves_existing_explicit_workspace() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("desktop.json");
-    let original = include_bytes!("../../../../../examples/side-by-side.json");
-    fs::write(&path, original)?;
-    let mode: Mode = "notes".parse().unwrap();
-    let mut state = crate::state::Desktop::new(
-        mode,
-        "2026-05-13".parse()?,
-        folio_files::storage::Source::Demo,
-        None,
-        true,
-    )?;
-    let mut file = LayoutSession::explicit(mode, path.clone(), Launches::default(), true, false)?;
-    file.restore(&mut state.windows, Area::new(1280, 800));
-    state.windows.request_builtins(mode);
-    state.restore_instances()?;
-    file.commit(&state.windows);
-    file.flush()?;
-    assert_eq!(fs::read(&path)?, original);
-    Ok(())
-}

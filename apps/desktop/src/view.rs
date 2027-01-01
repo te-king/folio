@@ -295,10 +295,9 @@ fn guest_header(id: folio_wayland::WindowId, title: &str, expanded: bool) -> Mar
 fn dock(s: &Desktop) -> Markup {
     let active = s.windows.active();
     let area = s.windows.shell.area();
-    let apps = crate::applications::APPS.iter().filter_map(|(desc, h)| {
-        let app = App::Builtin(folio_app::InstanceId::primary(desc.id));
-        (h.create.is_none() || s.sessions.contains_key(&app)).then_some((app, desc))
-    });
+    let apps = crate::applications::APPS
+        .iter()
+        .map(|(desc, _)| (App::Builtin(folio_app::InstanceId::primary(desc.id)), desc));
     let additional = s
         .windows
         .recent()

@@ -12,39 +12,22 @@ use folio_calendar::Date;
 use folio_files::storage::Source;
 use std::{ffi::OsString, fs, path::PathBuf};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 enum Mode {
     Calendar,
     Files,
     Both,
-    Session(folio_app::AppId),
 }
-impl std::str::FromStr for Mode {
-    type Err = String;
-    fn from_str(key: &str) -> Result<Self, String> {
-        match key {
-            "calendar" => Ok(Self::Calendar),
-            "files" => Ok(Self::Files),
-            "both" => Ok(Self::Both),
-            _ => applications::APPS
-                .iter()
-                .find(|(d, h)| d.id.0 == key && h.create.is_some())
-                .map(|(d, _)| Self::Session(d.id))
-                .ok_or_else(|| format!("Unknown application {key}")),
-        }
-    }
-}
-
 #[derive(Parser)]
 #[command(version, about = "Folio desktop • native HTML and CSS on Blitz")]
 struct Options {
-    /// Open calendar, files, both, or a registered session app such as notes.
-    #[arg(long)]
+    /// Open Calendar, Files or both.
+    #[arg(long, value_enum)]
     app: Option<Mode>,
     /// Start with overlapping windows instead of responsive tiles.
     #[arg(long)]
     cascade: bool,
-    /// Load and save this workspace file. Exports and session apps such as Notes only read it.
+    /// Load and save this workspace file. Exports only read it.
     #[arg(long, value_name = "FILE")]
     layout: Option<PathBuf>,
     /// Disable automatic workspace restore and saving.
@@ -178,8 +161,7 @@ pub fn run() -> Result<()> {
     let mut layout = if standalone {
         None
     } else if let Some(path) = options.layout {
-        Some(windows::LayoutSession::explicit(
-            mode,
+        Some(windows::LayoutSession::open(
             path,
             launches,
             live,

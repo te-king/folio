@@ -51,23 +51,3 @@ pub fn tool(cmd: &str, title: &str, glyph: &str, active: bool) -> Markup {
 pub fn nav(cmd: &str, title: &str, glyph: &str, active: bool) -> Markup {
     html! {button.nav.selected[active] aria-pressed=(active.to_string()) data-action=(cmd){(icon(glyph)) span{(title)}}}
 }
-
-/// Trusted, single-instance apps with session-local state. The host owns
-/// window controls, modal input, focus and the lifetime of the instance.
-pub trait SessionApp {
-    fn view(&self) -> SessionView;
-    fn command(&mut self, command: &str) -> anyhow::Result<Option<Editor>>;
-    fn submit(&mut self, command: &str, value: &str) -> anyhow::Result<()>;
-}
-pub struct SessionView {
-    pub toolbar: Markup,
-    pub rail: Markup,
-    /// One section element for the retained DOM.
-    pub section: Markup,
-}
-pub struct Editor {
-    pub title: &'static str,
-    pub placeholder: &'static str,
-    pub initial: String,
-    pub submit: &'static str,
-}

@@ -67,7 +67,6 @@ impl RenamePreview for Layer {
     }
 }
 pub enum Dialog {
-    Session(String, folio_ui::Editor),
     Property {
         name: String,
         label: String,
@@ -100,7 +99,6 @@ pub enum LayoutEffect {
 }
 
 pub struct Desktop {
-    pub sessions: BTreeMap<App, Box<dyn folio_ui::SessionApp>>,
     pub registrations: Registrations,
     pub plugins: BTreeMap<App, Plugin>,
     pub default_presentation: Presentation,
@@ -132,25 +130,14 @@ impl Desktop {
         model: Option<String>,
         live: bool,
     ) -> Result<Self> {
-        let mut sessions = BTreeMap::new();
         let active = match mode {
             Mode::Files => App::FILES,
-            Mode::Session(id) => {
-                let app = App::Builtin(folio_app::InstanceId::primary(id));
-                let create = app
-                    .registration()
-                    .and_then(|(_, h)| h.create)
-                    .context("Unknown session app")?;
-                sessions.insert(app, create());
-                app
-            }
             _ => App::CALENDAR,
         };
         let (tx, rx) = mpsc::channel();
         let wake = Arc::new(AtomicWaker::new());
         let files = FilesController::new(source, live, App::FILES, 0, &tx, &wake)?;
         let state = Self {
-            sessions,
             registrations: Default::default(),
             plugins: BTreeMap::new(),
             windows: WindowBindings::new(mode, active),
@@ -363,12 +350,6 @@ impl Desktop {
         }
     }
     fn ensure_instance(&self, app: App) -> Result<()> {
-        if app.registration().is_some_and(|(_, h)| h.create.is_some()) {
-            ensure!(
-                self.sessions.contains_key(&app),
-                "Session app is not running"
-            );
-        }
         if let App::Guest(id) = app {
             ensure!(
                 self.windows.names.contains_key(&id),
@@ -569,24 +550,6 @@ impl Desktop {
                                 .context("Unknown Files window")?
                                 .filter(q);
                         }
-                        self.cancel();
-                    }
-                    A::Session(command) => {
-                        ensure!(!from_panel, "Session commands require the app window");
-                        let instance = self.sessions.get_mut(&app).context("Unknown session")?;
-                        self.dialog = instance
-                            .command(&command)?
-                            .map(|editor| Dialog::Session(command, editor));
-                    }
-                    A::SubmitSession => {
-                        let Some(Dialog::Session(command, _)) = &self.dialog else {
-                            bail!("No active editor")
-                        };
-                        ensure!(!from_panel, "Session commands require the app window");
-                        self.sessions
-                            .get_mut(&app)
-                            .context("Unknown session")?
-                            .submit(command, value)?;
                         self.cancel();
                     }
                     A::Calendar(a) => calendar::dispatch(

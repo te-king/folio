@@ -36,7 +36,6 @@ impl LayoutSession {
             (_, _, Mode::Calendar) => "calendar",
             (_, _, Mode::Files) => "files",
             (_, _, Mode::Both) => "desktop",
-            (_, _, Mode::Session(_)) => return None,
         };
         let suffix = if embedded && include_app {
             "-clients"
@@ -47,23 +46,6 @@ impl LayoutSession {
             state_dir
                 .join("folio")
                 .join(format!("{profile}{suffix}.json")),
-        )
-    }
-
-    pub fn explicit(
-        mode: Mode,
-        path: PathBuf,
-        launches: Launches,
-        live: bool,
-        fresh: bool,
-    ) -> Result<Self> {
-        // Session apps have no durable window key. Their snapshot could erase
-        // the user's existing built-in windows even on the first commit.
-        Self::open(
-            path,
-            launches,
-            live && !matches!(mode, Mode::Session(_)),
-            fresh,
         )
     }
 

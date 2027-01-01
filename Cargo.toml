@@ -4,7 +4,6 @@ members = [
     "apps/calendar",
     "apps/desktop",
     "apps/files",
-    "apps/notes",
     "crates/app",
     "crates/assistant",
     "crates/html",

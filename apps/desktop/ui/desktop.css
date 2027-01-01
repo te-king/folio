@@ -428,8 +428,3 @@ folio-window .panel.popup {
 .invoke svg {width:15px;height:15px}
 
 /* Session Notes */
-.notes {flex:1;min-height:0;overflow:auto;padding:20px;background:#f7f7ff;border-radius:14px;color:#262d50}
-.notes h2 {font-size:22px;margin:0}
-.notes p {margin:6px 0 18px;color:#535b79}
-.notes .note {display:block;width:100%;padding:14px 16px;margin-bottom:8px;background:#fff6d9;border:1px solid #ebdfb8;border-radius:10px;text-align:left;overflow-wrap:anywhere}
-.notes .note:hover {background:#ffedb1}
