@@ -112,6 +112,8 @@ layout = "de"
 
 **Programs** lists the `.desktop` entries in `$XDG_DATA_HOME` and `$XDG_DATA_DIRS`. Programs that need a terminal appear if Folio finds `xdg-terminal-exec`, Foot, Kitty, Alacritty or WezTerm. Folio runs Wayland programs only, so an X11 program in the list reports an error and closes.
 
+Input methods for Japanese, Chinese and other languages work in programs that support them on Wayland, using the one from the desktop outside.
+
 Copy and paste works between programs, Folio and the desktop outside. Programs exchange every format with each other, and text with everything else.
 
 To start programs together with Folio, name them on the command line.

@@ -1,6 +1,6 @@
 //! Run the real window and GPU renderer on a private outer Wayland display.
 use anyhow::{Result, ensure};
-use folio_wayland::{Changes, Compositor, Cursor, CursorIcon, Input, Launch, WindowId};
+use folio_wayland::{Changes, Compose, Compositor, Cursor, CursorIcon, Input, Launch, WindowId};
 use std::{
     ffi::OsString,
     fs,
@@ -32,6 +32,12 @@ def crosshair(*_):
 window.connect("realize", crosshair)
 "#;
 
+const WRITER: &str = r#"
+entry = Gtk.Entry(text="ab")
+entry.connect("changed", lambda *_: note("text", entry.get_text()))
+entry.connect("preedit-changed", lambda _, text: note("preedit", text))
+window.add(entry)
+"#;
 /// Names the letter of each pressed key.
 const TYPIST: &str = r#"
 window.connect("key-press-event", lambda _, event: note("typed", event.string))
@@ -203,5 +209,41 @@ fn settings_start_programs_and_choose_their_keyboard() -> Result<()> {
     live.key(21);
     live.wait_for("typed")?;
     assert_eq!(fs::read_to_string(live.path().join("typed"))?.trim(), "z");
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires GTK3, PyGObject and software Vulkan with Wayland SHM"]
+fn the_outer_input_method_writes_in_a_program() -> Result<()> {
+    let live = Live::start(WRITER)?;
+    let host = live.outer.control(HOST);
+    let read = |name| fs::read_to_string(live.path().join(name)).unwrap_or_default();
+    // The field is offered outside with its text and a place inside Folio.
+    let field = live.until("offer the text field", |changes| {
+        changes
+            .text_field
+            .flatten()
+            .filter(|field| field.surrounding.as_ref().is_some_and(|(t, ..)| t == "ab"))
+    })?;
+    assert!(field.cursor.0 > 10 && field.cursor.1 > 40, "{field:?}");
+    host.compose(Compose::Preedit("にほ".into(), Some((6, 6))));
+    live.wait_for("preedit")?;
+    assert_eq!(read("preedit"), "にほ\n");
+    host.compose(Compose::Commit("日本".into()));
+    live.until("report the new text", |changes| {
+        let (text, ..) = changes.text_field??.surrounding?;
+        text.contains("日本").then_some(())
+    })?;
+    // GTK selected the old text when the field got the keyboard.
+    assert_eq!(read("text").lines().last(), Some("日本"));
+    host.compose(Compose::Delete {
+        before: 3,
+        after: 0,
+    });
+    let start = Instant::now();
+    while read("text").lines().last().is_none_or(|t| t.contains("本")) {
+        ensure!(start.elapsed() < WAIT, "The program kept {}", read("text"));
+        std::thread::sleep(Duration::from_millis(20));
+    }
     Ok(())
 }

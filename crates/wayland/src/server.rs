@@ -2,6 +2,7 @@ mod clipboard;
 mod cursor;
 mod dialog;
 mod input;
+mod text_input;
 use super::{
     Changes, Input, Mailbox, ManagedProcess, ParentChange, PressId, Request, Size, Update, shm,
     tree::{Tree, belongs_to},
@@ -161,6 +162,7 @@ struct Server {
     data: DataDeviceState,
     primary_selection: PrimarySelectionState,
     clipboard: clipboard::Clipboard,
+    text: text_input::TextInputs,
     cursor: cursor::Pointer,
     events: LoopHandle<'static, Self>,
     output: Output,
@@ -199,6 +201,7 @@ pub(super) fn run(
     seat.add_keyboard(xkb, keyboard.repeat_delay, keyboard.repeat_rate)
         .context("Initializing XKB keyboard")?;
     let _decorations = XdgDecorationState::new::<Server>(&dh);
+    text_input::TextInputs::create_global(&dh);
     let _shapes = CursorShapeManagerState::new::<Server>(&dh);
     let _dialogs = XdgDialogState::new::<Server>(&dh);
     let _outputs = OutputManagerState::new_with_xdg_output::<Server>(&dh);
@@ -235,6 +238,7 @@ pub(super) fn run(
         data: DataDeviceState::new::<Server>(&dh),
         primary_selection: PrimarySelectionState::new::<Server>(&dh),
         clipboard: Default::default(),
+        text: Default::default(),
         cursor: Default::default(),
         events: events.handle(),
         shm: ShmState::new::<Server>(&dh, vec![]),
@@ -548,6 +552,7 @@ impl Server {
                     self.pending.exits.insert(index, Err(format!("{e:#}")));
                 }
             }
+            Request::Compose(id, change) => self.compose(id, change),
             Request::Clipboard(text) => self.set_clipboard(text),
             Request::Input(id, input, press) => self.input(id, input, press),
             Request::Size(id, size) => {
@@ -857,6 +862,7 @@ impl SeatHandler for Server {
     }
     fn focus_changed(&mut self, _: &Seat<Self>, surface: Option<&WlSurface>) {
         self.focus_clipboard(surface.and_then(|s| s.client()));
+        self.focus_text(surface);
     }
 }
 impl OutputHandler for Server {}

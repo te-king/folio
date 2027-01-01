@@ -2,7 +2,10 @@
 //! drops the document on a close request, and knows nothing about the clipboard
 //! and pointer of native programs. Approved closes go through Blitz's shell
 //! provider, which drops the view before exiting the event loop.
-use super::{BlitzApplication, Client, VelloWindowRenderer, exchange::custom_cursor};
+use super::{
+    BlitzApplication, Client, VelloWindowRenderer,
+    exchange::{custom_cursor, ime_enable, ime_request},
+};
 use folio_wayland::Cursor as ProgramCursor;
 use std::{collections::HashMap, io::ErrorKind};
 use winit::{
@@ -11,7 +14,7 @@ use winit::{
     data_transfer::TypeHint,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, AsyncRequestSerial},
-    window::WindowId,
+    window::{ImeRequest, WindowId},
 };
 
 pub(super) struct Application {
@@ -34,6 +37,15 @@ impl Application {
             let client = view.downcast_doc_mut::<Client>();
             let read = client.wants_clipboard();
             let cursor = client.take_cursor();
+            if let Some((field, place, new)) = client.take_field() {
+                let data = ime_request(field, place);
+                // Without an input method outside, keys still work.
+                let _ = view.window.request_ime_update(if new {
+                    ImeRequest::Enable(ime_enable(data))
+                } else {
+                    ImeRequest::Update(data)
+                });
+            }
             if read
                 && let Ok(Some(data)) = events.clipboard()
                 && let Ok(serial) = events.fetch_data_transfer(data, &TypeHint::Plaintext)

@@ -186,6 +186,9 @@ impl Client {
         if let Some(text) = updates.clipboard {
             self.program_copied(text);
         }
+        if let Some(field) = updates.text_field {
+            self.text_field(field);
+        }
         if let Some(cursor) = updates.cursor {
             self.set_cursor(cursor);
         }

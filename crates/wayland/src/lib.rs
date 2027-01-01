@@ -52,6 +52,39 @@ impl Layer {
     }
 }
 
+/// A change from the input method of the outer desktop. Lengths and positions
+/// are bytes of UTF-8.
+#[derive(Clone, Debug)]
+pub enum Compose {
+    /// Unfinished text, and the cursor or selection in it. Empty ends it.
+    Preedit(String, Option<(usize, usize)>),
+    Commit(String),
+    Delete {
+        before: usize,
+        after: usize,
+    },
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Purpose {
+    #[default]
+    Normal,
+    Password,
+    Terminal,
+    Number,
+}
+/// A text field that has the keyboard, for the input method.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TextField {
+    pub window: WindowId,
+    /// The text cursor, in the same coordinates as `Frame`.
+    pub cursor: (i32, i32),
+    pub size: Size,
+    /// Text around the cursor, with the positions of the cursor and the other
+    /// end of the selection.
+    pub surrounding: Option<(String, usize, usize)>,
+    pub purpose: Purpose,
+}
+
 /// What the pointer looks like over a program.
 #[derive(Clone)]
 pub enum Cursor {
@@ -107,6 +140,7 @@ pub struct PressId(u64);
 enum Request {
     Connect(Connected),
     Clipboard(Arc<str>),
+    Compose(WindowId, Compose),
     Input(WindowId, Input, Option<PressId>),
     Size(WindowId, Size),
     Visible(WindowId, bool),
@@ -154,6 +188,8 @@ pub struct Changes {
     /// Text that a program copied.
     pub clipboard: Option<Arc<str>>,
     pub cursor: Option<Cursor>,
+    /// The focused text field changed, or there is none any more.
+    pub text_field: Option<Option<TextField>>,
 }
 impl Changes {
     pub fn is_empty(&self) -> bool {
@@ -168,6 +204,7 @@ impl Changes {
             && self.titles.is_empty()
             && self.clipboard.is_none()
             && self.cursor.is_none()
+            && self.text_field.is_none()
     }
 }
 struct Mailbox {
@@ -197,6 +234,7 @@ impl Mailbox {
                 current.cancelled_presses.extend(batch.cancelled_presses);
                 current.drag = batch.drag.or(current.drag);
                 current.clipboard = batch.clipboard.or(current.clipboard.take());
+                current.text_field = batch.text_field.or(current.text_field.take());
                 current.cursor = batch.cursor.or(current.cursor.take());
             }
             // The request may have arrived in this dispatch or in an
@@ -220,6 +258,9 @@ impl Control {
     }
     pub fn input(&self, event: Input) {
         self.input_with_token(event);
+    }
+    pub fn compose(&self, change: Compose) {
+        let _ = self.0.send(Request::Compose(self.1, change));
     }
     /// Identify each button press across delayed drag requests and cancellations.
     pub fn input_with_token(&self, event: Input) -> Option<PressId> {

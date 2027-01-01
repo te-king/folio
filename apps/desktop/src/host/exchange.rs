@@ -1,12 +1,20 @@
-//! Share copied text and the pointer image between native programs and the
+//! Share copied text, the pointer image and the input method between native programs and the
 //! desktop outside Folio. Blitz already does both for Folio's own HTML.
 //!
 //! Blitz only reads the clipboard to paste into a document, so the outer
 //! clipboard goes through Winit, in `application.rs`.
 use super::Client;
-use folio_wayland::Cursor;
+use blitz_traits::shell::ShellProvider;
+use folio_wayland::{Cursor, Purpose, TextField};
+use kurbo::Rect;
 use std::sync::Arc;
-use winit::cursor::{BadImage, CustomCursorSource};
+use winit::{
+    cursor::{BadImage, CustomCursorSource},
+    dpi::{LogicalPosition, LogicalSize},
+    window::{
+        ImeCapabilities, ImeEnableRequest, ImeHint, ImePurpose, ImeRequestData, ImeSurroundingText,
+    },
+};
 
 #[derive(Default)]
 pub(super) struct Exchange {
@@ -19,6 +27,20 @@ pub(super) struct Exchange {
     /// Pointer image for programs, and whether the window shows it yet.
     cursor: Option<Cursor>,
     cursor_changed: bool,
+    /// The text field of the program with the keyboard.
+    field: Option<TextField>,
+    field_changed: bool,
+    /// Whether the input method serves that field, rather than one of Folio's.
+    composing: bool,
+}
+impl Exchange {
+    pub(super) fn leave_field(&mut self, shell: &dyn ShellProvider) {
+        self.field = None;
+        self.field_changed = false;
+        if std::mem::take(&mut self.composing) {
+            shell.set_ime_enabled(false);
+        }
+    }
 }
 
 impl Client {
@@ -50,6 +72,28 @@ impl Client {
         }
     }
 
+    pub(super) fn text_field(&mut self, field: Option<TextField>) {
+        let focused = self.session.as_ref().and_then(|s| s.focused);
+        match field {
+            // An update can arrive after the keyboard has moved on.
+            Some(field) if focused == Some(field.window) => {
+                self.exchange.field_changed |= self.exchange.field.as_ref() != Some(&field);
+                self.exchange.field = Some(field);
+            }
+            _ => self.exchange.leave_field(&*self.dom.shell_provider),
+        }
+    }
+    /// A changed text field, where its cursor is, and whether it is a new one.
+    pub(super) fn take_field(&mut self) -> Option<(TextField, Rect, bool)> {
+        if !std::mem::take(&mut self.exchange.field_changed) {
+            return None;
+        }
+        let field = self.exchange.field.clone()?;
+        let place = self.session.as_ref()?.place(&self.dom, &field)?;
+        let new = !std::mem::replace(&mut self.exchange.composing, true);
+        Some((field, place, new))
+    }
+
     pub(super) fn set_cursor(&mut self, cursor: Cursor) {
         self.exchange.cursor = Some(cursor);
         self.exchange.cursor_changed = true;
@@ -61,6 +105,35 @@ impl Client {
         let changed = std::mem::replace(&mut self.exchange.cursor_changed, !over);
         self.exchange.cursor.clone().filter(|_| over && changed)
     }
+}
+
+/// Everything the input method may know about a field.
+pub(super) fn ime_request(field: TextField, place: Rect) -> ImeRequestData {
+    let (hint, purpose) = match field.purpose {
+        Purpose::Normal => (ImeHint::NONE, ImePurpose::Normal),
+        Purpose::Password => (ImeHint::HIDDEN_TEXT, ImePurpose::Password),
+        Purpose::Terminal => (ImeHint::NONE, ImePurpose::Terminal),
+        Purpose::Number => (ImeHint::NONE, ImePurpose::Number),
+    };
+    let surrounding = field
+        .surrounding
+        .filter(|_| field.purpose != Purpose::Password)
+        .and_then(|(text, cursor, anchor)| ImeSurroundingText::new(text, cursor, anchor).ok())
+        .unwrap_or_else(|| ImeSurroundingText::new(String::new(), 0, 0).expect("empty text"));
+    ImeRequestData::default()
+        .with_hint_and_purpose(hint, purpose)
+        .with_surrounding_text(surrounding)
+        .with_cursor_area(
+            LogicalPosition::new(place.x0, place.y0).into(),
+            LogicalSize::new(place.width(), place.height()).into(),
+        )
+}
+pub(super) fn ime_enable(data: ImeRequestData) -> ImeEnableRequest {
+    let capabilities = ImeCapabilities::new()
+        .with_hint_and_purpose()
+        .with_surrounding_text()
+        .with_cursor_area();
+    ImeEnableRequest::new(capabilities, data).expect("data for each capability")
 }
 
 /// Winit wants straight alpha and multiplies it again.

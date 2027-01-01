@@ -5,8 +5,10 @@ use crate::programs::Program;
 use anyhow::Result;
 use anyrender::{PaintScene, Scene};
 use blitz_dom::{BaseDocument, BoundingRect, Widget};
-use blitz_traits::events::{MouseEventButton, PointerCoords, UiEventData};
-use folio_wayland::{Compositor, Frame, Input, Keyboard, Launch, PressId, Size, WindowId};
+use blitz_traits::events::{BlitzImeEvent, MouseEventButton, PointerCoords, UiEventData};
+use folio_wayland::{
+    Compose, Compositor, Frame, Input, Keyboard, Launch, PressId, Size, TextField, WindowId,
+};
 use kurbo::{Affine, Rect, RoundedRect};
 use peniko::{Blob, Fill, ImageAlphaType, ImageBrush, ImageData, ImageFormat};
 use std::{
@@ -397,6 +399,18 @@ impl Session {
             Some((key, x, y))
         })
     }
+    /// The text cursor in the desktop's coordinates.
+    pub fn place(&self, dom: &BaseDocument, field: &TextField) -> Option<Rect> {
+        let node = dom.get_element_by_id(&element(field.window))?;
+        let bounds = dom.get_client_bounding_rect(node)?;
+        let slot = self.slots.get(&field.window)?.borrow();
+        let image = slot.image.as_ref()?;
+        let fit = image.fit(bounds.width, bounds.height);
+        let x = bounds.x + fit.left + (field.cursor.0 - image.origin.0) as f64 * fit.scale;
+        let y = bounds.y + fit.top + (field.cursor.1 - image.origin.1) as f64 * fit.scale;
+        let (w, h) = (field.size.0 as f64, field.size.1 as f64);
+        Some(Rect::new(x, y, x + w * fit.scale, y + h * fit.scale))
+    }
     pub fn hit(&self, dom: &BaseDocument, coords: PointerCoords) -> Option<WindowId> {
         self.point(dom, coords).map(|(id, _, _)| id)
     }
@@ -468,6 +482,27 @@ impl Session {
                 };
                 let (x, y) = w.delta.to_pixels(15.);
                 self.send(id, Input::Axis(-x, -y));
+                true
+            }
+            Ime(event) => {
+                let Some(id) = self.focused else {
+                    return false;
+                };
+                use BlitzImeEvent::*;
+                let change = match event {
+                    Enabled => return true,
+                    Disabled => Compose::Preedit(String::new(), None),
+                    Preedit(text, cursor) => Compose::Preedit(text.clone(), *cursor),
+                    Commit(text) => Compose::Commit(text.clone()),
+                    DeleteSurrounding {
+                        before_bytes,
+                        after_bytes,
+                    } => Compose::Delete {
+                        before: *before_bytes,
+                        after: *after_bytes,
+                    },
+                };
+                self.display.control(id).compose(change);
                 true
             }
             KeyDown(k) | KeyUp(k) => {

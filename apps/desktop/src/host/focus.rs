@@ -98,6 +98,10 @@ impl Client {
         };
         if let Some(session) = &mut self.session {
             let before = session.focused;
+            if before != guest {
+                // Folio's own fields turn the input method on right away.
+                self.exchange.leave_field(&*self.dom.shell_provider);
+            }
             session.focus(&mut self.dom, guest);
             if before.is_none() && guest.is_some() {
                 self.program_focused();

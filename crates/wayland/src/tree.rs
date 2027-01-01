@@ -132,6 +132,11 @@ impl Tree {
         );
     }
 
+    /// Where a presented surface is, in root coordinates.
+    pub fn position(&self, surface: &WlSurface) -> Option<Size> {
+        let (_, at) = self.order.iter().rev().find(|(s, _)| s == surface)?;
+        Some(*at)
+    }
     /// A subsurface may still own a buffer after its parent disappears.
     pub fn presented(&self, surface: &WlSurface) -> bool {
         self.order.iter().rev().any(|(s, _)| s == surface)
