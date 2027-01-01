@@ -53,8 +53,6 @@ pub enum PanelBlock {
     Names {
         plan: Result<folio_files::rename::RenamePlan, String>,
         submit: String,
-        undo: bool,
-        demo: bool,
     },
     Paragraph(String),
     Count(usize, String),
@@ -120,13 +118,7 @@ impl PanelBlock {
                 let field = format!("{}-prefix", app.key());
                 html! {input value=(value) id=(field) data-field=(field) data-enter="review-names" aria-label=(placeholder) placeholder=(placeholder);}
             }
-            Self::Names {
-                plan,
-                submit,
-                undo,
-                demo,
-            } => html! {div.names{
-                @if *undo {button.primary data-action="undo-names"{"Undo demo rename"}}
+            Self::Names { plan, submit } => html! {div.names{
                 @match plan{
                   Err(reason)=>p{(reason)},
                   Ok(plan)=>{
@@ -140,7 +132,7 @@ impl PanelBlock {
                            }
                         }
                     }
-                    @if !demo{small{"Read-only preview"}}
+                    small{"Preview only"}
                     @if plan.changes()>0{button.primary data-action="review-names"{(submit)}}
                   }
                 }
@@ -247,8 +239,6 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
                 PanelBlock::Names {
                     plan: layer.plan_names(files).map_err(|e| e.to_string()),
                     submit: submit.clone(),
-                    undo: files.can_undo_names(),
-                    demo: files.demo(),
                 }
             }
             Block::Paragraph(text) => PanelBlock::Paragraph(text.clone()),
@@ -380,11 +370,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     @for row in plan.rows(){
                         @if let Some(to)=&row.to{p{(row.from)" → "strong{(to)}}}
                     }
-                    @if s.browser(s.context).files.demo(){
-                        button.primary data-action="apply-names"{"Apply to demo"}
-                    }@else{
-                        p{"Read-only folder. No files will be changed."}
-                    }
+                    p{"Folio cannot rename files yet. Nothing will change."}
                 }
                 Dialog::Review(source,panel)=>{
                     p{(if panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}

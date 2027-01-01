@@ -160,9 +160,7 @@ pub fn view(s: Page<'_>) -> BrowserView {
                 div.scale{i style=(format!("left:{}%",f.zoom*23)){}}
                 button data-action="larger" aria-label="Larger icons"{"+"}
             }
-            @if matches!(f.source,crate::storage::Source::Disk(_)){
-                button data-action="refresh"{"Refresh"}
-            }
+            button data-action="refresh"{"Refresh"}
         }
     };
     BrowserView {

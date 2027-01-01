@@ -98,6 +98,7 @@ folio-surface {
 .rows small {color:var(--muted);min-width:95px}
 footer {height:43px;flex-shrink:0;font-size:13px;color:var(--muted);border-top:1px solid var(--rule)}
 footer button {padding:5px 10px;font-size:20px}
+footer [data-action=refresh] {font-size:13px}
 .scale {width:106px;height:4px;border-radius:3px;background:#dcdcf4}
 .scale i {display:block;position:relative;top:-6px;width:16px;height:16px;border-radius:9px;background:white;border:1px solid #bfc0ec}
 

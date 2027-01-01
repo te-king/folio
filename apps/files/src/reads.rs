@@ -86,7 +86,7 @@ impl Reads {
             read,
         };
         if self.worker.is_none() {
-            // Demo, snapshots and one-frame mode have no worker.
+            // Exports and one-frame mode have no worker.
             return Ok(Some(job.run(source).data));
         }
         if self.running.is_some() {

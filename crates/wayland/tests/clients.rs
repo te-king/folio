@@ -96,7 +96,7 @@ fn photo_pixels(frame: &Frame) -> Vec<u8> {
 #[ignore = "requires weston-image on PATH"]
 fn photo_receives_scroll() -> Result<()> {
     let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/files/assets/Hills.jpg");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/launch/Hills.jpg");
     let client = start(&["weston-image".into(), path.into_os_string()], (760, 560))?;
     let first = client.wait_for_frame(FIRST, WAIT)?;
     let photo = photo_pixels(&first);
@@ -217,7 +217,7 @@ fn popup_is_composited_then_dismissed_on_focus_transfer() -> Result<()> {
 #[test]
 #[ignore = "requires weston-image on PATH"]
 fn two_toplevels_from_one_process_close_independently() -> Result<()> {
-    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/files/assets");
+    let assets = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/launch");
     let display = start(
         &[
             "weston-image".into(),

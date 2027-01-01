@@ -2,7 +2,8 @@ use super::*;
 
 #[test]
 fn bounded_feeds_match_a_full_stable_sort() -> Result<()> {
-    let mut browser = Browser::new(Source::Demo)?;
+    let dir = tempfile::tempdir()?;
+    let mut browser = Browser::new(Source::open(dir.path())?)?;
     browser.entries = (0..240)
         .map(|i| {
             let name = format!("{} {i}", if i % 3 == 0 { "Étude" } else { "Image" });

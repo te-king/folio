@@ -30,7 +30,7 @@ struct Options {
     /// Logical dimensions, e.g. 1440x900 or 390x844.
     #[arg(long,value_parser=size)]
     size: Option<(u32, u32)>,
-    /// Browse this directory read-only in Files. Defaults to sample content.
+    /// Browse this directory read-only in Files. Defaults to your home folder.
     #[arg(long)]
     root: Option<PathBuf>,
     /// Start with a validated HTML aside. Use --panel-placement window alone for a local tool.
@@ -103,10 +103,11 @@ pub fn run() -> Result<()> {
     let (w, h) = options
         .size
         .unwrap_or(if paired { (1600, 880) } else { (1280, 800) });
-    let source = match options.root {
-        Some(p) => Source::disk(&p)?,
-        None => Source::Demo,
-    };
+    let root = options
+        .root
+        .or_else(std::env::home_dir)
+        .unwrap_or_else(|| "/".into());
+    let source = Source::open(&root)?;
     let live = options.snapshot.is_none() && options.html.is_none();
     let mut state = state::Desktop::new(source, options.model, live)?;
     state.registrations = registrations;

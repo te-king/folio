@@ -151,7 +151,6 @@ pub struct Navigation {
 }
 
 pub struct Browser {
-    demo_names: crate::rename::DemoNames,
     query_revision: u64,
     snapshot: u64,
     pub source: Source,
@@ -172,7 +171,6 @@ impl Browser {
     pub fn empty(source: Source) -> Self {
         Self {
             source,
-            demo_names: Default::default(),
             snapshot: 0,
             query_revision: 0,
             location: Location::home(),
@@ -193,13 +191,6 @@ impl Browser {
         let mut app = Self::empty(source);
         let root = app.source.entries(Path::new(""))?;
         app.install(Location::home(), Travel::Refresh, root);
-        if matches!(app.source, Source::Demo) {
-            let path = PathBuf::from("Studio/Spring launch");
-            let entries = app.source.entries(&path)?;
-            app.install(Location::Dir(path), Travel::Visit, entries);
-            app.back.push(Location::Dir("Studio".into()));
-            app.selection = Some(4);
-        }
         Ok(app)
     }
     pub fn loaded(&self) -> bool {
@@ -251,10 +242,7 @@ impl Browser {
         }
         self.install(Location::Recents, travel, self.recent.clone());
     }
-    fn install(&mut self, target: Location, travel: Travel, mut entries: Vec<Entry>) {
-        if self.demo() {
-            self.restore_names(&mut entries);
-        }
+    fn install(&mut self, target: Location, travel: Travel, entries: Vec<Entry>) {
         if target == Location::home() {
             self.update_places(&entries);
         }

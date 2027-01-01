@@ -462,11 +462,7 @@ impl Desktop {
                 return Ok(LayoutEffect::Unchanged);
             }
             action => {
-                let for_panel = from_panel
-                    || matches!(
-                        action,
-                        A::Preset(_) | A::Accept | A::ApplyNames | A::UndoNames
-                    );
+                let for_panel = from_panel || matches!(action, A::Preset(_) | A::Accept);
                 match action {
                     A::Activate => {}
                     A::Adjust(name, up) => {
@@ -495,19 +491,6 @@ impl Desktop {
                             .plan_names(browser)?;
                         ensure!(plan.changes() > 0, "Choose a photo");
                         self.dialog = Some(Dialog::Names(plan));
-                    }
-                    A::ApplyNames | A::UndoNames => {
-                        let c = self.browsers.get_mut(&app).context("Missing browser")?;
-                        if matches!(action, A::UndoNames) {
-                            c.files.undo_names()?;
-                        } else {
-                            let Some(Dialog::Names(plan)) = &self.dialog else {
-                                bail!("Review the names first")
-                            };
-                            c.files.apply_names(plan)?;
-                        }
-                        c.page = 0;
-                        self.cancel();
                     }
                     A::Accept => {
                         if let Some(Dialog::Review(src, panel)) = self.dialog.take() {
@@ -565,22 +548,29 @@ impl Desktop {
         Ok(LayoutEffect::Commit)
     }
 }
+/// The sample folder shared by tests and documentation.
+#[cfg(test)]
+pub fn sample() -> Source {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/launch");
+    Source::open(std::path::Path::new(root)).unwrap()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use folio_files::storage::Kind;
-    fn demo() -> Desktop {
-        Desktop::new(Source::Demo, None, false).unwrap()
+    fn desktop() -> Desktop {
+        Desktop::new(sample(), None, false).unwrap()
     }
     fn pair() -> Desktop {
-        let mut d = demo();
+        let mut d = desktop();
         d.command(App::FILES, "new-files", "").unwrap();
         d.command(App::FILES, "show:files", "").unwrap();
         d
     }
     #[test]
     fn preview_work_follows_presentation_and_quick_look() {
-        let mut s = demo();
+        let mut s = desktop();
         let image = s
             .browser(App::FILES)
             .files
@@ -609,7 +599,7 @@ mod tests {
 
     #[test]
     fn stale_and_invalid_proposals_never_replace_user_work() {
-        let mut d = demo();
+        let mut d = desktop();
         d.pending = Some((App::FILES, d.revision));
         let request = d.revision;
         d.install(App::FILES, IMAGES.into()).unwrap();
@@ -643,9 +633,9 @@ mod tests {
     }
     #[test]
     fn stale_entry_commands_are_rejected_after_navigation() {
-        let mut d = demo();
+        let mut d = desktop();
         let id = d.browser(App::FILES).files.id(4);
-        d.command(App::FILES, "parent", "").unwrap();
+        d.command(App::FILES, "pin:0", "").unwrap();
         assert!(
             d.command(
                 App::FILES,
@@ -659,7 +649,7 @@ mod tests {
 
     #[test]
     fn reused_window_slots_reject_old_work_and_unknown_actions() -> Result<()> {
-        let mut d = demo();
+        let mut d = desktop();
         d.command(App::FILES, "new-files", "")?;
         let other = d.context;
         assert!(d.command(other, "save", "").is_err());
@@ -668,7 +658,7 @@ mod tests {
             d.install(other, LARGEST.replace("largest", "events"))
                 .is_err()
         );
-        d.command(other, "parent", "")?;
+        d.command(other, "pin:0", "")?;
         assert_ne!(
             d.browser(other).files.location,
             d.browser(App::FILES).files.location
@@ -700,7 +690,7 @@ mod quick_look_tests {
         let temp = tempfile::tempdir()?;
         std::fs::write(temp.path().join("a.txt"), "UNRELATED TEXT")?;
         std::fs::write(temp.path().join("b.pdf"), "")?;
-        let mut d = Desktop::new(Source::disk(temp.path())?, None, true)?;
+        let mut d = Desktop::new(Source::open(temp.path())?, None, true)?;
         next(&mut d)?;
         Ok((temp, d))
     }

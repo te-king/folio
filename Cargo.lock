@@ -1232,6 +1232,7 @@ dependencies = [
  "jiff",
  "maud",
  "rustix",
+ "tempfile",
 ]
 
 [[package]]

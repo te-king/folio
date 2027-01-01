@@ -8,7 +8,7 @@ use folio_files::storage::Source;
 use keyboard_types::{Code, Location};
 
 fn desktop() -> Desktop {
-    let mut d = Desktop::new(Source::Demo, None, false).unwrap();
+    let mut d = Desktop::new(crate::state::sample(), None, false).unwrap();
     d.clock = "Wed 09:30".into();
     d
 }
@@ -237,7 +237,7 @@ fn a_file_name_is_always_text_and_cannot_be_a_button() {
     let root = std::env::temp_dir().join(format!("folio-html-name-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("<button data-action=remove>"), "").unwrap();
-    let d = Desktop::new(Source::disk(&root).unwrap(), None, false).unwrap();
+    let d = Desktop::new(Source::open(&root).unwrap(), None, false).unwrap();
     let page = view::page(&d);
     std::fs::remove_dir_all(&root).unwrap();
     assert!(page.contains("&lt;button data-action=remove&gt;"));
@@ -443,7 +443,8 @@ fn embedded_windows_transfer_focus_and_dismiss_popup() -> Result<()> {
         .windows
         .launch(["Weston Image".into(), "Weston Terminal".into()], false);
     c.update();
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../files/assets/Hills.jpg");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/launch/Hills.jpg");
     c.embed(&[
         &["weston-image".into(), path.into_os_string()],
         &["weston-terminal".into(), "--shell=/bin/cat".into()],

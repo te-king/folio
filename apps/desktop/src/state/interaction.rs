@@ -240,7 +240,7 @@ mod tests {
     }
 
     fn setup() -> Result<(Desktop, App, UnixStream)> {
-        let mut d = Desktop::new(Source::Demo, None, false)?;
+        let mut d = Desktop::new(crate::state::sample(), None, false)?;
         d.windows.launch(["One".into(), "Two".into()], false);
         let owner = App::Guest(WindowId::first(0));
         let (tx, rx) = UnixStream::pair()?;

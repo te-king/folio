@@ -28,8 +28,7 @@ impl FilesController {
     ) -> Result<Self> {
         let mut reads = Reads::default();
         let mut previews = Previews::default();
-        let disk = live && matches!(source, Source::Disk(_));
-        let files = if disk {
+        let files = if live {
             let (w, sender) = (wake.clone(), tx.clone());
             reads.start(
                 source.clone(),
@@ -61,7 +60,7 @@ impl FilesController {
             incarnation,
             text: None,
         };
-        if disk {
+        if live {
             c.navigate(Location::home(), Travel::Refresh)?;
         }
         Ok(c)
@@ -221,7 +220,7 @@ mod tests {
     #[test]
     fn reopened_slot_ignores_the_previous_read() -> Result<()> {
         let root = tempfile::tempdir()?;
-        let mut desktop = Desktop::new(Source::disk(root.path())?, None, true)?;
+        let mut desktop = Desktop::new(Source::open(root.path())?, None, true)?;
         let stale = desktop.rx.recv_timeout(std::time::Duration::from_secs(5))?;
         std::fs::write(root.path().join("new.txt"), "new")?;
         desktop.command(App::FILES, "close", "")?;

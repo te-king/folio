@@ -34,8 +34,6 @@ pub enum Action {
     Adjust(String, bool),
     ToggleName(EntryId),
     ReviewNames,
-    ApplyNames,
-    UndoNames,
     Accept,
     Preset(&'static str),
     Dismiss,
@@ -118,8 +116,6 @@ pub(crate) fn files(args: &[&str]) -> Result<Action> {
             index: i.parse()?,
         }),
         ["review-names"] => ReviewNames,
-        ["apply-names"] => ApplyNames,
-        ["undo-names"] => UndoNames,
         _ => Files(folio_files::application::decode(args)?),
     })
 }
@@ -133,8 +129,7 @@ impl Dialog {
                 Self::Ask => matches!(command, Generate | Preset(_) | Inspect),
                 Self::Waiting(..) => false,
                 Self::Proposal(_) => matches!(command, Confirm),
-                Self::File(..) | Self::Closed | Self::OutcomeUnknown => false,
-                Self::Names(..) => matches!(command, ApplyNames),
+                Self::File(..) | Self::Names(..) | Self::Closed | Self::OutcomeUnknown => false,
                 Self::Review(..) => matches!(command, Accept),
             }
     }

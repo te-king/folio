@@ -3,11 +3,12 @@
 set -eu
 bin=${FOLIO_BIN:-target/debug/folio}
 out=${FOLIO_OUT:-target/render-check}
+root=examples/launch
 mkdir -p "$out"
 render() {
     name=$1
     shift
-    "$bin" --snapshot "$out/$name.png" --html "$out/$name.html" "$@"
+    "$bin" --root "$root" --snapshot "$out/$name.png" --html "$out/$name.html" "$@"
     test -s "$out/$name.png"
     grep -q '<folio-surface' "$out/$name.html"
     grep -q '<folio-mark' "$out/$name.html"
@@ -36,7 +37,7 @@ render popup --panel examples/rename.html --panel-placement popup
 render popup-mobile --panel examples/rename.html --panel-placement popup --size 390x844
 render detached --files --panel examples/tickets.html --panel-placement window
 grep -q "tool-files" "$out/detached.html"
-"$bin" --panel examples/tickets.html --panel-placement window --size 800x620 --snapshot "$out/standalone.png" --html "$out/standalone.html"
+"$bin" --root "$root" --panel examples/tickets.html --panel-placement window --size 800x620 --snapshot "$out/standalone.png" --html "$out/standalone.html"
 grep -q "tool-local" "$out/standalone.html"
 test -s "$out/standalone.png"
 render cleared --panel examples/dismiss.html
@@ -48,7 +49,7 @@ if same desktop images; then
     echo 'A panel failed to change its application' >&2
     exit 1
 fi
-if "$bin" --panel examples/proof.html --snapshot "$out/invalid.png" 2>/dev/null; then
+if "$bin" --root "$root" --panel examples/proof.html --snapshot "$out/invalid.png" 2>/dev/null; then
     echo 'Files accepted a panel without its grants' >&2
     exit 1
 fi

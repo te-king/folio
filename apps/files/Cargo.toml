@@ -17,3 +17,6 @@ folio-ui = { path = "../../crates/ui", optional = true }
 
 [features]
 ui = ["dep:maud", "dep:folio-ui"]
+
+[dev-dependencies]
+tempfile.workspace = true

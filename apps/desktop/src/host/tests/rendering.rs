@@ -128,7 +128,7 @@ fn arriving_thumbnails_keep_list_offset_and_unrelated_rows() {
     state.browsers.get_mut(&App::FILES).unwrap().files.view = folio_files::model::View::List;
     let (tx, rx) = std::sync::mpsc::channel();
     state.browsers.get_mut(&App::FILES).unwrap().previews.start(
-        Source::Demo,
+        crate::state::sample(),
         Box::new(move || {
             let _ = tx.send(());
         }),
@@ -285,7 +285,7 @@ fn number_controls_rebind_lists_and_duplicate_outputs() {
 }
 
 #[test]
-fn rename_preview_retains_editor_then_reviews_and_undoes() {
+fn rename_preview_retains_editor_then_reviews() {
     let mut c = client(1280, 880);
     c.state
         .install(App::FILES, crate::state::RENAME.into())
@@ -309,28 +309,20 @@ fn rename_preview_retains_editor_then_reviews_and_undoes() {
         *second.to.as_ref().unwrap()
     );
     c.click("[data-action=review-names]");
-    c.click("[data-action=apply-names]");
-    assert_eq!(
-        &c.state.browser(App::FILES).files.entries()[second.id.index].name,
-        second.to.as_ref().unwrap()
-    );
-    c.click("[data-action=undo-names]");
-    assert_eq!(
-        c.state.browser(App::FILES).files.entries()[second.id.index].name,
-        second.from
-    );
+    assert!(matches!(
+        c.state.dialog,
+        Some(crate::state::Dialog::Names(_))
+    ));
 }
 
 #[test]
-fn real_root_can_review_but_cannot_apply_names() -> Result<()> {
+fn reviewing_names_never_writes() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let file = temp.path().join("sample.jpg");
     std::fs::write(&file, b"no writes")?;
-    let mut d = Desktop::new(Source::disk(temp.path())?, None, false)?;
+    let mut d = Desktop::new(Source::open(temp.path())?, None, false)?;
     d.install(App::FILES, crate::state::RENAME.into())?;
     d.command(App::FILES, "review-names", "")?;
-    assert!(!crate::view::page(&d).contains("apply-names"));
-    assert!(d.command(App::FILES, "apply-names", "").is_err());
     assert_eq!(std::fs::read(&file)?, b"no writes");
     assert_eq!(std::fs::read_dir(temp.path())?.count(), 1);
     Ok(())

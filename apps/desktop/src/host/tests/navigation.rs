@@ -232,7 +232,8 @@ fn embedded_switching_releases_the_old_seat_and_snaps_the_new_client() -> Result
         .windows
         .launch(["Weston Image".into(), "Weston Terminal".into()], false);
     c.update();
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../files/assets/Coast.jpg");
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/launch/Coast.jpg");
     c.embed(&[
         &["weston-image".into(), path.into_os_string()],
         &["weston-terminal".into(), "--shell=/bin/cat".into()],

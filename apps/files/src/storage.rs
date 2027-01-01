@@ -1,5 +1,5 @@
-//! Two read-only providers. All disk access starts at an explicitly supplied
-//! directory descriptor. Paths never come from generated HTML.
+//! Read-only access to one folder. Every read starts at the root directory
+//! descriptor and cannot leave it. Paths never come from generated HTML.
 use anyhow::{Context, Result, ensure};
 use rustix::fs::{self, AtFlags, FileType, Mode, OFlags, ResolveFlags};
 use std::{
@@ -12,10 +12,7 @@ use std::{
 };
 
 #[derive(Clone)]
-pub enum Source {
-    Demo,
-    Disk(Arc<File>),
-}
+pub struct Source(Arc<File>);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Folder,
@@ -108,56 +105,6 @@ impl Entry {
     }
 }
 
-const BRIEF:&[u8]=b"Spring launch\n\nA quiet visual identity for the new season.\n\nChoose one landscape and one studio image for the cover. Keep room for a short headline.\n\nDeliverables\nWeb gallery, print brief and social crops.";
-const DEMO: &[(&str, Option<&[u8]>)] = &[
-    ("Documents", None),
-    ("Downloads", None),
-    ("Studio", None),
-    ("Pictures", None),
-    ("Archive", None),
-    ("Studio/Spring launch", None),
-    ("Studio/Spring launch/Assets", None),
-    ("Studio/Spring launch/Exports", None),
-    ("Studio/Spring launch/Brief.md", Some(BRIEF)),
-    (
-        "Studio/Spring launch/Schedule.pdf",
-        Some(b"Sample schedule"),
-    ),
-    (
-        "Studio/Spring launch/Hills.jpg",
-        Some(include_bytes!("../assets/Hills.jpg")),
-    ),
-    (
-        "Studio/Spring launch/Studio.jpg",
-        Some(include_bytes!("../assets/Studio.jpg")),
-    ),
-    (
-        "Studio/Spring launch/Fern.jpg",
-        Some(include_bytes!("../assets/Fern.jpg")),
-    ),
-    (
-        "Studio/Spring launch/Coast.jpg",
-        Some(include_bytes!("../assets/Coast.jpg")),
-    ),
-    (
-        "Studio/Spring launch/Assets/Palette.txt",
-        Some(b"Lavender   #BABCF6\nCoral      #FF7466\nInk        #202644"),
-    ),
-    (
-        "Documents/Notes.md",
-        Some(b"Review the launch brief with the design team."),
-    ),
-    (
-        "Pictures/Fern.jpg",
-        Some(include_bytes!("../assets/Fern.jpg")),
-    ),
-    (
-        "Downloads/Coast.jpg",
-        Some(include_bytes!("../assets/Coast.jpg")),
-    ),
-    ("Archive/Winter.txt", Some(b"Winter collection, archived.")),
-];
-
 fn open(root: &File, path: &Path, flags: OFlags) -> Result<File> {
     let path = if path.as_os_str().is_empty() {
         Path::new(".")
@@ -175,35 +122,19 @@ fn open(root: &File, path: &Path, flags: OFlags) -> Result<File> {
     Ok(File::from(fd))
 }
 impl Source {
-    pub fn disk(root: &Path) -> Result<Self> {
+    pub fn open(root: &Path) -> Result<Self> {
         let f = File::from(
             fs::open(
                 root,
                 OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::RDONLY,
                 Mode::empty(),
             )
-            .context("Cannot open Files root")?,
+            .with_context(|| format!("Cannot open {} in Files", display(root.as_os_str())))?,
         );
-        ensure!(f.metadata()?.is_dir(), "--root must name a directory");
-        Ok(Self::Disk(Arc::new(f)))
+        Ok(Self(Arc::new(f)))
     }
     pub fn entries(&self, dir: &Path) -> Result<Vec<Entry>> {
-        let Self::Disk(root) = self else {
-            return Ok(DEMO
-                .iter()
-                .enumerate()
-                .filter(|(_, (name, _))| Path::new(name).parent() == Some(dir))
-                .map(|(i, (name, bytes))| {
-                    Entry::new(
-                        name.into(),
-                        bytes.is_none(),
-                        bytes.map_or(0, |b| b.len() as u64),
-                        1778673600 - i as i64 * 86400,
-                    )
-                })
-                .collect());
-        };
-        let fd = open(root, dir, OFlags::RDONLY | OFlags::DIRECTORY)?;
+        let fd = open(&self.0, dir, OFlags::RDONLY | OFlags::DIRECTORY)?;
         let mut out = vec![];
         for item in fs::Dir::read_from(&fd)? {
             let item = item?;
@@ -231,23 +162,13 @@ impl Source {
     }
     pub fn read(&self, path: &Path, max: usize) -> Result<Vec<u8>> {
         let mut bytes = Vec::new();
-        match self {
-            Self::Demo => bytes.extend_from_slice(
-                DEMO.iter()
-                    .find(|(p, _)| path == Path::new(p))
-                    .and_then(|(_, b)| *b)
-                    .context("Missing demo file")?,
-            ),
-            Self::Disk(root) => {
-                let f = open(root, path, OFlags::RDONLY)?;
-                let meta = f.metadata()?;
-                ensure!(
-                    meta.is_file() && meta.len() <= max as u64,
-                    "File not available for preview"
-                );
-                f.take(max as u64 + 1).read_to_end(&mut bytes)?;
-            }
-        }
+        let f = open(&self.0, path, OFlags::RDONLY)?;
+        let meta = f.metadata()?;
+        ensure!(
+            meta.is_file() && meta.len() <= max as u64,
+            "File not available for preview"
+        );
+        f.take(max as u64 + 1).read_to_end(&mut bytes)?;
         ensure!(bytes.len() <= max, "File too large for preview");
         Ok(bytes)
     }
@@ -262,7 +183,7 @@ mod tests {
         fs::create_dir(&dir)?;
         fs::write(dir.join("sample.txt"), b"hello")?;
         symlink("sample.txt", dir.join("link"))?;
-        let s = Source::disk(&dir)?;
+        let s = Source::open(&dir)?;
         assert!(s.entries(Path::new("..")).is_err());
         assert_eq!(s.entries(Path::new(""))?.len(), 1);
         assert!(s.read(Path::new("link"), 10).is_err());

@@ -68,7 +68,7 @@ mod tests {
     use super::*;
     #[test]
     fn reviewed_tool_is_scoped_to_one_guest_and_dies_with_it() -> Result<()> {
-        let mut d = Desktop::new(Source::Demo, None, false)?;
+        let mut d = Desktop::new(crate::state::sample(), None, false)?;
         d.windows.launch(["First".into(), "Second".into()], false);
         let id = folio_wayland::WindowId::first(0);
         let owner = App::Guest(id);
