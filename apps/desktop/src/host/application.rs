@@ -3,9 +3,10 @@
 //! and pointer of native programs. Approved closes go through Blitz's shell
 //! provider, which drops the view before exiting the event loop.
 use super::{
-    BlitzApplication, Client, VelloWindowRenderer,
+    BlitzApplication, Client,
     exchange::{custom_cursor, ime_enable, ime_request},
 };
+use crate::glass::Renderer;
 use folio_wayland::Cursor as ProgramCursor;
 use std::{collections::HashMap, io::ErrorKind};
 use winit::{
@@ -18,16 +19,24 @@ use winit::{
 };
 
 pub(super) struct Application {
-    blitz: BlitzApplication<VelloWindowRenderer>,
+    blitz: BlitzApplication<Renderer>,
     /// Clipboard text on its way to native programs.
     transfers: HashMap<AsyncRequestSerial, WindowId>,
 }
 
 impl Application {
-    pub(super) fn new(blitz: BlitzApplication<VelloWindowRenderer>) -> Self {
+    pub(super) fn new(blitz: BlitzApplication<Renderer>) -> Self {
         Self {
             blitz,
             transfers: HashMap::new(),
+        }
+    }
+
+    /// Any event can draw a frame, so give the renderer the current scale first.
+    fn scale(&mut self) {
+        for view in self.blitz.windows.values_mut() {
+            let scale = view.doc.inner().viewport().scale_f64();
+            view.renderer.set_scale(scale);
         }
     }
 
@@ -69,6 +78,7 @@ impl Application {
 
 impl ApplicationHandler for Application {
     fn window_event(&mut self, events: &dyn ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        self.scale();
         match &event {
             WindowEvent::CloseRequested => {
                 if let Some(view) = self.blitz.windows.get_mut(&id) {
@@ -108,6 +118,7 @@ impl ApplicationHandler for Application {
     }
 
     fn proxy_wake_up(&mut self, events: &dyn ActiveEventLoop) {
+        self.scale();
         self.blitz.proxy_wake_up(events);
         self.exchange(events);
     }

@@ -15,6 +15,7 @@ use maud::{DOCTYPE, Markup, PreEscaped, html};
 /// The live host retains this description between updates. Exports serialize
 /// exactly the same window templates, including their initial geometry.
 pub struct Scene {
+    pub blur: bool,
     pub layout: &'static str,
     pub windows: Vec<Window>,
     pub regions: [(&'static str, Markup); 3],
@@ -64,7 +65,7 @@ impl Scene {
                 title{"Folio"}
                 style{(PreEscaped(include_str!("../ui/desktop.css")))}
             }
-            body{
+            body.no-blur[!self.blur]{
                 div id="workspace" {
                     main id="windows" class=(self.layout) {
                         @for window in &self.windows { (window.html()) }
@@ -95,6 +96,7 @@ pub fn scene(s: &Desktop) -> Scene {
     let windows = shown.iter().map(|&key| Window::new(s, key)).collect();
     let error = html! {@if let Some(msg)=&s.error{div.toast role="alert"{(msg) button data-action=(Action::Cancel) aria-label="Dismiss"{(dark("close"))}}}};
     Scene {
+        blur: s.blur,
         layout,
         windows,
         regions: [
@@ -133,6 +135,7 @@ fn closing(s: &Desktop, id: folio_wayland::WindowId) -> Scene {
         }
     };
     Scene {
+        blur: s.blur,
         layout: "expanded",
         windows: vec![window],
         regions: [("dock", dock), ("overlay", html! {}), ("notice", html! {})],

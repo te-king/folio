@@ -1192,12 +1192,15 @@ dependencies = [
  "kurbo",
  "maud",
  "peniko",
+ "pollster",
  "serde",
  "serde_json",
  "tempfile",
  "toml",
+ "vello",
  "wayland-client",
  "wayland-protocols",
+ "wgpu_context",
  "winit",
 ]
 

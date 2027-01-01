@@ -15,12 +15,11 @@ use input::{Intent, Trigger};
 
 use crate::document::{attach, parse, render};
 use crate::{
-    App,
+    App, glass,
     state::{Desktop, Effect, actions::Action},
     view,
 };
 use anyhow::Result;
-use anyrender_vello::VelloWindowRenderer;
 
 use blitz_dom::{BaseDocument, DocGuard, DocGuardMut, Document, NodeId};
 use blitz_html::HtmlDocument;
@@ -589,7 +588,7 @@ pub fn launch(
     client.commit_layout();
     shell.add_window(WindowConfig::with_attributes(
         Box::new(client),
-        VelloWindowRenderer::new(),
+        glass::Renderer::new(),
         attr,
     ));
     event_loop.run_app(Box::new(application::Application::new(shell)))?;

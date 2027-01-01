@@ -23,7 +23,9 @@ The host compares the resolved blocks of a panel and moves or replaces individua
 
 Before rendering, `Desktop::prepare_previews` collects completed thumbnail jobs and requests the visible Files page and any image open in Quick Look. Live browsing uses the bounded worker queue. Exports resolve images synchronously. The view shares cached image data across scenes. File rows carry snapshot and entry IDs, so a thumbnail or highlight can update an individual row while the scroll container stays in place. A different listing or page starts at the top.
 
-Blitz uses Stylo for styles and Taffy for layout. The interactive client uses blitz-shell, winit, AccessKit and AnyRender's GPU Vello renderer. The snapshot command resolves the same document and sends the same paint operations to Vello CPU. It uses an explicit viewport and needs no outer display server. Fonts and rasterization can vary between machines.
+Blitz uses Stylo for styles and Taffy for layout. The interactive client uses blitz-shell, winit, AccessKit and Vello on the GPU. The snapshot command resolves the same document and sends the same paint operations to Vello CPU. It uses an explicit viewport and needs no outer display server. Fonts and rasterization can vary between machines.
+
+Neither Vello renderer supports `backdrop-filter`, so `glass.rs` adds blur for both. It records the page and splits it where a glass element covers something already painted. Each pass is drawn over the finished ones, after the picture behind its glass is reduced, blurred and added to the pass as an image. Windows side by side share a pass, and each overlapping window adds one that covers only its own area. `glass/gpu.rs` is the window's renderer, with its shaders in `blur.wgsl`. `glass/cpu.rs` does the same for snapshots, and a test compares the two. Only `blur()` works, and not inside an element with opacity, a mask or a blend mode.
 
 The HTML export contains the complete stylesheet, inline SVG and data images. The Blitz host installs a data-URI-only resource provider. HTML exports have no scripts. Event handlers live in Rust.
 

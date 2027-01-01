@@ -140,7 +140,7 @@ fn closing_the_window_waits_for_programs_and_can_be_cancelled() -> Result<()> {
     // cancel, and Folio would never exit.
     live.key(1);
     // Winit handles a close before keys that arrive together with it.
-    std::thread::sleep(Duration::from_secs(1));
+    std::thread::sleep(Duration::from_secs(3));
     host.close();
     live.until("quit", |mut changes| changes.exits.remove(&HOST.client))?
         .map_err(anyhow::Error::msg)

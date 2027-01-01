@@ -6,7 +6,10 @@ Folio should stay readable over any wallpaper and keep out of the way of the pro
 
 ![Two overlapping windows and the dock](../previews/floating.png)
 
+![Files in front of two other windows, whose photos show softly through its sidebar](../previews/glass.png)
+
 - The title bar and sidebar are one continuous sheet of translucent glass, without a line or shadow between them. The work surface inside is opaque.
+- Glass blurs what is behind it, so that shapes and color come through but text does not. Use `backdrop-filter:blur()` and keep the tint dense enough for a white window behind it.
 - Labels and icons on the glass are white. Text on the work surface is dark. Aim for a contrast of at least 4.5 to 1.
 - Minimize, maximize and close stay in the same place in every window.
 - A title and the empty space beside it move the window. The edges resize it. Buttons and fields keep their own actions.

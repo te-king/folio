@@ -28,6 +28,7 @@ export XDG_RUNTIME_DIR="$(mktemp -d)" GSETTINGS_BACKEND=memory
 | Wayland programs | `weston` | `cargo test -p folio-wayland --test clients -- --ignored` |
 | Programs in the desktop | `weston` | `cargo test -p folio-desktop --lib embedded_ -- --ignored` |
 | X11 programs | `xwayland python3-gi gir1.2-gtk-3.0` | `dbus-run-session -- cargo test -p folio-wayland --test x11 -- --ignored` |
+| Blur on the GPU | `mesa-vulkan-drivers` | `WGPU_BACKEND=vulkan LIBGL_ALWAYS_SOFTWARE=1 cargo test -p folio-desktop --lib gpu_ -- --ignored` |
 | The real window | `mesa-vulkan-drivers python3-gi gir1.2-gtk-3.0` | `WGPU_BACKEND=vulkan LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- cargo test -p folio-desktop --test live -- --ignored` |
 | App controls | see [the CI file](.github/workflows/ci.yml) | `dbus-run-session -- cargo test -p folio-desktop --lib interaction_ -- --ignored --test-threads=1` |
 

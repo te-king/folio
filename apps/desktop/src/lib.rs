@@ -4,6 +4,7 @@ mod clock;
 mod config;
 mod document;
 mod files;
+mod glass;
 mod host;
 mod panels;
 mod plugins;
@@ -135,6 +136,7 @@ pub fn run() -> Result<()> {
     let mut state = state::Desktop::new(source, options.model.or(config.model), live)?;
     state.error = problem;
     state.keyboard = keyboard;
+    state.blur = config.blur.unwrap_or(true);
     if let Some(terminal) = config.terminal {
         state.programs.set_terminal(terminal);
     }

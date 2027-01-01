@@ -15,6 +15,8 @@ pub struct Config {
     pub startup: Vec<String>,
     /// The command that runs another one in a terminal window.
     pub terminal: Option<Vec<String>>,
+    /// Blur what is behind the glass of windows and the dock. On by default.
+    pub blur: Option<bool>,
     keyboard: KeyboardConfig,
 }
 
@@ -94,7 +96,7 @@ mod tests {
             Some(std::env::home_dir().unwrap().join("Documents"))
         );
         assert!(config.model.is_some() && config.terminal.is_some());
-        assert!(!config.startup.is_empty());
+        assert!(!config.startup.is_empty() && config.blur.is_some());
         let keyboard = config.keyboard();
         assert_eq!((&*keyboard.layout, keyboard.repeat_rate), ("us,de", 30));
     }

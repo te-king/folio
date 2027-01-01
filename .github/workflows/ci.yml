@@ -37,6 +37,7 @@ jobs:
           sudo apt-get install -y mesa-vulkan-drivers
           export XDG_RUNTIME_DIR="$(mktemp -d)"
           export GSETTINGS_BACKEND=memory WGPU_BACKEND=vulkan LIBGL_ALWAYS_SOFTWARE=1
+          cargo test --locked -p folio-desktop --lib gpu_ -- --ignored
           dbus-run-session -- cargo test --locked -p folio-desktop --test live -- --ignored
       - name: Test local model protocol on loopback
         run: cargo test --locked -p folio-assistant loopback_protocol -- --ignored

@@ -17,6 +17,9 @@ blitz-paint.workspace = true
 anyrender.workspace = true
 anyrender_vello = "0.17.0"
 anyrender_vello_cpu = "0.20.0"
+vello = "0.12.1"
+wgpu_context = "0.11.0"
+pollster = "1"
 image = { version = "0.25.9", default-features = false, features = ["png", "jpeg"] }
 clap.workspace = true
 anyhow.workspace = true

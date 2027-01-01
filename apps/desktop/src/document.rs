@@ -1,6 +1,5 @@
-//! Data-only document loading, native mark, retained DOM operations and CPU export.
-use anyrender::{ImageRenderer, PaintScene};
-use anyrender_vello_cpu::VelloCpuImageRenderer;
+//! Data-only document loading, native mark, retained DOM operations and snapshots.
+use anyrender::PaintScene;
 use blitz_dom::{BaseDocument, DocumentConfig, NodeId};
 use blitz_html::{HtmlDocument, HtmlProvider};
 use blitz_traits::{
@@ -55,13 +54,10 @@ pub fn parse(page: &str, w: u32, h: u32) -> HtmlDocument {
 }
 pub fn render(doc: &mut BaseDocument, w: u32, h: u32) -> Vec<u8> {
     doc.resolve_at_time_origin();
-    let mut renderer = VelloCpuImageRenderer::new(w, h);
-    let mut pixels = vec![0; w as usize * h as usize * 4];
-    renderer.render(
-        |scene| blitz_paint::paint_scene(scene, doc, 1., w, h, 0, 0),
-        &mut pixels,
-    );
-    pixels
+    let scale = doc.viewport().scale_f64();
+    let mut scene = anyrender::Scene::new();
+    blitz_paint::paint_scene(&mut scene, doc, 1., w, h, 0, 0);
+    crate::glass::render(scene, w, h, scale)
 }
 use blitz_dom::{LocalName, QualName};
 use blitz_html::DocumentHtmlParser;

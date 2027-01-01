@@ -98,6 +98,8 @@ pub struct Desktop {
     pub programs: Catalog,
     /// For native programs.
     pub keyboard: folio_wayland::Keyboard,
+    /// Whether glass blurs what is behind it.
+    pub blur: bool,
     pub assistant: Assistant,
     pub dialog: Option<Modal>,
     pub error: Option<String>,
@@ -127,6 +129,7 @@ impl Desktop {
             plugins: Plugins::default(),
             programs: Catalog::from_env(),
             keyboard: Default::default(),
+            blur: true,
             assistant: Assistant {
                 model,
                 service: folio_assistant::Service::new(folio_assistant::Ollama),
