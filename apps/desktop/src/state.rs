@@ -96,6 +96,8 @@ pub struct Desktop {
     pub panels: Panels,
     pub plugins: Plugins,
     pub programs: Catalog,
+    /// For native programs.
+    pub keyboard: folio_wayland::Keyboard,
     pub assistant: Assistant,
     pub dialog: Option<Modal>,
     pub error: Option<String>,
@@ -124,6 +126,7 @@ impl Desktop {
             panels: Panels::default(),
             plugins: Plugins::default(),
             programs: Catalog::from_env(),
+            keyboard: Default::default(),
             assistant: Assistant {
                 model,
                 service: folio_assistant::Service::new(folio_assistant::Ollama),

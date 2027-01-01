@@ -95,6 +95,19 @@ cp examples/side-by-side.json my-workspace.json
 target/debug/folio --layout my-workspace.json
 ```
 
+## Settings
+
+Folio reads `~/.config/folio/config.toml`, or the file named with `--config`. It can choose the folder for Files, the model for Ask Folio, programs to start with Folio, the terminal and the keyboard layout. [examples/config.toml](examples/config.toml) lists every setting. Folio reports a mistake in the file and starts without it.
+
+Set the layout there if your keyboard is not a US one. Native programs cannot learn it from the desktop outside.
+
+```toml
+startup = ["foot"]
+
+[keyboard]
+layout = "de"
+```
+
 ## Run Wayland apps together
 
 **Programs** lists the `.desktop` entries in `$XDG_DATA_HOME` and `$XDG_DATA_DIRS`. Programs that need a terminal appear if Folio finds `xdg-terminal-exec`, Foot, Kitty, Alacritty or WezTerm. Folio runs Wayland programs only, so an X11 program in the list reports an error and closes.

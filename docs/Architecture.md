@@ -91,6 +91,10 @@ Programs share one clipboard and one primary selection in `server/clipboard.rs`,
 
 `server/cursor.rs` keeps the pointer image a program asks for, as a name or a surface. The window shows it while the pointer is over that program. Blitz chooses the cursor everywhere else.
 
+### Settings
+
+`config.rs` reads one TOML file at startup and rejects unknown names and keyboards. Command line options win over it. XKB compiles the keyboard for native programs, which receive physical key codes. Folio's own fields take text from the outer desktop instead.
+
 ### Closing Folio
 
 `state/quit.rs` closes Folio by asking its programs to close, one window at a time and dialogs first. The display stays up, and the window being closed takes input so that it can show a save prompt. New prompts are not asked to close. Escape, **Keep working** or a second close request cancels. **Quit now** ends the remaining programs without waiting. The layout file keeps the arrangement from before.

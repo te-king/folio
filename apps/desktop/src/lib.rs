@@ -1,6 +1,7 @@
 //! One document for the desktop. Only trusted Rust templates produce DOM.
 mod app;
 mod clock;
+mod config;
 mod files;
 mod host;
 mod panels;
@@ -8,15 +9,19 @@ mod programs;
 mod state;
 mod view;
 mod windows;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use app::App;
 use clap::Parser;
+use config::Config;
 use folio_files::storage::Source;
 use std::{ffi::OsString, fs, path::PathBuf};
 
 #[derive(Parser)]
 #[command(version, about = "Folio desktop • native HTML and CSS on Blitz")]
 struct Options {
+    /// Read settings from this file instead of ~/.config/folio/config.toml.
+    #[arg(long, value_name = "FILE")]
+    config: Option<PathBuf>,
     /// Open Files alongside embedded programs.
     #[arg(long)]
     files: bool,
@@ -86,6 +91,22 @@ fn commands(args: &[OsString]) -> Result<Vec<&[OsString]>> {
 }
 pub fn run() -> Result<()> {
     let options = Options::parse();
+    let mut problem = None;
+    let config = match &options.config {
+        Some(path) => Config::read(path)?.context("The settings file does not exist")?,
+        // A mistake in the file should not keep the desktop from starting.
+        None => Config::default_path()
+            .map_or(Ok(None), |path| Config::read(&path))
+            .unwrap_or_else(|e| {
+                problem = Some(format!("{e:#}"));
+                None
+            })
+            .unwrap_or_default(),
+    };
+    if let Some(problem) = &problem {
+        eprintln!("{problem}");
+    }
+    let keyboard = config.keyboard();
     let clients = commands(&options.embed)?;
     let registrations =
         state::interaction::Registrations::parse(options.plugins, options.inspect, clients.len())?;
@@ -103,11 +124,17 @@ pub fn run() -> Result<()> {
         .unwrap_or(if paired { (1600, 880) } else { (1280, 800) });
     let root = options
         .root
+        .or(config.root)
         .or_else(std::env::home_dir)
         .unwrap_or_else(|| "/".into());
     let source = Source::open(&root)?;
     let live = options.snapshot.is_none() && options.html.is_none();
-    let mut state = state::Desktop::new(source, options.model, live)?;
+    let mut state = state::Desktop::new(source, options.model.or(config.model), live)?;
+    state.error = problem;
+    state.keyboard = keyboard;
+    if let Some(terminal) = config.terminal {
+        state.programs.set_terminal(terminal);
+    }
     state.plugins.registrations = registrations;
     state.panels.placement = options.panel_placement;
     state.panels.anchor = options.anchor;
@@ -185,7 +212,13 @@ pub fn run() -> Result<()> {
     }
 
     if live {
-        return host::launch(state, w, h, &clients, layout);
+        // Programs named on the command line replace the usual ones.
+        let startup = if embedding || standalone {
+            vec![]
+        } else {
+            config.startup
+        };
+        return host::launch(state, w, h, &clients, &startup, layout);
     }
     state.prepare_previews();
     if let Some(path) = options.html {

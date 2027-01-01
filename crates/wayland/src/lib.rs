@@ -225,6 +225,54 @@ impl Control {
     }
 }
 
+/// XKB names. Empty ones use the `XKB_DEFAULT_*` variables or the system's
+/// defaults.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Keyboard {
+    pub layout: String,
+    pub variant: String,
+    pub model: String,
+    pub options: String,
+    /// In milliseconds.
+    pub repeat_delay: i32,
+    /// Per second, or 0 for none.
+    pub repeat_rate: i32,
+}
+impl Default for Keyboard {
+    fn default() -> Self {
+        Self {
+            layout: String::new(),
+            variant: String::new(),
+            model: String::new(),
+            options: String::new(),
+            repeat_delay: 400,
+            repeat_rate: 30,
+        }
+    }
+}
+impl Keyboard {
+    /// Fail if XKB has no such keyboard.
+    pub fn check(&self) -> Result<()> {
+        use smithay::input::keyboard::xkb;
+        xkb::Keymap::new_from_names(
+            &xkb::Context::new(xkb::CONTEXT_NO_FLAGS),
+            "",
+            &self.model,
+            &self.layout,
+            &self.variant,
+            (!self.options.is_empty()).then(|| self.options.clone()),
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        )
+        .with_context(|| {
+            format!(
+                "No keyboard layout {:?} with variant {:?}, model {:?} and options {:?}",
+                self.layout, self.variant, self.model, self.options
+            )
+        })?;
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct Launch<'a> {
     pub argv: &'a [OsString],
@@ -305,7 +353,7 @@ pub struct Compositor {
 }
 impl Compositor {
     pub fn start(launches: &[Launch<'_>], wake: impl Fn() + Send + Sync + 'static) -> Result<Self> {
-        Self::start_with_channels(launches, BTreeMap::new(), wake)
+        Self::start_with(launches, BTreeMap::new(), Keyboard::default(), wake)
     }
     pub fn pid(&self, index: usize) -> Option<u32> {
         self.pids.get(&index).copied()
@@ -328,15 +376,17 @@ impl Compositor {
 
     /// Optional, per-launch private application channels. The compositor
     /// only transfers the descriptor and never parses application messages.
-    pub fn start_with_channels(
+    pub fn start_with(
         launches: &[Launch<'_>],
         mut channels: BTreeMap<usize, UnixStream>,
+        keyboard: Keyboard,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self> {
         ensure!(
             channels.keys().all(|i| *i < launches.len()),
             "Unknown client channel"
         );
+        keyboard.check()?;
         let mut clients = Vec::new();
         let mut initial = Changes::default();
         for (index, &launch) in launches.iter().enumerate() {
@@ -365,7 +415,7 @@ impl Compositor {
         let thread = thread::Builder::new()
             .name("folio-wayland".into())
             .spawn(move || {
-                if let Err(e) = server::run(clients, rx, shared.clone()) {
+                if let Err(e) = server::run(clients, keyboard, rx, shared.clone()) {
                     shared.publish(Changes {
                         exits: (0..count.load(Ordering::Relaxed))
                             .map(|i| (i, Err(format!("{e:#}"))))

@@ -67,6 +67,19 @@ impl Catalog {
         }
     }
 
+    /// Use this command for programs that need a terminal.
+    pub fn set_terminal(&mut self, command: Vec<String>) {
+        self.terminal = command;
+    }
+
+    /// `id` may include the `.desktop` ending.
+    pub fn find(&self, id: &str) -> Option<Program> {
+        let id = id.strip_suffix(".desktop").unwrap_or(id);
+        let entries = self.read();
+        let entry = entries.iter().find(|entry| entry.id == id)?;
+        Some(entry.program(&self.terminal))
+    }
+
     /// Read the installed programs, sorted by name.
     pub fn read(&self) -> Vec<Entry> {
         let locale = Locale::from_env();
@@ -209,7 +222,9 @@ mod tests {
         let found = catalog.read();
         let ids: Vec<_> = found.iter().map(|e| (&*e.id, &*e.name)).collect();
         assert_eq!(ids, [("kde-b", "Apple"), ("a", "Yak")]);
-        catalog.terminal = vec!["term".into()];
+        assert!(catalog.find("d").is_none());
+        catalog.set_terminal(vec!["term".into()]);
+        assert_eq!(catalog.find("kde-b.desktop").unwrap().title, "Apple");
         let launcher = Launcher::open(&catalog);
         assert_eq!(names(&launcher), ["Apple", "Shell", "Yak"]);
         let shell = launcher.program(&catalog, Some(1)).unwrap();

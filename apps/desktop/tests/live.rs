@@ -2,6 +2,8 @@
 use anyhow::{Result, ensure};
 use folio_wayland::{Changes, Compositor, Cursor, CursorIcon, Input, Launch, WindowId};
 use std::{
+    ffi::OsString,
+    fs,
     path::Path,
     time::{Duration, Instant},
 };
@@ -30,13 +32,30 @@ def crosshair(*_):
 window.connect("realize", crosshair)
 "#;
 
+/// Names the letter of each pressed key.
+const TYPIST: &str = r#"
+window.connect("key-press-event", lambda _, event: note("typed", event.string))
+"#;
+
 struct Live {
     outer: Compositor,
     dir: tempfile::TempDir,
 }
 impl Live {
-    /// Start Folio with one GTK program in it.
+    /// Start Folio with one GTK program in it, named on the command line.
     fn start(program: &str) -> Result<Self> {
+        Self::run(program, |script, dir| {
+            vec![
+                "--config".into(),
+                "/dev/null".into(),
+                "--embed".into(),
+                "/usr/bin/python3".into(),
+                script.into(),
+                dir.into(),
+            ]
+        })
+    }
+    fn run(program: &str, options: impl FnOnce(&Path, &Path) -> Vec<OsString>) -> Result<Self> {
         let dir = tempfile::tempdir()?;
         let script = format!(
             r#"import gi, sys
@@ -51,17 +70,17 @@ window.connect("destroy", Gtk.main_quit)
 window.show_all()
 Gtk.main()"#
         );
-        let args = [
+        let file = dir.path().join("program.py");
+        fs::write(&file, script)?;
+        let mut args = vec![
+            "env".into(),
+            format!("XDG_DATA_HOME={}", dir.path().display()).into(),
             env!("CARGO_BIN_EXE_folio").into(),
             "--no-layout".into(),
             "--size".into(),
             format!("{}x{}", SIZE.0, SIZE.1).into(),
-            "--embed".into(),
-            "/usr/bin/python3".into(),
-            "-c".into(),
-            script.into(),
-            dir.path().into(),
         ];
+        args.extend(options(&file, dir.path()));
         let outer = Compositor::start(&[Launch::new(&args, SIZE)], || {})?;
         outer.set_clipboard("from outside ü".into());
         outer.wait_for_frame(HOST, WAIT)?;
@@ -128,7 +147,7 @@ fn text_and_cursors_cross_both_displays() -> Result<()> {
     let pasted = live.path().join("pasted");
     let start = Instant::now();
     // The text may arrive after the program gets the keyboard.
-    while !std::fs::read_to_string(&pasted).is_ok_and(|t| t.contains("from outside ü")) {
+    while !fs::read_to_string(&pasted).is_ok_and(|t| t.contains("from outside ü")) {
         ensure!(start.elapsed() < WAIT, "Nothing to paste");
         live.input(Input::Focus(false));
         std::thread::sleep(Duration::from_millis(200));
@@ -163,4 +182,26 @@ fn text_and_cursors_cross_both_displays() -> Result<()> {
         }
     }
     anyhow::bail!("The dock did not show a hand")
+}
+
+#[test]
+#[ignore = "requires GTK3, PyGObject and software Vulkan with Wayland SHM"]
+fn settings_start_programs_and_choose_their_keyboard() -> Result<()> {
+    let live = Live::run(TYPIST, |script, dir| {
+        let (script, config) = (script.display(), dir.join("config.toml"));
+        let apps = dir.join("applications");
+        fs::create_dir(&apps).unwrap();
+        let entry = format!(
+            "[Desktop Entry]\nType=Application\nName=Typist\nExec=/usr/bin/python3 {script} {}\n",
+            dir.display()
+        );
+        fs::write(apps.join("typist.desktop"), entry).unwrap();
+        fs::write(&config, "startup = ['typist']\n[keyboard]\nlayout = 'de'\n").unwrap();
+        vec!["--config".into(), config.into()]
+    })?;
+    // The key that types y on a US keyboard.
+    live.key(21);
+    live.wait_for("typed")?;
+    assert_eq!(fs::read_to_string(live.path().join("typed"))?.trim(), "z");
+    Ok(())
 }

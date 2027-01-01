@@ -1,0 +1,27 @@
+# Copy this file to ~/.config/folio/config.toml and keep the lines you need.
+# Every setting is optional. Command line options win over this file.
+
+# The folder that Files opens. Defaults to your home folder.
+root = "~/Documents"
+
+# An installed Ollama model for Ask Folio.
+model = "qwen3:4b"
+
+# Programs to start with Folio, by the name of their .desktop file.
+startup = ["foot", "org.gnome.TextEditor"]
+
+# How to run programs that need a terminal. The program's command is added to
+# the end. By default, Folio looks for an installed terminal.
+terminal = ["foot"]
+
+# The keyboard for native programs, with the same names as setxkbmap. Folio's
+# own text fields follow the desktop outside.
+[keyboard]
+layout = "us,de"
+variant = ""
+model = ""
+options = "grp:alt_shift_toggle"
+# Milliseconds before a held key repeats, and repeats per second. 0 turns
+# repeating off.
+repeat-delay = 400
+repeat-rate = 30

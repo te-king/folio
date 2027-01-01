@@ -1,7 +1,7 @@
 //! Start installed programs, and drive their list from the keyboard.
 use super::{App, Client, Content, Session};
 use crate::{programs::Program, state::actions::Action, view::PROGRAM_ROW};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use blitz_dom::ScrollBehavior;
 use blitz_traits::events::UiEventData;
 use keyboard_types::{Code, Key, Modifiers, NamedKey};
@@ -16,7 +16,14 @@ impl Client {
             none => {
                 let wake = self.state.outbox.wake.clone();
                 let wake = move || wake.wake();
-                none.insert(Session::start(&mut self.dom, &[], BTreeMap::new(), wake)?)
+                let keyboard = self.state.keyboard.clone();
+                none.insert(Session::start(
+                    &mut self.dom,
+                    &[],
+                    BTreeMap::new(),
+                    keyboard,
+                    wake,
+                )?)
             }
         };
         let id = session.launch(&program)?;
@@ -31,6 +38,22 @@ impl Client {
         }
         self.commit_layout();
         Ok(())
+    }
+
+    /// Start the programs from the settings file, and report the others.
+    pub(super) fn start_programs(&mut self, ids: &[String]) {
+        for id in ids {
+            let result = self
+                .state
+                .programs
+                .find(id)
+                .context("It is not installed, or is hidden")
+                .and_then(|program| self.start_program(program));
+            if let Err(e) = result {
+                self.state.error = Some(format!("Could not start {id}. {e:#}"));
+            }
+        }
+        self.update();
     }
 
     /// Ctrl+Alt+Space opens the list from anywhere. Up and Down move its

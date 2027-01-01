@@ -15,7 +15,7 @@ use smithay::{
     delegate_xdg_decoration, delegate_xdg_shell,
     input::{
         Seat, SeatHandler, SeatState,
-        keyboard::FilterResult,
+        keyboard::{FilterResult, XkbConfig},
         pointer::{AxisFrame, ButtonEvent, CursorImageStatus, MotionEvent},
     },
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
@@ -173,6 +173,7 @@ struct Server {
 
 pub(super) fn run(
     clients: Vec<super::Connected>,
+    keyboard: super::Keyboard,
     rx: Channel<Request>,
     mailbox: Arc<Mailbox>,
 ) -> Result<()> {
@@ -181,7 +182,14 @@ pub(super) fn run(
     let mut seat_state = SeatState::new();
     let mut seat = seat_state.new_wl_seat(&dh, "Folio");
     seat.add_pointer();
-    seat.add_keyboard(Default::default(), 400, 30)
+    let xkb = XkbConfig {
+        rules: "",
+        model: &keyboard.model,
+        layout: &keyboard.layout,
+        variant: &keyboard.variant,
+        options: (!keyboard.options.is_empty()).then(|| keyboard.options.clone()),
+    };
+    seat.add_keyboard(xkb, keyboard.repeat_delay, keyboard.repeat_rate)
         .context("Initializing XKB keyboard")?;
     let _decorations = XdgDecorationState::new::<Server>(&dh);
     let _shapes = CursorShapeManagerState::new::<Server>(&dh);

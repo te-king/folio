@@ -6,7 +6,7 @@ use anyhow::Result;
 use anyrender::{PaintScene, Scene};
 use blitz_dom::{BaseDocument, BoundingRect, Widget};
 use blitz_traits::events::{MouseEventButton, PointerCoords, UiEventData};
-use folio_wayland::{Compositor, Frame, Input, Launch, PressId, Size, WindowId};
+use folio_wayland::{Compositor, Frame, Input, Keyboard, Launch, PressId, Size, WindowId};
 use kurbo::{Affine, Rect, RoundedRect};
 use peniko::{Blob, Fill, ImageAlphaType, ImageBrush, ImageData, ImageFormat};
 use std::{
@@ -149,6 +149,7 @@ impl Session {
         dom: &mut BaseDocument,
         argv: &[&[OsString]],
         channels: BTreeMap<usize, std::os::unix::net::UnixStream>,
+        keyboard: Keyboard,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self> {
         dom.resolve_at_time_origin();
@@ -167,7 +168,7 @@ impl Session {
                 Launch::new(args, size)
             })
             .collect();
-        let display = Compositor::start_with_channels(&launches, channels, wake)?;
+        let display = Compositor::start_with(&launches, channels, keyboard, wake)?;
         let mut session = Self {
             display,
             slots: BTreeMap::new(),

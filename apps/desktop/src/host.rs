@@ -131,7 +131,10 @@ impl Client {
     fn embed(&mut self, argv: &[&[OsString]]) -> Result<()> {
         let wake = self.state.outbox.wake.clone();
         let channels = self.state.plugins.registrations.channels()?;
-        let session = Session::start(&mut self.dom, argv, channels.guests, move || wake.wake())?;
+        let keyboard = self.state.keyboard.clone();
+        let session = Session::start(&mut self.dom, argv, channels.guests, keyboard, move || {
+            wake.wake()
+        })?;
         if let Some(warning) =
             self.state
                 .plugins
@@ -521,6 +524,7 @@ pub fn launch(
     w: u32,
     h: u32,
     argv: &[&[OsString]],
+    startup: &[String],
     layout: Option<LayoutSession>,
 ) -> Result<()> {
     let event_loop = create_default_event_loop();
@@ -535,6 +539,7 @@ pub fn launch(
         client.embed(argv)?;
     }
     client.layout = layout;
+    client.start_programs(startup);
     client.commit_layout();
     shell.add_window(WindowConfig::with_attributes(
         Box::new(client),
