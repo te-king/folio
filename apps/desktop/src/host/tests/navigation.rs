@@ -141,19 +141,19 @@ fn switcher_defers_focus_honours_mru_and_restores_minimized_windows() {
     c.alt_up();
     assert_eq!(
         c.state.windows.active(),
-        Some(Content::Builtin(App::files(2)))
+        Some(Content::Window(App::Files(2)))
     );
     c.tab(false);
     c.alt_up();
     assert_eq!(c.state.windows.guest(), Some(FIRST));
     c.tab(true);
     c.alt_up();
-    assert_eq!(c.state.windows.active(), Some(Content::Builtin(App::FILES)));
+    assert_eq!(c.state.windows.active(), Some(Content::Window(App::FILES)));
     c.click("#window-files [data-action=minimize]");
     assert_eq!(c.state.windows.guest(), Some(FIRST));
     c.tab(false);
     c.alt_up();
-    assert_eq!(c.state.windows.active(), Some(Content::Builtin(App::FILES)));
+    assert_eq!(c.state.windows.active(), Some(Content::Window(App::FILES)));
     assert!(c.rect("#window-files").width > 0.);
 }
 
@@ -170,7 +170,7 @@ fn switcher_excludes_closed_windows_and_does_not_dismiss_dialogs() {
     c.send(UiEventData::WindowFocus);
     c.key_event(Code::Backquote, Modifiers::CONTROL, true);
     c.key_event(Code::ControlLeft, Modifiers::empty(), false);
-    assert_eq!(c.state.context, App::files(2));
+    assert_eq!(c.state.context, App::Files(2));
     c.click(".ask");
     c.tab(false);
     assert!(c.switcher.is_none());
@@ -212,7 +212,7 @@ fn persisted_snap_uses_new_screen_and_an_interrupted_drag_never_replaces_it() ->
     assert_eq!(r.width, 644.);
     assert_eq!(
         next.state.windows.active(),
-        Some(Content::Builtin(App::files(2)))
+        Some(Content::Window(App::Files(2)))
     );
     Ok(())
 }
@@ -288,7 +288,7 @@ fn snapped_frames_match_a_fresh_render_of_the_saved_workspace() -> Result<()> {
     let mut next = pair(1600, 880);
     let file = LayoutSession::open(path, &[], false, false)?;
     file.restore(&mut next.state.windows);
-    next.state.context = App::files(2);
+    next.state.context = App::Files(2);
     let html = view::page(&next.state);
     let restored = render(&mut parse(&html, 1600, 880), 1600, 880);
     assert!(pixels == restored, "Reload changed the visible desktop");
@@ -299,7 +299,7 @@ fn snapped_frames_match_a_fresh_render_of_the_saved_workspace() -> Result<()> {
 fn alt_tab_routes_text_to_the_current_window_only() {
     let mut c = pair(1600, 880);
     c.state
-        .install(App::files(2), crate::state::SEARCH.into())
+        .install(App::Files(2), crate::state::SEARCH.into())
         .unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
@@ -308,7 +308,7 @@ fn alt_tab_routes_text_to_the_current_window_only() {
     c.send(UiEventData::Paste("before".into()));
     c.tab(false);
     c.alt_up();
-    assert_eq!(c.state.windows.active(), Some(Content::Builtin(App::FILES)));
+    assert_eq!(c.state.windows.active(), Some(Content::Window(App::FILES)));
     let key = BlitzKeyEvent {
         key: Key::Character("x".into()),
         code: Code::KeyX,
@@ -322,9 +322,9 @@ fn alt_tab_routes_text_to_the_current_window_only() {
     c.send(UiEventData::KeyDown(key));
     c.send(UiEventData::Paste("AFTER".into()));
     c.enter();
-    assert!(c.state.browser(App::files(2)).files.query().is_empty());
-    assert_eq!(c.state.windows.active(), Some(Content::Builtin(App::FILES)));
-    let draft = c.state.layer(App::files(2)).unwrap().draft.as_deref();
+    assert!(c.state.browser(App::Files(2)).files.query().is_empty());
+    assert_eq!(c.state.windows.active(), Some(Content::Window(App::FILES)));
+    let draft = c.state.layer(App::Files(2)).unwrap().draft.as_deref();
     assert_eq!(
         draft,
         Some("before"),
@@ -354,7 +354,7 @@ fn maximization_survives_switching_away_and_back() {
         c.tab(false);
         c.alt_up();
     }
-    assert_eq!(c.state.windows.active(), Some(Content::Builtin(App::FILES)));
+    assert_eq!(c.state.windows.active(), Some(Content::Window(App::FILES)));
     assert!(c.state.windows.expanded());
 }
 
@@ -376,7 +376,7 @@ fn both_snapped_windows_are_visible_when_they_fit() {
 fn editor_ownership_survives_blur_modal_and_switcher_cancellation() {
     let mut c = pair(1600, 880);
     c.state
-        .install(App::files(2), crate::state::SEARCH.into())
+        .install(App::Files(2), crate::state::SEARCH.into())
         .unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
@@ -404,12 +404,12 @@ fn editor_ownership_survives_blur_modal_and_switcher_cancellation() {
         c.dom.get_element_by_id("files-2-query")
     );
     assert_eq!(
-        c.state.layer(App::files(2)).unwrap().draft.as_deref(),
+        c.state.layer(App::Files(2)).unwrap().draft.as_deref(),
         Some("Coast")
     );
-    assert!(c.state.browser(App::files(2)).files.query().is_empty());
+    assert!(c.state.browser(App::Files(2)).files.query().is_empty());
     c.enter();
-    assert_eq!(c.state.browser(App::files(2)).files.query(), "Coast");
+    assert_eq!(c.state.browser(App::Files(2)).files.query(), "Coast");
 }
 
 #[test]
@@ -424,11 +424,7 @@ fn a_modal_returns_to_the_surviving_window_when_its_owner_exits() {
     c.dom.resolve_at_time_origin();
     assert_eq!(c.keyboard(), folio_shell::Keyboard::Dialog);
     c.click("[data-action=cancel]");
-    let files = c
-        .state
-        .windows
-        .lookup(Content::Builtin(App::FILES))
-        .unwrap();
+    let files = c.state.windows.lookup(Content::Window(App::FILES)).unwrap();
     assert_eq!(c.keyboard(), folio_shell::Keyboard::Window(files));
 }
 
@@ -501,7 +497,7 @@ fn rendering_resize_and_tentative_switches_do_not_publish_layouts() -> Result<()
     LayoutSession::open(path, &[], false, false)?.restore(&mut next.state.windows);
     assert_eq!(
         next.state.windows.active(),
-        Some(Content::Builtin(App::files(2)))
+        Some(Content::Window(App::Files(2)))
     );
     Ok(())
 }
@@ -539,7 +535,7 @@ fn a_sibling_arriving_during_a_cancelled_drag_is_saved_without_the_preview() -> 
     let store = LayoutSession::open(path, &[terminal], false, false)?;
     store.restore(&mut next.state.windows);
     next.state.windows.open(late, "Extra".into(), false);
-    store.place(&mut next.state.windows, Content::Native(late));
+    store.place(&mut next.state.windows, Content::Window(App::Guest(late)));
     assert!(!next.state.windows.shell.floating());
     Ok(())
 }
@@ -596,10 +592,10 @@ fn popup_tracks_its_owner_and_detached_controls_return_intact() -> Result<()> {
     c.click("#tool-files [data-action=filter]");
     assert_eq!(c.state.browser(App::FILES).files.query(), "Fern");
     c.click("#window-files [data-action=list]");
-    assert_eq!(c.state.windows.active(), Some(Content::Builtin(App::FILES)));
-    c.click("[data-action=tool-show]");
-    c.click("[data-action=tool-hide]");
-    c.click("[data-action=tool-show]");
+    assert_eq!(c.state.windows.active(), Some(Content::Window(App::FILES)));
+    c.click("[data-panel][data-action='show:files']");
+    c.click("#tool-files [data-action=minimize]");
+    c.click("[data-panel][data-action='show:files']");
     c.click("#tool-files [data-action=popup]");
     assert!(c.dom.get_element_by_id("tool-files").is_none());
     assert!(c.state.popup(App::FILES));
@@ -698,6 +694,6 @@ fn standalone_calculator_has_no_implicit_provider_or_parent() -> Result<()> {
     c.click("[data-action=dismiss]");
     assert!(c.state.windows.shown().is_empty());
     c.click("[data-action='show:files']");
-    assert_eq!(c.state.windows.shown(), [Content::Builtin(App::FILES)]);
+    assert_eq!(c.state.windows.shown(), [Content::Window(App::FILES)]);
     Ok(())
 }

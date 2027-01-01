@@ -1,9 +1,8 @@
 //! Trusted templates render these actions as `data-action` text. Decode once,
 //! check the target's capabilities here, and hand each controller its own type.
 use super::*;
-use folio_app::Preset;
-pub use folio_files::application::FilesAction;
-use folio_wayland::WindowId as Guest;
+use crate::app::Preset;
+pub use folio_files::action::FilesAction;
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,45 +22,22 @@ pub enum Action {
     Close,
     Place(Presentation),
     CycleAnchor,
-    ToolShow,
-    ToolZoom,
-    ToolHide,
     NewFiles,
-    GuestShow(Guest),
-    GuestFocus(Guest),
-    GuestZoom(Guest),
-    GuestHide(Guest),
-    GuestClose(Guest),
     Ask,
     Generate,
     Activate,
     Adjust(String, bool),
-    ToggleName(EntryId),
-    ReviewNames,
     Accept,
     Preset(&'static Preset),
     Dismiss,
-    Search,
-    Filter,
-    Clear,
     Files(FilesAction),
 }
 impl Action {
-    pub fn decode(app: App, cmd: &str, windows: &WindowBindings) -> Result<Self> {
+    pub fn decode(app: App, cmd: &str) -> Result<Self> {
         use Action::*;
         let parts = cmd.split(':').collect::<Vec<_>>();
-        let guest = |key: &str| windows.id(key).context("Unknown guest");
         let action = match parts.as_slice() {
-            ["guest-show", k] => GuestShow(guest(k)?),
-            ["guest-focus", k] => GuestFocus(guest(k)?),
-            ["guest-zoom", k] => GuestZoom(guest(k)?),
-            ["guest-hide", k] => GuestHide(guest(k)?),
-            ["guest-close", k] => GuestClose(guest(k)?),
-            ["show", k] => Show(
-                App::from_key(k)
-                    .filter(|a| matches!(a.owner(), Content::Builtin(_)))
-                    .context("Unknown window")?,
-            ),
+            ["show", key] => Show(App::from_key(key).context("Unknown window")?),
             ["cancel"] => Cancel,
             ["split"] => Tile,
             ["maximize"] => Maximize,
@@ -81,28 +57,20 @@ impl Action {
             ["popup"] => Place(Presentation::Popup),
             ["detach"] => Place(Presentation::Window),
             ["corner"] => CycleAnchor,
-            ["tool-show"] => ToolShow,
-            ["tool-hide"] => ToolHide,
-            ["tool-zoom"] => ToolZoom,
-            [c] if *c == TICKET_PRESET.command => Preset(&TICKET_PRESET),
-            [c] if *c == PRINT_PRESET.command => Preset(&PRINT_PRESET),
             ["increase", name] => Adjust((*name).into(), true),
             ["decrease", name] => Adjust((*name).into(), false),
             ["generate"] => Generate,
             ["activate"] => Activate,
             ["accept"] => Accept,
             ["dismiss"] => Dismiss,
-            ["search"] if app.capabilities() != folio_html::Capabilities::Local => Search,
-            ["filter"] => Filter,
-            ["clear"] => Clear,
+            ["new-files"] => NewFiles,
             args => {
-                let (desc, handler) = app
-                    .registration()
-                    .context("This client has no app actions")?;
-                if let Some(p) = desc.presets.iter().find(|p| p.command == cmd) {
-                    Preset(p)
+                if let Some(preset) = app.presets().iter().find(|p| p.command == cmd) {
+                    Preset(preset)
+                } else if let App::Files(_) = app {
+                    Files(folio_files::action::decode(args)?)
                 } else {
-                    (handler.decode)(args)?
+                    bail!("Unknown command for this window")
                 }
             }
         };
@@ -113,11 +81,6 @@ impl fmt::Display for Action {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use Action::*;
         f.write_str(match self {
-            GuestShow(id) => return write!(f, "guest-show:{id}"),
-            GuestFocus(id) => return write!(f, "guest-focus:{id}"),
-            GuestZoom(id) => return write!(f, "guest-zoom:{id}"),
-            GuestHide(id) => return write!(f, "guest-hide:{id}"),
-            GuestClose(id) => return write!(f, "guest-close:{id}"),
             Show(app) => return write!(f, "show:{}", app.key()),
             Cancel => "cancel",
             Tile => "split",
@@ -138,9 +101,6 @@ impl fmt::Display for Action {
             Place(Presentation::Popup) => "popup",
             Place(Presentation::Window) => "detach",
             CycleAnchor => "corner",
-            ToolShow => "tool-show",
-            ToolHide => "tool-hide",
-            ToolZoom => "tool-zoom",
             Preset(preset) => preset.command,
             Adjust(name, true) => return write!(f, "increase:{name}"),
             Adjust(name, false) => return write!(f, "decrease:{name}"),
@@ -148,27 +108,10 @@ impl fmt::Display for Action {
             Activate => "activate",
             Accept => "accept",
             Dismiss => "dismiss",
-            Search => "search",
-            Filter => "filter",
-            Clear => "clear",
             NewFiles => "new-files",
-            ToggleName(id) => return write!(f, "toggle-name:{}:{}", id.snapshot, id.index),
-            ReviewNames => "review-names",
             Files(action) => return action.fmt(f),
         })
     }
-}
-pub(crate) fn files(args: &[&str]) -> Result<Action> {
-    use Action::*;
-    Ok(match args {
-        ["new-files"] => NewFiles,
-        ["toggle-name", s, i] => ToggleName(EntryId {
-            snapshot: s.parse()?,
-            index: i.parse()?,
-        }),
-        ["review-names"] => ReviewNames,
-        _ => Files(folio_files::application::decode(args)?),
-    })
 }
 impl Dialog {
     pub fn allows(&self, command: &Action) -> bool {
@@ -176,11 +119,13 @@ impl Dialog {
         (matches!(command, Cancel) && !matches!(self, Self::Waiting(_, Job::Apply(_))))
             || match self {
                 Self::Property { .. } => matches!(command, SaveProperty),
-                Self::Search => matches!(command, Filter),
+                Self::Files(FilesDialog::Search) => {
+                    matches!(command, Files(FilesAction::Filter))
+                }
                 Self::Ask => matches!(command, Generate | Preset(_) | Inspect),
                 Self::Waiting(..) => false,
                 Self::Proposal(_) => matches!(command, Confirm),
-                Self::File(..) | Self::Names(..) | Self::Closed | Self::OutcomeUnknown => false,
+                Self::Files(..) | Self::Closed | Self::OutcomeUnknown => false,
                 Self::Review(..) => matches!(command, Accept),
             }
     }
@@ -193,81 +138,58 @@ mod tests {
     #[test]
     fn commands_round_trip_for_their_target() {
         use Action::*;
-        let id = Guest {
+        let guest = App::Guest(folio_wayland::WindowId {
             client: 2,
             number: 1,
-        };
-        let mut windows = WindowBindings::new();
-        windows.names.insert(id, "Terminal".into());
+        });
         let check = |app, actions: Vec<Action>| {
             for action in actions {
                 let text = action.to_string();
-                let decoded = Action::decode(app, &text, &windows);
+                let decoded = Action::decode(app, &text);
                 assert_eq!(decoded.unwrap(), action, "{text}");
             }
         };
         let name = || "copies".to_owned();
-        check(
-            App::Guest(id),
-            vec![
-                GuestShow(id),
-                GuestFocus(id),
-                GuestZoom(id),
-                GuestHide(id),
-                GuestClose(id),
-                Show(App::FILES),
-                Show(App::files(2)),
-                Cancel,
-                Tile,
-                Maximize,
-                Minimize,
-                Close,
-                Ask,
-                Inspect,
-                Preview(ChangeMode::Edit),
-                Preview(ChangeMode::Undo),
-                Preview(ChangeMode::Action(name())),
-                Toggle(name()),
-                Pick(name(), 3),
-                OpenProperty(name()),
-                SaveProperty,
-                Confirm,
-                Place(Presentation::Inline),
-                Place(Presentation::Popup),
-                Place(Presentation::Window),
-                CycleAnchor,
-                ToolShow,
-                ToolHide,
-                ToolZoom,
-                Preset(&TICKET_PRESET),
-                Preset(&PRINT_PRESET),
-                Adjust(name(), true),
-                Adjust(name(), false),
-                Generate,
-                Activate,
-                Accept,
-                Dismiss,
-                Filter,
-                Clear,
-            ],
-        );
-        check(
-            App::FILES,
-            vec![
-                Search,
-                NewFiles,
-                ToggleName(EntryId {
-                    snapshot: 4,
-                    index: 5,
-                }),
-                ReviewNames,
-                Files(FilesAction::Parent),
-            ],
-        );
-        // A shell command must not shadow a preset that an app registers.
-        for (desc, _) in crate::applications::APPS.iter() {
-            let app = App::Builtin(folio_app::InstanceId::primary(desc.id));
-            check(app, desc.presets.iter().map(Preset).collect());
+        for app in [App::FILES, guest, App::Local] {
+            check(
+                app,
+                vec![
+                    Show(guest),
+                    Show(App::FILES),
+                    Show(App::Files(2)),
+                    NewFiles,
+                    Cancel,
+                    Tile,
+                    Maximize,
+                    Minimize,
+                    Close,
+                    Ask,
+                    Preview(ChangeMode::Edit),
+                    Preview(ChangeMode::Undo),
+                    Preview(ChangeMode::Action(name())),
+                    Toggle(name()),
+                    Pick(name(), 3),
+                    OpenProperty(name()),
+                    SaveProperty,
+                    Confirm,
+                    Place(Presentation::Inline),
+                    Place(Presentation::Popup),
+                    Place(Presentation::Window),
+                    CycleAnchor,
+                    Adjust(name(), true),
+                    Adjust(name(), false),
+                    Generate,
+                    Activate,
+                    Accept,
+                    Dismiss,
+                ],
+            );
+            // No command may shadow a preset.
+            check(app, app.presets().iter().map(Preset).collect());
         }
+        check(guest, vec![Inspect]);
+        check(App::FILES, vec![Files(FilesAction::Parent)]);
+        assert!(Action::decode(guest, "parent").is_err());
+        assert!(Action::decode(App::FILES, "inspect").is_err());
     }
 }

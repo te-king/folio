@@ -4,7 +4,7 @@ use folio_shell::{Placement, Rect, Snap};
 use folio_wayland::WindowId;
 use std::fs;
 
-const FILES: Content = Content::Builtin(App::FILES);
+const FILES: Content = Content::Window(App::FILES);
 /// A second window of the first program.
 const LATE: WindowId = WindowId {
     client: 0,
@@ -12,10 +12,10 @@ const LATE: WindowId = WindowId {
 };
 
 fn second() -> Content {
-    Content::Builtin(App::files(2))
+    Content::Window(App::Files(2))
 }
 fn native(index: usize) -> Content {
-    Content::Native(WindowId::first(index))
+    Content::Window(App::Guest(WindowId::first(index)))
 }
 fn args(program: &str) -> Vec<OsString> {
     vec![program.into(), "/home/me/Report.txt".into()]
@@ -61,8 +61,13 @@ fn programs_keep_their_places_when_the_launch_order_changes() -> Result<()> {
     ws.hide(native(2));
     let first = put(&mut ws, native(0), 42, None);
     let terminal = put(&mut ws, native(1), 60, Some(Snap::Left));
-    let late = put(&mut ws, Content::Native(LATE), 80, Some(Snap::Right));
-    ws.toggle_zoom(Content::Native(LATE));
+    let late = put(
+        &mut ws,
+        Content::Window(App::Guest(LATE)),
+        80,
+        Some(Snap::Right),
+    );
+    ws.toggle_zoom(Content::Window(App::Guest(LATE)));
     save(
         &path,
         &["/private/editor", "terminal", "/private/editor"],
@@ -81,11 +86,11 @@ fn programs_keep_their_places_when_the_launch_order_changes() -> Result<()> {
     assert_eq!(placement(&next, native(1)), Some(first));
     assert!(next.shell.minimized(next.lookup(native(2)).unwrap()));
     let active = next.active();
-    let arrival = Content::Native(WindowId {
+    let arrival = Content::Window(App::Guest(WindowId {
         client: 1,
         number: 1,
-    });
-    let Content::Native(id) = arrival else {
+    }));
+    let Content::Window(App::Guest(id)) = arrival else {
         unreachable!()
     };
     next.open(id, "Another title".into(), false);

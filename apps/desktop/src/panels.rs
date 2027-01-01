@@ -1,6 +1,7 @@
 //! Host-owned panel drafts, typed grants and review state.
 use anyhow::{Context, Result, bail, ensure};
 use clap::ValueEnum;
+use folio_files::model::EntryId;
 use folio_html::{Grant, Number, Panel};
 use folio_interaction::{Kind, Request, SelectionMode, Snapshot, Value, Values};
 
@@ -37,7 +38,7 @@ impl Anchor {
         }
     }
 }
-pub struct Layer<T> {
+pub struct Layer {
     pub binding: Option<Binding>,
     pub presentation: Presentation,
     pub anchor: Anchor,
@@ -45,7 +46,8 @@ pub struct Layer<T> {
     pub source: String,
     pub draft: Option<String>,
     pub values: folio_html::Values,
-    pub excluded: Vec<T>,
+    /// Photos left out of the numbering preview.
+    pub excluded: Vec<EntryId>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChangeMode {
@@ -130,7 +132,7 @@ impl Binding {
         }
         grants
     }
-    pub fn proposed(&self, layer: &Layer<impl Sized>) -> Values {
+    pub fn proposed(&self, layer: &Layer) -> Values {
         let mut values = self.snapshot.values();
         for (name, value) in &mut values {
             if !visible(&layer.panel, name) {
@@ -144,11 +146,7 @@ impl Binding {
         }
         values
     }
-    pub fn prepare(
-        &self,
-        layer: &Layer<impl Sized>,
-        mode: ChangeMode,
-    ) -> Result<(Change, Request)> {
+    pub fn prepare(&self, layer: &Layer, mode: ChangeMode) -> Result<(Change, Request)> {
         let (values, request) = match &mode {
             ChangeMode::Action(name) => {
                 ensure!(

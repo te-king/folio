@@ -32,8 +32,6 @@ folio-layout = { path = "../../crates/layout" }
 folio-plugins = { path = "../../crates/plugins" }
 folio-assistant.workspace = true
 
-folio-app = { path = "../../crates/app" }
-
 folio-ui = { path = "../../crates/ui" }
 folio-renderer = { path = "../../crates/renderer" }
 

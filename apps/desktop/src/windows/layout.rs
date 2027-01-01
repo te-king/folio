@@ -67,8 +67,8 @@ impl LayoutSession {
 
     fn key(&self, content: Content) -> Option<Key> {
         match content {
-            Content::Builtin(App::Builtin(i)) => Some(Key::Files(i.slot)),
-            Content::Native(id) => {
+            Content::Window(App::Files(n)) => Some(Key::Files(n)),
+            Content::Window(App::Guest(id)) => {
                 let (program, instance) = self.launches.get(id.client)?;
                 Some(Key::Native {
                     program: program.clone(),
@@ -76,7 +76,7 @@ impl LayoutSession {
                     window: id.number,
                 })
             }
-            Content::Tool(_) | Content::Builtin(_) => None,
+            Content::Tool(_) | Content::Window(App::Local) => None,
         }
     }
 
@@ -88,7 +88,7 @@ impl LayoutSession {
     /// Arrange the windows opened at startup. When Files is one of them, its
     /// other windows come back too.
     pub fn restore(&self, ws: &mut WindowBindings) {
-        if ws.lookup(Content::Builtin(App::FILES)).is_some() {
+        if ws.lookup(Content::Window(App::FILES)).is_some() {
             self.reopen_files(ws);
         }
         let mut saved: Vec<(usize, Saved)> = ws
@@ -119,7 +119,7 @@ impl LayoutSession {
             .iter()
             .filter(|e| e.state != State::Closed)
             .filter_map(|e| match e.window {
-                Key::Files(n) => Some(Content::Builtin(App::files(n))),
+                Key::Files(n) => Some(Content::Window(App::Files(n))),
                 Key::Native { .. } => None,
             })
             .collect();
@@ -127,7 +127,7 @@ impl LayoutSession {
             ws.register(window);
         }
         // Keep the first window closed only if another one stands in for it.
-        let first = Content::Builtin(App::FILES);
+        let first = Content::Window(App::FILES);
         if !open.is_empty() && !open.contains(&first) {
             ws.close(first);
         }

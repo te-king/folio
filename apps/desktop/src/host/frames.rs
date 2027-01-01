@@ -1,6 +1,6 @@
 //! Frame gestures live above both HTML event dispatch and the Wayland seat.
 //! Only a handle, empty title bar space, or a validated xdg request can start one.
-use super::{Client, Content};
+use super::{App, Client, Content};
 use crate::windows::{Area, Drag, HANDLES, Target};
 use blitz_dom::{LocalName, QualName};
 use blitz_traits::events::{BlitzPointerEvent, BlitzPointerId, MouseEventButton, UiEventData};
@@ -75,7 +75,7 @@ impl Client {
             && self.state.dialog.is_none()
             && self.grab.is_none()
             && self.area().desktop()
-            && let Some(key) = self.state.windows.lookup(Content::Native(id))
+            && let Some(key) = self.state.windows.lookup(Content::Window(App::Guest(id)))
             && let Some(session) = &mut self.session
             && let Some(p) = session.take_press(id, press)
         {
@@ -108,7 +108,7 @@ impl Client {
 
     pub(super) fn redraw_frames(&mut self) {
         self.frame_dirty = true;
-        self.state.wake.wake();
+        self.state.outbox.wake.wake();
     }
 
     fn drag_frame(&mut self, p: &BlitzPointerEvent) {

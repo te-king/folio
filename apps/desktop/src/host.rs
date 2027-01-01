@@ -10,7 +10,7 @@ use folio_wayland::{Update, WindowId};
 
 use crate::{
     App,
-    state::{Desktop, LayoutEffect, actions::Action},
+    state::{Desktop, Effect, actions::Action},
     view,
 };
 use anyhow::Result;
@@ -191,7 +191,7 @@ impl Client {
         client
     }
     fn embed(&mut self, argv: &[&[OsString]]) -> Result<()> {
-        let wake = self.state.wake.clone();
+        let wake = self.state.outbox.wake.clone();
         let channels = self.state.registrations.channels()?;
         let session = Session::start(&mut self.dom, argv, channels.guests, move || wake.wake())?;
         self.state
@@ -227,10 +227,10 @@ impl Client {
                                 .is_some_and(|w| w.client == id.client);
                         self.state.windows.open(id, title, false);
                         if let Some(layout) = &self.layout {
-                            layout.place(&mut self.state.windows, Content::Native(id));
+                            layout.place(&mut self.state.windows, Content::Window(App::Guest(id)));
                         }
                         if activate {
-                            self.state.windows.activate(Content::Native(id));
+                            self.state.windows.activate(Content::Window(App::Guest(id)));
                         }
                         session.add(id, image.size);
                         rebuild = true;
@@ -240,7 +240,7 @@ impl Client {
                         && self.state.dialog.is_none()
                     {
                         self.state.registrations.inspect = None;
-                        self.state.windows.activate(Content::Native(id));
+                        self.state.windows.activate(Content::Window(App::Guest(id)));
                         if let Err(e) = self.state.inspect(App::Guest(id)) {
                             self.state.error = Some(e.to_string());
                         }
@@ -256,7 +256,7 @@ impl Client {
             }
         }
         for id in updates.minimized {
-            self.state.windows.hide(Content::Native(id));
+            self.state.windows.hide(Content::Window(App::Guest(id)));
             rebuild = true;
         }
         for (index, result) in updates.exits {
@@ -318,7 +318,7 @@ impl Document for Client {
     }
     fn resolve_and_settle(&mut self, now: blitz_traits::time::Timestamp, waker: Option<&Waker>) {
         if let Some(w) = waker {
-            self.state.wake.register(w);
+            self.state.outbox.wake.register(w);
         }
         self.read_guest();
         self.resize_desktop();
@@ -369,7 +369,7 @@ impl Document for Client {
                     .and_then(|s| s.hit(&self.dom, p.coords))
                 {
                     self.state.popup_focus = None;
-                    self.state.windows.activate(Content::Native(id));
+                    self.state.windows.activate(Content::Window(App::Guest(id)));
                     self.apply_keyboard(false);
                 } else if let Some(node) = self
                     .dom
@@ -430,34 +430,31 @@ impl Document for Client {
                 return;
             };
             let mut owner = app.unwrap_or(self.state.context);
-            let result = Action::decode(owner, &text, &self.state.windows).and_then(|action| {
-                match action {
-                    Action::GuestClose(id) if self.state.dialog.is_none() => {
-                        if let Some(session) = &mut self.session {
-                            session.display.control(id).close();
-                            return Ok(LayoutEffect::Unchanged);
-                        }
-                    }
-                    Action::Ask if app.is_none() => {
-                        if let Some(id) = self.state.windows.guest() {
-                            owner = App::Guest(id);
-                        }
-                    }
-                    _ => {}
+            let result = Action::decode(owner, &text).and_then(|action| {
+                if action == Action::Ask
+                    && app.is_none()
+                    && let Some(id) = self.state.windows.guest()
+                {
+                    owner = App::Guest(id);
                 }
                 self.state.dispatch(owner, action, &value, panel)
             });
             match result {
                 Err(e) => self.state.error = Some(e.to_string()),
-                Ok(LayoutEffect::Unchanged) => {}
-                Ok(LayoutEffect::Commit) => self.commit_layout(),
+                Ok(Effect::None) => {}
+                Ok(Effect::Commit) => self.commit_layout(),
+                Ok(Effect::CloseClient(id)) => {
+                    if let Some(session) = &mut self.session {
+                        session.display.control(id).close();
+                    }
+                }
             }
             self.update();
         }
     }
     fn poll(&mut self, cx: Option<Context<'_>>) -> bool {
         if let Some(ctx) = &cx {
-            self.state.wake.register(ctx.waker());
+            self.state.outbox.wake.register(ctx.waker());
         }
         let changed = self.dom.poll(cx);
         let guest_changed = self.read_guest();

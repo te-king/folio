@@ -1,13 +1,14 @@
 //! One document for the desktop. Only trusted Rust templates produce DOM.
-mod applications;
+mod app;
 mod clock;
+mod files;
 mod host;
 mod panels;
 mod state;
 mod view;
 mod windows;
 use anyhow::{Result, ensure};
-use applications::App;
+use app::App;
 use clap::Parser;
 use folio_files::storage::Source;
 use std::{ffi::OsString, fs, path::PathBuf};
@@ -167,7 +168,7 @@ pub fn run() -> Result<()> {
             state.context = state.windows.target();
         }
     }
-    state.restore_instances()?;
+    state.open_restored()?;
     if let Some(path) = options.panel {
         use std::io::Read;
         let mut src = String::new();

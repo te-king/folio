@@ -1,30 +1,9 @@
 mod interaction;
 use super::*;
-use crate::state::RenamePreview;
-use crate::state::actions::FilesAction;
+use crate::files::view::{Row, rows};
 use crate::state::interaction::ChangeMode;
-use crate::state::{PRINT_PRESET, TICKET_PRESET};
-use folio_files::storage::Kind;
-use folio_html::{Block, Feed};
-/// The command that opens a row, its title and its detail.
-type Row = (Action, String, String);
-fn rows(s: &Desktop, app: App, feed: Feed, limit: usize) -> (usize, Vec<Row>) {
-    let browser = &s.browser(app).files;
-    let data = browser.feed(crate::state::file_feed(feed), limit);
-    let rows = data
-        .ids
-        .iter()
-        .map(|&i| {
-            let entry = &browser.entries()[i];
-            (
-                Action::Files(FilesAction::Entry(browser.id(i))),
-                entry.name.clone(),
-                entry.size(),
-            )
-        })
-        .collect();
-    (data.count, rows)
-}
+use folio_files::action::FilesAction;
+use folio_html::Block;
 
 #[derive(PartialEq)]
 pub struct PanelView {
@@ -124,7 +103,7 @@ impl PanelBlock {
                 placeholder,
             } => {
                 let field = format!("{}-prefix", app.key());
-                html! {input value=(value) id=(field) data-field=(field) data-enter=(Action::ReviewNames) aria-label=(placeholder) placeholder=(placeholder);}
+                html! {input value=(value) id=(field) data-field=(field) data-enter=(FilesAction::ReviewNames) aria-label=(placeholder) placeholder=(placeholder);}
             }
             Self::Names { plan, submit } => html! {div.names{
                 @match plan{
@@ -132,7 +111,7 @@ impl PanelBlock {
                   Ok(plan)=>{
                     p{(plan.changes())" of "(plan.total())" photos" @if plan.total()>plan.rows().len(){" · first "(plan.rows().len())" shown"}}
                     @for row in plan.rows(){
-                        button.name-row data-action=(Action::ToggleName(row.id)) aria-pressed=(row.to.is_some().to_string()){
+                        button.name-row data-action=(FilesAction::ToggleName(row.id)) aria-pressed=(row.to.is_some().to_string()){
                            span.tick aria-hidden="true"{@if row.to.is_some(){(dark("check"))}}
                            span.names-text{
                                small{(row.from)}
@@ -141,7 +120,7 @@ impl PanelBlock {
                         }
                     }
                     small{"Preview only"}
-                    @if plan.changes()>0{button.primary data-action=(Action::ReviewNames){(submit)}}
+                    @if plan.changes()>0{button.primary data-action=(FilesAction::ReviewNames){(submit)}}
                   }
                 }
             }},
@@ -161,8 +140,8 @@ impl PanelBlock {
             } => {
                 let field = format!("{}-query", app.key());
                 html! {form{
-                    input value=(value) id=(field) name="query" data-field=(field) data-enter=(Action::Filter) aria-label=(placeholder) placeholder=(placeholder);
-                    button.primary type="button" data-action=(Action::Filter) data-field=(field){(submit)}
+                    input value=(value) id=(field) name="query" data-field=(field) data-enter=(FilesAction::Filter) aria-label=(placeholder) placeholder=(placeholder);
+                    button.primary type="button" data-action=(FilesAction::Filter) data-field=(field){(submit)}
                 }}
             }
         }
@@ -185,7 +164,7 @@ impl PanelView {
     }
 }
 
-pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> PanelView {
+pub(super) fn panel(s: &Desktop, app: App, layer: &crate::panels::Layer) -> PanelView {
     let p = &layer.panel;
     let mut blocks = Vec::new();
     if layer.presentation != Presentation::Window {
@@ -202,7 +181,7 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
             snapshot.facts.clone(),
         ));
     }
-    let count = |feed| rows(s, app, feed, 0).0;
+    let count = |feed| rows(s.browser(app), feed, 0).0;
     for block in &p.blocks {
         let rendered = match block {
             Block::Property(key) | Block::Collection(key) | Block::Invoke(key) => {
@@ -229,9 +208,14 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
                 }
                 PanelBlock::Paragraph(text.clone())
             }
-            Block::BoundList(feed, name) => {
-                PanelBlock::List(rows(s, app, *feed, layer.values.get(name).unwrap() as usize).1)
-            }
+            Block::BoundList(feed, name) => PanelBlock::List(
+                rows(
+                    s.browser(app),
+                    *feed,
+                    layer.values.get(name).unwrap() as usize,
+                )
+                .1,
+            ),
             Block::Rename {
                 initial,
                 placeholder,
@@ -243,15 +227,16 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::state::Layer) -> Panel
                     value: layer.draft.as_ref().unwrap_or(initial).clone(),
                     placeholder: placeholder.clone(),
                 });
-                let files = &s.browser(app).files;
                 PanelBlock::Names {
-                    plan: layer.plan_names(files).map_err(|e| e.to_string()),
+                    plan: s.browser(app).plan_names(layer).map_err(|e| e.to_string()),
                     submit: submit.clone(),
                 }
             }
             Block::Paragraph(text) => PanelBlock::Paragraph(text.clone()),
-            Block::Count(feed, label) => PanelBlock::Count(rows(s, app, *feed, 0).0, label.clone()),
-            Block::List(feed, n) => PanelBlock::List(rows(s, app, *feed, *n).1),
+            Block::Count(feed, label) => {
+                PanelBlock::Count(rows(s.browser(app), *feed, 0).0, label.clone())
+            }
+            Block::List(feed, n) => PanelBlock::List(rows(s.browser(app), *feed, *n).1),
             Block::Filter {
                 placeholder,
                 submit,
@@ -304,9 +289,14 @@ impl Scene {
     }
 }
 
-fn editor(value: &str, placeholder: &str, action: Action, text: &str) -> Markup {
-    html! {input id="editor" data-enter=(action) value=(value) aria-label=(placeholder) placeholder=(placeholder);
-    button.primary data-action=(action){(text)}}
+pub fn editor(
+    value: &str,
+    placeholder: &str,
+    action: impl std::fmt::Display,
+    text: &str,
+) -> Markup {
+    html! {input id="editor" data-enter=(action.to_string()) value=(value) aria-label=(placeholder) placeholder=(placeholder);
+    button.primary data-action=(action.to_string()){(text)}}
 }
 pub(super) fn dialog(s: &Desktop) -> Markup {
     let Some(dialog) = &s.dialog else {
@@ -323,9 +313,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         Dialog::Closed=>{"Window closed"}
                         Dialog::OutcomeUnknown=>{"Change unconfirmed"}
                         Dialog::Ask=>{"Ask Folio"}
-                        Dialog::Search=>{"Search Files"}
-                        Dialog::File(_)=>{"Quick look"}
-                        Dialog::Names(_)=>{"Review photo names"}
+                        Dialog::Files(dialog)=>{(dialog.title())}
                         Dialog::Review(_,_)=>{"Review suggestion"}
                     }
                 }
@@ -340,8 +328,8 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     crate::state::interaction::Job::Apply(_)=>"Applying reviewed changes…",
                 })},
                 Dialog::Proposal(proposal)=>@if let Some(binding)=s.binding(s.context){
-                    @if let App::Guest(id) = s.context {
-                        small{"Application · "(s.windows.names[&id])}
+                    @if let App::Guest(_) = s.context {
+                        small{"Application · "(s.windows.title(s.context))}
                     }
                     (interaction::review(&binding.snapshot,proposal))
                 }
@@ -352,34 +340,17 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                 Dialog::Closed=>{p{"This request ended when its window closed."}}
                 Dialog::OutcomeUnknown=>{p{"The window closed before we could confirm the result. The change may have taken effect. Check the app before retrying."}}
                 Dialog::Ask=>{
-                    @if let App::Guest(id)=s.context{
-                        p{"For "(s.windows.names[&id]) (if s.plugins.contains_key(&s.context){" · integration enabled"}else{" · local controls only"})}
-                    }@else if s.context==App::Local{p{"Standalone · local controls only"}}@else{p{"For " (s.context.registration().unwrap().0.title)}}
+                    @if let App::Guest(_)=s.context{
+                        p{"For "(s.windows.title(s.context)) (if s.plugins.contains_key(&s.context){" · integration enabled"}else{" · local controls only"})}
+                    }@else if s.context==App::Local{p{"Standalone · local controls only"}}@else{p{"For " (s.windows.title(s.context))}}
                     div.actions{
                         @if s.plugins.contains_key(&s.context){button data-action=(Action::Inspect){"App controls"}}
-                        @if let Some((descriptor,_))=s.context.registration(){
-                            @for preset in descriptor.presets{button data-action=(Action::Preset(preset)){(preset.label)}}
-                        }
-                        button data-action=(Action::Preset(&TICKET_PRESET)){(TICKET_PRESET.label)}
-                        @if s.context.capabilities()==folio_html::Capabilities::Local{button data-action=(Action::Preset(&PRINT_PRESET)){(PRINT_PRESET.label)}}
+                        @for preset in s.context.presets(){button data-action=(Action::Preset(preset)){(preset.label)}}
                     }
                     @if s.pending.is_some(){p{"Waiting for local model…"}}
                     @else if s.model.is_some(){(editor("","Describe a panel…",Action::Generate,"Generate"))}
                 }
-                Dialog::Search=>{(editor(s.browser(s.context).files.query(),"Contains…",Action::Filter,"Search"))}
-                Dialog::File(id)=>@if let Some(e)=s.browser(s.context).files.entry(*id){
-                    @let browser=s.browser(s.context);
-                    h2{(e.name)}
-                    p{(e.kind.label())" · "(e.size())" · "(e.date())}
-                    @if e.kind==Kind::Image && let Some(src)=browser.previews.get(&e.path){img src=(src.as_ref()) alt=(e.name);}
-                    @if let Some(body)=browser.preview_text(*id){pre{(body)}}@else if e.kind==Kind::Text{p{(if browser.reads.busy(){"Loading…"}else{"Preview unavailable"})}}
-                }
-                Dialog::Names(plan)=>{
-                    @for row in plan.rows(){
-                        @if let Some(to)=&row.to{p{(row.from)" → "strong{(to)}}}
-                    }
-                    p{"Folio cannot rename files yet. Nothing will change."}
-                }
+                Dialog::Files(dialog)=>{(dialog.html(s.browser(s.context)))}
                 Dialog::Review(source,panel)=>{
                     p{(if panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}
                     pre{(source)}

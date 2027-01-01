@@ -1154,13 +1154,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
 
 [[package]]
-name = "folio-app"
-version = "0.2.0"
-dependencies = [
- "anyhow",
-]
-
-[[package]]
 name = "folio-assistant"
 version = "0.2.0"
 dependencies = [
@@ -1183,7 +1176,6 @@ dependencies = [
  "blitz-shell",
  "blitz-traits",
  "clap",
- "folio-app",
  "folio-assistant",
  "folio-files",
  "folio-html",
@@ -1225,7 +1217,6 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
- "folio-app",
  "folio-interaction",
  "folio-ui",
  "image",

@@ -1,7 +1,7 @@
 use super::*;
 use blitz_traits::shell::{ColorScheme, Viewport};
 const FIRST: WindowId = WindowId::first(0);
-use crate::state::IMAGES;
+use crate::{files::FilesDialog, state::IMAGES};
 use blitz_traits::events::*;
 use folio_files::model::View;
 use folio_files::storage::Source;
@@ -24,7 +24,7 @@ fn client(w: u32, h: u32) -> Client {
 fn pair(w: u32, h: u32) -> Client {
     let mut d = desktop();
     d.command(App::FILES, "new-files", "").unwrap();
-    d.windows.activate(Content::Builtin(App::FILES));
+    d.windows.activate(Content::Window(App::FILES));
     d.context = App::FILES;
     open(d, w, h)
 }
@@ -140,7 +140,7 @@ fn panel_rows_open_quick_look_and_views_switch() {
     c.click(".panel li button");
     assert!(matches!(
         c.state.dialog,
-        Some(crate::state::Dialog::File(..))
+        Some(crate::state::Dialog::Files(FilesDialog::File(_)))
     ));
     c.click("[data-action=cancel]");
     c.click("[data-action=dismiss]");
@@ -159,7 +159,7 @@ fn dock_files_and_keyboard() {
     c.click(".item");
     assert!(matches!(
         c.state.dialog,
-        Some(crate::state::Dialog::File(..))
+        Some(crate::state::Dialog::Files(FilesDialog::File(_)))
     ));
     c.click("[data-action=cancel]");
     c.click("[data-action=clear]");
@@ -260,9 +260,9 @@ fn guest_survives_remount_and_stays_out_of_model_dialogs() {
         assert!(c.rect("folio-surface#wayland-0-0").height > 300.);
         let dock = c.rect("#dock nav");
         assert!(dock.x >= 0. && dock.x + dock.width <= w as f64, "{dock:?}");
-        c.click("[data-action='guest-hide:0-0']");
+        c.click("#window-native-0-0 [data-action=minimize]");
         assert!(c.dom.get_element_by_id("wayland-0-0").is_none());
-        c.click("[data-action='guest-show:0-0']");
+        c.click("[data-action='show:guest-0-0']");
         assert!(c.state.windows.guest().is_some());
         c.click(".ask");
         assert!(c.state.dialog.is_some());
@@ -325,7 +325,7 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
     c.embed(&[&["weston-terminal".into(), "--shell=/bin/cat".into()]])?;
     c.session.as_ref().unwrap().snapshot()?;
     let surface = c.dom.get_element_by_id("wayland-0-0").unwrap();
-    c.state.browsers.get_mut(&App::FILES).unwrap().files.zoom = 0;
+    c.state.browser_mut(App::FILES).files.zoom = 0;
     c.update();
     c.dom.resolve_at_time_origin();
     assert_eq!(c.dom.get_element_by_id("wayland-0-0"), Some(surface));
@@ -351,7 +351,7 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
         }));
     }
     wait_until(&mut c, |c| ink(c) > blank + 100);
-    c.click("[data-action='guest-zoom:0-0']");
+    c.click("#window-native-0-0 [data-action=maximize]");
     assert_eq!(c.dom.get_element_by_id("wayland-0-0"), Some(surface));
     let _ = ink(&mut c);
     let bounds = c.rect("#wayland-0-0");
@@ -367,13 +367,13 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
     });
     c.click("[data-action='show:files']");
     assert!(c.dom.get_element_by_id("wayland-0-0").is_none());
-    c.click("[data-action='guest-show:0-0']");
+    c.click("[data-action='show:guest-0-0']");
     assert_ne!(c.dom.get_element_by_id("wayland-0-0"), Some(surface));
     let _ = ink(&mut c);
     wait_until(&mut c, |c| ink(c) > blank + 100);
     assert!(c.state.windows.expanded());
     assert_eq!(c.rect("#wayland-0-0").width, bounds.width);
-    c.click("[data-action='guest-zoom:0-0']");
+    c.click("#window-native-0-0 [data-action=maximize]");
     let before = c.rect("#wayland-0-0");
     assert!(before.width < bounds.width);
     c.drag(".guest h1", -75., 26.);
@@ -391,7 +391,7 @@ fn embedded_terminal_keeps_typed_text_after_relayout() -> Result<()> {
             == Some((resized.width as i32, resized.height as i32))
             && ink(c) > blank + 100
     });
-    c.click("[data-action='guest-close:0-0']");
+    c.click("#window-native-0-0 [data-action=close]");
     wait_until(&mut c, |c| c.state.windows.names.is_empty());
     assert!(c.state.windows.guest().is_none());
     Ok(())
@@ -408,8 +408,8 @@ fn multiple_dock_entries_and_four_window_grid_fit() {
         c.dom.resolve_at_time_origin();
         let dock = c.rect("#dock nav");
         for selector in [
-            "[data-action='guest-show:0-0']",
-            "[data-action='guest-show:1-0']",
+            "[data-action='show:guest-0-0']",
+            "[data-action='show:guest-1-0']",
         ] {
             let r = c.rect(selector);
             assert!(
@@ -426,9 +426,9 @@ fn multiple_dock_entries_and_four_window_grid_fit() {
         } else {
             assert!(c.dom.get_element_by_id("wayland-0-0").is_none());
         }
-        c.click("[data-action='guest-show:0-0']");
+        c.click("[data-action='show:guest-0-0']");
         assert_eq!(c.state.windows.guest(), Some(FIRST));
-        c.click("[data-action='guest-show:1-0']");
+        c.click("[data-action='show:guest-1-0']");
         assert_eq!(c.state.windows.guest(), Some(WindowId::first(1)));
     }
 }
@@ -511,7 +511,7 @@ fn moving_and_raising_changes_hit_testing_without_moving_siblings() {
     assert_eq!(c.rect("#window-files-2").x, files.x.round());
     assert_eq!(c.window_at(935., 310.), Some("window-files"));
     c.click("#window-files-2 h1");
-    assert_eq!(c.state.context, App::files(2));
+    assert_eq!(c.state.context, App::Files(2));
     assert_eq!(c.window_at(935., 310.), Some("window-files-2"));
     c.click("[data-action='show:files']");
     assert_eq!(c.window_at(935., 310.), Some("window-files"));
@@ -520,7 +520,7 @@ fn moving_and_raising_changes_hit_testing_without_moving_siblings() {
     c.click("#window-files [data-action=maximize]");
     assert_eq!(c.rect("#window-files").x, moved.x);
     c.click("#window-files [data-action=minimize]");
-    assert_eq!(c.state.context, App::files(2));
+    assert_eq!(c.state.context, App::Files(2));
     assert_eq!(c.window_at(935., 310.), Some("window-files-2"));
     c.click("[data-action='show:files']");
     assert_eq!(c.rect("#window-files").x, moved.x);
@@ -676,13 +676,18 @@ fn cascade_can_raise_and_reopen_a_fifth_independent_window() {
     assert_eq!(c.state.windows.shown().len(), 5);
     let last = WindowId::first(2);
     let previous = WindowId::first(1);
-    c.click("[data-action='guest-hide:2-0']");
+    c.click("#window-native-2-0 [data-action=minimize]");
     assert_eq!(c.state.windows.guest(), Some(previous));
-    c.click("[data-action='guest-show:2-0']");
+    c.click("[data-action='show:guest-2-0']");
     assert_eq!(c.state.windows.guest(), Some(last));
     c.state.guest_exited(last);
     assert_eq!(c.state.windows.guest(), Some(previous));
-    assert!(c.state.windows.lookup(Content::Native(last)).is_none());
+    assert!(
+        c.state
+            .windows
+            .lookup(Content::Window(App::Guest(last)))
+            .is_none()
+    );
 }
 
 mod interaction;

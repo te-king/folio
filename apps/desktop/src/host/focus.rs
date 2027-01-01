@@ -1,6 +1,6 @@
 //! Apply the shell's keyboard destination to both Blitz and the native seat.
 //! DOM IDs can be reused after a remount. Always check the owning window too.
-use super::{Client, Content, NodeId};
+use super::{App, Client, Content, NodeId};
 use blitz_dom::local_name;
 use blitz_traits::events::UiEventData;
 use folio_shell::{Keyboard, WindowId};
@@ -72,7 +72,7 @@ impl Client {
         };
         let popup = self.focused_popup();
         let guest = match window {
-            Some((_, Content::Native(id))) if popup.is_none() => Some(id),
+            Some((_, Content::Window(App::Guest(id)))) if popup.is_none() => Some(id),
             _ => None,
         };
         if let Some(session) = &mut self.session {
@@ -144,7 +144,7 @@ impl Client {
                     format!("#{root} input, #{root} button")
                 } else {
                     let window = self.state.windows.content(id);
-                    if matches!(window, Content::Native(_)) {
+                    if matches!(window, Content::Window(App::Guest(_))) {
                         return false;
                     }
                     let root = window.element();

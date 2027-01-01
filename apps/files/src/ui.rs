@@ -1,4 +1,4 @@
-use crate::application::FilesAction as F;
+use crate::action::FilesAction as F;
 use crate::model::{Browser, EntryId, Location, Place, View as FileView};
 use folio_ui::{ask, dark, nav, tool};
 /// Opening another window is a desktop command, so the caller supplies it.

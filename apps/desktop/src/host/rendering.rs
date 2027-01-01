@@ -1,6 +1,7 @@
 //! Keep one DOM subtree per presented shell window. Only host-authored,
 //! single-root Maud fragments go through the incremental HTML parser.
 use super::{BaseDocument, Client, NodeId, attach, view};
+use crate::{App, windows::Content};
 use folio_renderer::{append, attr, child, patch_children, place};
 fn patch_window(
     dom: &mut BaseDocument,
@@ -24,7 +25,7 @@ fn patch_window(
     }
     if new.title != old.title {
         attr(dom, node, "aria-label", &new.title);
-        if !matches!(new.surface, view::Surface::Tool(_)) {
+        if !matches!(new.content, Content::Tool(_)) {
             let surface = child(dom, node, "folio-surface");
             attr(dom, surface, "aria-label", &new.title);
         }
@@ -35,9 +36,7 @@ fn patch_window(
         dom.mutate().set_inner_html(header, &new.header.0);
         changed = true;
     }
-    if let (view::Surface::Builtin(_, before), view::Surface::Builtin(_, after)) =
-        (&old.surface, &new.surface)
-    {
+    if let (Some(before), Some(after)) = (&old.view, &new.view) {
         changed |= patch_app(dom, node, before, after);
     }
     let root = node;
@@ -174,7 +173,7 @@ impl Client {
                 node
             } else {
                 let node = append(dom, main, &window.html());
-                if let view::Surface::Native(id) = window.surface
+                if let Content::Window(App::Guest(id)) = window.content
                     && let Some(session) = &self.session
                 {
                     session.bind(dom, id);

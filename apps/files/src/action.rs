@@ -1,39 +1,7 @@
+//! Commands from trusted Files templates. Each one formats its own text next
+//! to the decoder.
 use crate::model::{EntryId, View as FileView};
 use anyhow::{Result, bail};
-use folio_app::{AppId, Descriptor, Preset};
-pub const IMAGES: &str = include_str!("../../../examples/images.html");
-pub const LARGEST: &str = include_str!("../../../examples/largest.html");
-pub const SEARCH: &str = include_str!("../../../examples/search.html");
-pub const RENAME: &str = include_str!("../../../examples/rename.html");
-pub const ID: AppId = AppId("files");
-pub static DESCRIPTOR: Descriptor = Descriptor {
-    id: ID,
-    title: "Files",
-    icon: "files",
-    slots: 8,
-    presets: &[
-        Preset {
-            command: "images",
-            label: "Images",
-            source: IMAGES,
-        },
-        Preset {
-            command: "largest",
-            label: "Largest files",
-            source: LARGEST,
-        },
-        Preset {
-            command: "refine",
-            label: "Quick search",
-            source: SEARCH,
-        },
-        Preset {
-            command: "rename",
-            label: "Number photos",
-            source: RENAME,
-        },
-    ],
-};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FilesAction {
     Back,
@@ -47,6 +15,11 @@ pub enum FilesAction {
     Before,
     After,
     Entry(EntryId),
+    Search,
+    Filter,
+    Clear,
+    ToggleName(EntryId),
+    ReviewNames,
 }
 
 impl std::fmt::Display for FilesAction {
@@ -65,6 +38,13 @@ impl std::fmt::Display for FilesAction {
             Self::Before => "before",
             Self::After => "after",
             Self::Entry(id) => return write!(f, "entry:{}:{}", id.snapshot, id.index),
+            Self::Search => "search",
+            Self::Filter => "filter",
+            Self::Clear => "clear",
+            Self::ToggleName(id) => {
+                return write!(f, "toggle-name:{}:{}", id.snapshot, id.index);
+            }
+            Self::ReviewNames => "review-names",
         })
     }
 }
@@ -88,6 +68,14 @@ pub fn decode(args: &[&str]) -> Result<FilesAction> {
             snapshot: s.parse()?,
             index: i.parse()?,
         }),
+        ["search"] => F::Search,
+        ["filter"] => F::Filter,
+        ["clear"] => F::Clear,
+        ["toggle-name", s, i] => F::ToggleName(EntryId {
+            snapshot: s.parse()?,
+            index: i.parse()?,
+        }),
+        ["review-names"] => F::ReviewNames,
         _ => bail!("Unknown Files control"),
     })
 }
@@ -116,6 +104,14 @@ mod tests {
                 snapshot: 3,
                 index: 4,
             }),
+            F::Search,
+            F::Filter,
+            F::Clear,
+            F::ToggleName(EntryId {
+                snapshot: 4,
+                index: 5,
+            }),
+            F::ReviewNames,
         ] {
             let text = action.to_string();
             let args = text.split(':').collect::<Vec<_>>();

@@ -1,5 +1,4 @@
 use super::*;
-use crate::state::RenamePreview;
 use keyboard_types::Modifiers;
 
 impl Client {
@@ -36,11 +35,11 @@ impl Client {
 #[test]
 fn background_update_preserves_selection_and_scroll() {
     let mut c = pair(1600, 620);
-    c.state.browsers.get_mut(&App::files(2)).unwrap().files.view = folio_files::model::View::List;
+    c.state.browser_mut(App::Files(2)).files.view = folio_files::model::View::List;
     c.state
-        .install(App::files(2), crate::state::SEARCH.into())
+        .install(App::Files(2), crate::state::SEARCH.into())
         .unwrap();
-    c.state.windows.activate(Content::Builtin(App::files(2)));
+    c.state.windows.activate(Content::Window(App::Files(2)));
     c.update();
     c.dom.resolve_at_time_origin();
     c.click("#files-2-query");
@@ -55,7 +54,7 @@ fn background_update_preserves_selection_and_scroll() {
     assert!(offset > 0.);
     assert!(!c.update(), "an input event is already reflected in Blitz");
     let other = c.node("#window-files");
-    c.state.browsers.get_mut(&App::FILES).unwrap().files.zoom = 0;
+    c.state.browser_mut(App::FILES).files.zoom = 0;
     assert!(c.update());
     c.dom.resolve_at_time_origin();
     assert_eq!(c.node("#files-2-query"), field);
@@ -67,7 +66,7 @@ fn background_update_preserves_selection_and_scroll() {
     assert!(!c.update());
     c.send(UiEventData::Paste("tal".into()));
     assert_eq!(
-        c.state.layer(App::files(2)).unwrap().draft.as_deref(),
+        c.state.layer(App::Files(2)).unwrap().draft.as_deref(),
         Some("Coastal")
     );
 }
@@ -84,9 +83,9 @@ fn frame_and_widget_nodes_survive_activation_drag_and_maximization() {
     assert_eq!(c.node(".guest.inactive"), frame);
     c.drag(".guest h1", -60., 16.);
     assert_eq!(c.node(".guest.active"), frame);
-    c.click("[data-action='guest-zoom:0-0']");
+    c.click("#window-native-0-0 [data-action=maximize]");
     assert_eq!(c.node("#wayland-0-0"), widget);
-    c.click("[data-action='guest-zoom:0-0']");
+    c.click("#window-native-0-0 [data-action=maximize]");
     assert_eq!(c.node("#wayland-0-0"), widget);
     assert_eq!(c.dom.query_selector_all("folio-window").unwrap().len(), 2);
 }
@@ -125,9 +124,9 @@ fn assistant_panel_edits_leave_app_and_unchanged_form_mounted() {
 #[test]
 fn arriving_thumbnails_keep_list_offset_and_unrelated_rows() {
     let mut state = desktop();
-    state.browsers.get_mut(&App::FILES).unwrap().files.view = folio_files::model::View::List;
+    state.browser_mut(App::FILES).files.view = folio_files::model::View::List;
     let (tx, rx) = std::sync::mpsc::channel();
-    state.browsers.get_mut(&App::FILES).unwrap().previews.start(
+    state.browser_mut(App::FILES).previews.start(
         crate::state::sample(),
         Box::new(move || {
             let _ = tx.send(());
@@ -177,8 +176,8 @@ fn close_and_reopen_in_one_update_does_not_reuse_a_window() {
     assert_eq!(c.dom.get_focussed_node_id(), Some(c.node("#files-query")));
     let other = c.node("#window-files-2");
     let first = c.node("#window-files");
-    c.state.windows.close(Content::Builtin(App::FILES));
-    c.state.windows.activate(Content::Builtin(App::FILES));
+    c.state.windows.close(Content::Window(App::FILES));
+    c.state.windows.activate(Content::Window(App::FILES));
     c.update();
     c.dom.resolve_at_time_origin();
     assert!(c.dom.get_node(first).is_none());
@@ -193,17 +192,17 @@ fn close_and_reopen_in_one_update_does_not_reuse_a_window() {
 fn incremental_panel_and_layout_changes_match_a_fresh_render() {
     let mut c = pair(1440, 800);
     c.state
-        .install(App::files(2), crate::state::SEARCH.into())
+        .install(App::Files(2), crate::state::SEARCH.into())
         .unwrap();
     c.update();
-    c.state.windows.toggle_zoom(Content::Builtin(App::files(2)));
-    c.state.command(App::files(2), "filter", "Fern").unwrap();
+    c.state.windows.toggle_zoom(Content::Window(App::Files(2)));
+    c.state.command(App::Files(2), "filter", "Fern").unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
-    c.state.windows.toggle_zoom(Content::Builtin(App::files(2)));
-    c.state.command(App::files(2), "clear", "").unwrap();
+    c.state.windows.toggle_zoom(Content::Window(App::Files(2)));
+    c.state.command(App::Files(2), "clear", "").unwrap();
     c.state
-        .install(App::files(2), crate::state::IMAGES.into())
+        .install(App::Files(2), crate::state::IMAGES.into())
         .unwrap();
     c.state
         .install(App::FILES, crate::state::LARGEST.into())
@@ -221,7 +220,7 @@ fn incremental_panel_and_layout_changes_match_a_fresh_render() {
 fn two_files_windows_keep_drafts_and_selection_independent() {
     let mut c = client(1800, 820);
     c.click("[data-action=new-files]");
-    let other = App::files(2);
+    let other = App::Files(2);
     assert_eq!(c.state.context, other);
     for app in [App::FILES, other] {
         c.state.install(app, crate::state::SEARCH.into()).unwrap();
@@ -299,8 +298,11 @@ fn rename_preview_retains_editor_then_reviews() {
     assert_eq!(c.dom.get_focussed_node_id(), Some(field));
     c.click(".name-row");
     c.click("[data-action='increase:start']");
-    let b = &c.state.browser(App::FILES).files;
-    let preview = c.state.layer(App::FILES).unwrap().plan_names(b).unwrap();
+    let window = c.state.browser(App::FILES);
+    let preview = window
+        .plan_names(c.state.layer(App::FILES).unwrap())
+        .unwrap();
+    let b = &window.files;
     assert_eq!(preview.changes(), 3);
     let second = &preview.rows()[1];
     assert!(second.to.as_ref().unwrap().ends_with("-002.jpg"));
@@ -311,7 +313,7 @@ fn rename_preview_retains_editor_then_reviews() {
     c.click("[data-action=review-names]");
     assert!(matches!(
         c.state.dialog,
-        Some(crate::state::Dialog::Names(_))
+        Some(crate::state::Dialog::Files(FilesDialog::Names(_)))
     ));
 }
 

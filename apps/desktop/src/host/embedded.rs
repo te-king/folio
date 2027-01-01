@@ -239,7 +239,7 @@ impl Session {
                 .filter(|r| r.width > 0. && r.height > 0.);
             let mut slot = slot.borrow_mut();
             let visible = windows
-                .lookup(crate::windows::Content::Native(key))
+                .lookup(crate::windows::Content::Window(crate::App::Guest(key)))
                 .is_some_and(|id| windows.shell.shown().contains(&id));
             if slot.visible != visible {
                 slot.visible = visible;

@@ -7,27 +7,32 @@ use folio_wayland::WindowId as Surface;
 pub use layout::LayoutSession;
 use std::collections::BTreeMap;
 
+/// An app's own window, or a panel detached from it.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Content {
-    Builtin(App),
+    Window(App),
     Tool(App),
-    Native(Surface),
 }
 use Content::*;
 
 impl Content {
+    pub fn app(self) -> App {
+        match self {
+            Window(app) | Tool(app) => app,
+        }
+    }
     pub fn element(self) -> String {
         match self {
             Tool(app) => format!("tool-{}", app.key()),
-            Builtin(app) => format!("window-{}", app.key()),
-            Native(id) => format!("window-native-{id}"),
+            Window(App::Guest(id)) => format!("window-native-{id}"),
+            Window(app) => format!("window-{}", app.key()),
         }
     }
     pub fn minimum(self) -> Minimum {
         match self {
             Tool(_) => Minimum(280, 220),
-            Builtin(_) => Minimum(540, 280),
-            Native(_) => Minimum(240, 160),
+            Window(App::Guest(_)) => Minimum(240, 160),
+            Window(_) => Minimum(540, 280),
         }
     }
 }
@@ -42,7 +47,7 @@ impl WindowBindings {
     #[cfg(test)]
     pub fn pair() -> Self {
         let mut ws = Self::new();
-        ws.register(Builtin(App::files(2)));
+        ws.register(Window(App::Files(2)));
         ws
     }
 
@@ -53,7 +58,7 @@ impl WindowBindings {
             contents: BTreeMap::new(),
             names: BTreeMap::new(),
         };
-        ws.register(Builtin(App::FILES));
+        ws.register(Window(App::FILES));
         ws
     }
 
@@ -81,10 +86,13 @@ impl WindowBindings {
     }
     /// The app in front, or local tools when the desktop is empty.
     pub fn target(&self) -> App {
-        match self.active() {
-            Some(Builtin(app) | Tool(app)) => app,
-            Some(Native(id)) => App::Guest(id),
-            None => App::Local,
+        self.active().map_or(App::Local, Content::app)
+    }
+    pub fn title(&self, app: App) -> &str {
+        match app {
+            App::Files(_) => "Files",
+            App::Guest(id) => &self.names[&id],
+            App::Local => "Folio",
         }
     }
     pub fn recent(&self) -> impl Iterator<Item = Content> + '_ {
@@ -101,7 +109,7 @@ impl WindowBindings {
 
     pub fn guest(&self) -> Option<Surface> {
         match self.active() {
-            Some(Native(id)) => Some(id),
+            Some(Window(App::Guest(id))) => Some(id),
             _ => None,
         }
     }
@@ -121,7 +129,7 @@ impl WindowBindings {
 
     pub fn open(&mut self, id: Surface, title: String, activate: bool) {
         self.names.insert(id, title);
-        let key = self.register(Native(id));
+        let key = self.register(Window(App::Guest(id)));
         if activate {
             self.shell.activate(key);
         }
@@ -164,12 +172,8 @@ impl WindowBindings {
 
     pub fn closed(&mut self, id: Surface) {
         if self.names.remove(&id).is_some() {
-            self.close(Native(id));
+            self.close(Window(App::Guest(id)));
         }
-    }
-
-    pub fn id(&self, key: &str) -> Option<Surface> {
-        self.names.keys().copied().find(|id| id.to_string() == key)
     }
 }
 
@@ -181,18 +185,25 @@ mod tests {
         let mut w = WindowBindings::new();
         w.launch(["Terminal".into(), "Terminal".into()], true);
         let (a, b) = (Surface::first(0), Surface::first(1));
-        assert_eq!(w.shown(), [Builtin(App::FILES), Native(a), Native(b)]);
-        w.toggle_zoom(Native(a));
-        assert_eq!(w.shown(), [Native(a)]);
-        w.toggle_zoom(Native(a));
+        assert_eq!(
+            w.shown(),
+            [
+                Window(App::FILES),
+                Window(App::Guest(a)),
+                Window(App::Guest(b))
+            ]
+        );
+        w.toggle_zoom(Window(App::Guest(a)));
+        assert_eq!(w.shown(), [Window(App::Guest(a))]);
+        w.toggle_zoom(Window(App::Guest(a)));
         assert_eq!(w.shown().len(), 3);
-        w.hide(Native(a));
+        w.hide(Window(App::Guest(a)));
         assert_eq!(w.guest(), Some(b));
         w.closed(b);
-        assert_eq!(w.active(), Some(Builtin(App::FILES)));
+        assert_eq!(w.active(), Some(Window(App::FILES)));
         w.shell.tile_all();
-        assert_eq!(w.shown(), [Builtin(App::FILES), Native(a)]);
-        assert_eq!(w.id("1-0"), None);
+        assert_eq!(w.shown(), [Window(App::FILES), Window(App::Guest(a))]);
+        assert!(!w.names.contains_key(&b));
     }
     #[test]
     fn closing_the_last_native_window_leaves_an_empty_desktop() {

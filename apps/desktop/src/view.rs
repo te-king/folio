@@ -1,9 +1,8 @@
 //! Standard HTML controls plus a handful of Folio shell elements. All styling
 //! lives in CSS. Only the built-in stylesheet is inserted as raw text.
-use folio_files::ui as files;
-mod panels;
+pub mod panels;
 use crate::{
-    App,
+    App, files,
     state::{Desktop, Dialog, Presentation, actions::Action},
     windows::{Content, HANDLES, Rect},
 };
@@ -25,20 +24,16 @@ pub struct Window {
     pub title: String,
     pub class: &'static str,
     pub header: Markup,
-    pub surface: Surface,
+    pub content: Content,
+    /// What Folio draws inside a window of its own.
+    pub view: Option<AppView>,
     pub panel: Option<panels::PanelView>,
-}
-
-pub enum Surface {
-    Builtin(App, Box<AppView>),
-    Native(folio_wayland::WindowId),
-    Tool(App),
 }
 
 pub struct AppView {
     pub rail: Markup,
     pub query: Option<Markup>,
-    pub section: files::BrowserView,
+    pub section: folio_files::ui::BrowserView,
 }
 
 pub fn page(s: &Desktop) -> String {
@@ -111,92 +106,70 @@ impl Window {
         let active = shell.active() == Some(key);
         let expanded = shell.maximized(key);
         let content = s.windows.content(key);
-        let app = match content {
-            Content::Builtin(a) | Content::Tool(a) => a,
-            Content::Native(id) => App::Guest(id),
-        };
+        let app = content.app();
         let panel = s
             .layer(app)
             .filter(|_| s.panel_target(app) == content)
             .map(|layer| panels::panel(s, app, layer));
-        match content {
-            Content::Tool(app) => {
-                let title = s.layer(app).expect("tool owner").panel.title.clone();
-                let header = html! {
+        let (title, _) = label(s, content);
+        let title = title.to_owned();
+        let (header, view) = match content {
+            Content::Window(App::Files(_)) => (
+                files::view::header(s.browser(app), expanded),
+                Some(files::view::body(s, app)),
+            ),
+            Content::Window(App::Guest(_)) => (
+                html! {h1{(icon(guest_icon(&title))) (title)} (controls(expanded))},
+                None,
+            ),
+            Content::Window(App::Local) => unreachable!("local tools only open as panels"),
+            Content::Tool(app) => (
+                html! {
                     h1{(icon("spark"))(title)}
                     @if app!=App::Local{(tool(Action::Place(Presentation::Popup),"Return to owner","split",false))}
-                    (tool(Action::ToolHide,"Minimize","minimize",false))
-                    (tool(Action::ToolZoom,"Maximize or restore","maximize",expanded))
+                    (tool(Action::Minimize,"Minimize","minimize",false))
+                    (tool(Action::Maximize,"Maximize or restore","maximize",expanded))
                     (tool(Action::Dismiss,"Close panel","close",false))
-                };
-                Self {
-                    frame,
-                    title,
-                    header,
-                    class: if active {
-                        "generated active"
-                    } else {
-                        "generated inactive"
-                    },
-                    surface: Surface::Tool(app),
-                    panel,
-                }
-            }
-            Content::Builtin(app) => {
-                let (desc, handler) = app.registration().expect("registered built-in");
-                let body = (handler.view)(s, app);
-                let title = desc.title;
-                Self {
-                    frame,
-                    title: title.into(),
-                    class: if active { "active" } else { "inactive" },
-                    header: header(desc, &body, expanded),
-                    panel,
-                    surface: Surface::Builtin(app, Box::new(body.into())),
-                }
-            }
-            Content::Native(id) => {
-                let title = &s.windows.names[&id];
-                Self {
-                    frame,
-                    title: title.clone(),
-                    class: if active {
-                        "guest active"
-                    } else {
-                        "guest inactive"
-                    },
-                    header: guest_header(id, title, expanded),
-                    panel,
-                    surface: Surface::Native(id),
-                }
-            }
+                },
+                None,
+            ),
+        };
+        let class = match (content, active) {
+            (Content::Tool(_), true) => "generated active",
+            (Content::Tool(_), false) => "generated inactive",
+            (Content::Window(App::Guest(_)), true) => "guest active",
+            (Content::Window(App::Guest(_)), false) => "guest inactive",
+            (Content::Window(_), true) => "active",
+            (Content::Window(_), false) => "inactive",
+        };
+        Self {
+            frame,
+            title,
+            class,
+            header,
+            content,
+            view,
+            panel,
         }
     }
 
     pub fn element(&self) -> String {
-        match self.surface {
-            Surface::Native(id) => Content::Native(id),
-            Surface::Tool(app) => Content::Tool(app),
-            Surface::Builtin(app, _) => Content::Builtin(app),
-        }
-        .element()
+        self.content.element()
     }
 
     pub fn html(&self) -> Markup {
         let style = frame_style(self.frame.bounds, self.frame.z);
         let title = &self.title;
-        let (app, action) = match self.surface {
-            Surface::Native(id) => (None, Some(Action::GuestFocus(id))),
-            Surface::Builtin(app, _) | Surface::Tool(app) => (Some(app.key()), None),
-        };
+        let tool = matches!(self.content, Content::Tool(_)).then_some("true");
         html! {
-            folio-window id=(self.element()) class=(self.class) style=(style) aria-label=(title) data-action=[action] data-app=[app] data-panel=[matches!(self.surface,Surface::Tool(_)).then_some("true")] {
+            folio-window id=(self.element()) class=(self.class) style=(style) aria-label=(title) data-app=(self.content.app().key()) data-panel=[tool] {
                 header{(self.header)}
                 (handles())
-                @match &self.surface {
-                    Surface::Tool(_)=>{},
-                    Surface::Native(id) => folio-surface id=(format!("wayland-{id}")) tabindex="0" role="application" aria-label=(title){},
-                    Surface::Builtin(_,body) => div.content{
+                @if let Content::Window(App::Guest(id))=self.content {
+                    folio-surface id=(format!("wayland-{id}")) tabindex="0" role="application" aria-label=(title){}
+                }
+                @if let Some(body)=&self.view {
+                    div.content{
                         aside.rail{(body.rail)}
                         folio-surface aria-label=(title){
                             @if let Some(query)=&body.query{(query)}
@@ -213,6 +186,24 @@ impl Window {
     }
 }
 
+/// The name and icon of a window wherever it is listed.
+fn label(s: &Desktop, content: Content) -> (&str, &'static str) {
+    match content {
+        Content::Tool(app) => (
+            s.layer(app)
+                .map_or("Folio panel", |l| l.panel.title.as_str()),
+            "spark",
+        ),
+        Content::Window(app) => {
+            let title = s.windows.title(app);
+            let icon = match app {
+                App::Guest(_) => guest_icon(title),
+                _ => "files",
+            };
+            (title, icon)
+        }
+    }
+}
 fn guest_icon(title: &str) -> &'static str {
     match title
         .split(" · ")
@@ -238,18 +229,14 @@ pub fn switcher(state: &Desktop, windows: &[WindowId], selected: usize) -> Strin
                 div.switch-heading { "Switch windows" span{(selected+1)" / "(windows.len())} }
                 @for (i,&key) in windows.iter().enumerate().skip(start).take(5) {
                     @let window = workspace.content(key);
-                    @let (label,glyph)=match window {
-                        Content::Tool(app)=>(state.layer(app).map_or("Folio panel",|l|l.panel.title.as_str()),"spark"),
-                        Content::Builtin(app)=>{let (d,_)=app.registration().expect("registered built-in");(d.title,d.icon)}
-                        Content::Native(id)=>{let title=workspace.names[&id].as_str();(title,guest_icon(title))}
-                    };
+                    @let (title,glyph)=label(state,window);
                     button.choice.selected[i==selected] role="option" aria-selected=((i==selected).to_string()) data-switch=(i) {
                         (dark(glyph)) span{
-                            (label)
-                            @if let Content::Builtin(app)=window && let Some(n)=app.extra_slot() {" · "(n)}
-                            @if let Content::Native(id)=window
-                                && workspace.names.values().filter(|t|t.as_str()==label).count()>1 {
-                                " · "(workspace.names.range(..=id).filter(|(_,t)|t.as_str()==label).count())
+                            (title)
+                            @if let Content::Window(App::Files(n))=window && n>1 {" · "(n)}
+                            @if let Content::Window(App::Guest(id))=window
+                                && workspace.names.values().filter(|t|t.as_str()==title).count()>1 {
+                                " · "(workspace.names.range(..=id).filter(|(_,t)|t.as_str()==title).count())
                             }
                         }
                         @if workspace.shell.minimized(key){ small{"Minimized"} }
@@ -269,97 +256,43 @@ fn handles() -> Markup {
     }
 }
 
-fn guest_header(id: folio_wayland::WindowId, title: &str, expanded: bool) -> Markup {
+/// The buttons every window has. `close` asks a native program to close.
+pub fn controls(maximized: bool) -> Markup {
     html! {
-        h1{(icon(guest_icon(title))) (title)}
-        (tool(Action::GuestHide(id),"Minimize","minimize",false))
-        (tool(Action::GuestZoom(id),"Maximize or restore","maximize",expanded))
-        (tool(Action::GuestClose(id),"Ask application to close","close",false))
+        (tool(Action::Minimize,"Minimize","minimize",false))
+        (tool(Action::Maximize,"Maximize or restore","maximize",maximized))
+        (tool(Action::Close,"Close","close",false))
     }
 }
 fn dock(s: &Desktop) -> Markup {
-    let active = s.windows.active();
     let area = s.windows.shell.area();
-    let apps = crate::applications::APPS
-        .iter()
-        .map(|(desc, _)| (App::Builtin(folio_app::InstanceId::primary(desc.id)), desc));
     let additional = s
         .windows
         .recent()
-        .filter(|w| !matches!(w, Content::Builtin(App::FILES)))
+        .filter(|w| !matches!(w, Content::Window(App::FILES)))
         .count();
     html! {nav style=(format!("height:{}px;margin-bottom:{}px",area.dock_height,area.dock_bottom)) .multiple[additional>1].crowded[additional>2] aria-label="Dock"{
         button.ask data-action=(Action::Ask) {(mark()) "Ask Folio" (dark("down"))}
         i.divider{}
         div.tasks.with-guest[additional>0]{
-            @for (app,desc) in apps{
-                button.task.selected[active==Some(Content::Builtin(app))] aria-label=(desc.title) data-action=(Action::Show(app)) {(dark(desc.icon))}
-            }
+            (task(s,Content::Window(App::FILES),"Files"))
             button.task aria-label="Tile windows" data-action=(Action::Tile){(dark("split"))}
-            @for &app in s.browsers.keys().filter(|app|app.extra_slot().is_some()) {
-                button.task.selected[active==Some(Content::Builtin(app))] data-action=(Action::Show(app)) aria-label=(app.key()) title=(app.key()){(dark("files"))}
+            @for app in s.files.others() {(task(s,Content::Window(app),&app.key()))}
+            @for content in s.windows.recent().filter(|w|matches!(w,Content::Tool(_))) {
+                (task(s,content,label(s,content).0))
             }
-            @for app in s.windows.recent().filter_map(|w|if let Content::Tool(app)=w{Some(app)}else{None}) {
-                @if let Some(layer)=s.layer(app) {
-                    button.task.selected[active==Some(Content::Tool(app))] data-app=(app.key()) data-action=(Action::ToolShow) aria-label=(layer.panel.title) title=(layer.panel.title){(dark("spark"))}
-                }
-            }
-            @for (&id,title) in &s.windows.names {
-                button.task.selected[s.windows.guest()==Some(id)] data-action=(Action::GuestShow(id)) aria-label=(title) title=(title){(dark(guest_icon(title)))}
-            }
+            @for (&id,title) in &s.windows.names {(task(s,Content::Window(App::Guest(id)),title))}
         }
         i.divider{}
         div.status{time{(s.clock)}}
     }}
 }
-
-pub struct Body {
-    pub toolbar: Markup,
-    pub search: Option<String>,
-    pub rail: Markup,
-    pub section: files::BrowserView,
-}
-pub fn files(s: &Desktop, app: App) -> Body {
-    let c = s.browser(app);
-    let highlight = s
-        .layer(app)
-        .and_then(|l| l.panel.highlight)
-        .map(crate::state::file_feed);
-    Body {
-        toolbar: files::toolbar(&c.files, Action::NewFiles),
-        search: Some(c.files.query().to_owned()),
-        rail: files::rail(&c.files),
-        section: files::view(files::Page {
-            files: &c.files,
-            previews: &c.previews,
-            ids: c.visible_ids(),
-            page: c.page,
-            page_size: c.page_size(),
-            busy: c.reads.busy(),
-            highlight,
-        }),
-    }
-}
-fn header(desc: &folio_app::Descriptor, body: &Body, maximized: bool) -> Markup {
+/// Detached panels need `data-panel` so the command reaches them, not their owner.
+fn task(s: &Desktop, content: Content, title: &str) -> Markup {
+    let app = content.app();
+    let tool = matches!(content, Content::Tool(_));
+    let (_, glyph) = label(s, content);
     html! {
-    h1{(icon(desc.icon))(desc.title)}
-    (body.toolbar)
-    @if let Some(query)=&body.search{(tool(Action::Search,"Search","search",!query.is_empty()))}
-    div.controls{
-    (tool(Action::Minimize,"Minimize","minimize",false))
-    (tool(Action::Maximize,"Maximize or restore","maximize",maximized))
-    (tool(Action::Close,"Close","close",false))
-    }
-    }
-}
-impl From<Body> for AppView {
-    fn from(body: Body) -> Self {
-        AppView {
-            rail: body.rail,
-            section: body.section,
-            query: body.search.filter(|q| !q.is_empty()).map(
-                |query| html! {button.query data-action=(Action::Clear){"Search · "(query)" ×"}},
-            ),
-        }
+        button.task.selected[s.windows.active()==Some(content)] data-app=[tool.then(||app.key())] data-panel=[tool.then_some("true")] data-action=(Action::Show(app)) aria-label=(title) title=(title){(dark(glyph))}
     }
 }
