@@ -124,7 +124,7 @@ mod tests {
     fn target() -> Snapshot {
         serde_json::from_str(
             r#"{"title":"Page","context":"Print","revision":"v1",
-            "controls":[{"name":"copies","label":"Copies","min":1,"max":9,"step":2,"value":3}]}"#,
+            "properties":[{"type":"integer","name":"copies","label":"Copies","min":1,"max":9,"step":2,"value":3}]}"#,
         )
         .unwrap()
     }

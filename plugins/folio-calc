@@ -62,8 +62,8 @@ class Calc:
                     return Reading(identity, "Calc selection", context,
                                    facts=["Select unprotected, whole-number or currency inputs.",
                                           "Formulas, dates, merged cells and text are left untouched."])
-                controls.append(dict(name=ref.lower(), label=ref, min=-1000000,
-                                     max=1000000, step=1, value=int(value)))
+                controls.append(dict(type="integer", name=ref.lower(), label=ref,
+                                     min=-1000000, max=1000000, step=1, value=int(value)))
         identity += (tuple(format_keys),)
         if (self.demo and context == "Launch.B2:B3"
                 and sheet.getCellRangeByName("B4").Formula == "=B2*B3"
@@ -91,7 +91,7 @@ class Calc:
             sheet, selected, width, height = self.selection()
             if self.describe(sheet, selected, width, height) != reading:
                 raise Rejected("Selection changed. Refresh and review again.")
-            data = [float(values[c["name"]]) for c in reading.controls]
+            data = [float(values[c["name"]]) for c in reading.properties]
             selected.setDataArray(tuple(tuple(data[y*width:(y+1)*width]) for y in range(height)))
         finally:
             self.doc.unlockControllers()

@@ -17,7 +17,7 @@ Run `cargo test --locked -p folio-shell` for window policy tests without a displ
 
 Run `cargo test --locked -p folio-desktop --lib tests::rendering` for incremental rendering. These tests exercise real Blitz nodes, selection, scrolling, thumbnail updates and Vello CPU output. When changing a template, check both node identity for the parts that should survive and pixel equivalence with a fresh render.
 
-Run `cargo test --locked -p folio-desktop --lib windows::layout` for the persistence tests. Keep `examples/side-by-side.json` as the version 1 fixture. Use temporary profiles for writable tests. The native integration suite includes two labeled terminals that restart in reverse launch order.
+Run `cargo test --locked -p folio-desktop --lib windows::layout` for the persistence tests. `examples/side-by-side.json` is the shared fixture. Use temporary profiles for writable tests. The native integration suite includes two labeled terminals that restart in reverse launch order.
 
 For the real client tests, install `weston`, `libxkbcommon-dev` and `xkb-data` on Ubuntu. With a private writable `XDG_RUNTIME_DIR`, run the following without starting an outer compositor.
 

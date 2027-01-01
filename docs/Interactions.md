@@ -70,19 +70,19 @@ Use `serve_glib(GLib, Session(provider))` on a GTK main loop or `serve(provider)
 
 Use one UTF-8 JSON object per line, up to 32 KiB including the newline. Flush after each reply. There is one outstanding request per connection. Echo `version` and the unsigned request `id`. Unknown fields, invalid replies, an unexpected message or an eight-second timeout close the channel. Keep errors recoverable with `{"op":"error","message":"Choose a range and refresh."}` as the reply body.
 
-This example uses the original integer controls. Each adjacent pair below is one host request followed by the provider's reply. Identifiers are abbreviated for readability.
+Each adjacent pair below is one host request followed by the provider's reply. Identifiers are abbreviated for readability.
 
 ```jsonl
 {"version":1,"id":1,"body":{"op":"inspect","pid":4250}}
-{"version":1,"id":1,"body":{"op":"snapshot","revision":"r1","title":"Booklet","context":"A5","controls":[{"name":"copies","label":"Copies","min":1,"max":100,"step":1,"value":12}],"facts":["8 sheets per copy"],"metrics":[{"label":"Sheets needed","expression":"copies * 8"}],"reversible":true}}
+{"version":1,"id":1,"body":{"op":"snapshot","revision":"r1","title":"Booklet","context":"A5","properties":[{"type":"integer","name":"copies","label":"Copies","min":1,"max":100,"step":1,"value":12}],"facts":["8 sheets per copy"],"metrics":[{"label":"Sheets needed","expression":"copies * 8"}],"reversible":true}}
 {"version":1,"id":2,"body":{"op":"prepare","revision":"r1","values":{"copies":13}}}
 {"version":1,"id":2,"body":{"op":"prepared","revision":"r1","token":"t1","note":"104 sheets. No print job will be sent."}}
 {"version":1,"id":3,"body":{"op":"apply","revision":"r1","token":"t1"}}
-{"version":1,"id":3,"body":{"op":"snapshot","revision":"r2","title":"Booklet","context":"A5","controls":[{"name":"copies","label":"Copies","min":1,"max":100,"step":1,"value":13}],"facts":["8 sheets per copy"],"metrics":[{"label":"Sheets needed","expression":"copies * 8"}],"reversible":true}}
+{"version":1,"id":3,"body":{"op":"snapshot","revision":"r2","title":"Booklet","context":"A5","properties":[{"type":"integer","name":"copies","label":"Copies","min":1,"max":100,"step":1,"value":13}],"facts":["8 sheets per copy"],"metrics":[{"label":"Sheets needed","expression":"copies * 8"}],"reversible":true}}
 ```
 
-* A snapshot needs `title` (48 characters), `context` (128) and an opaque `revision` (128). Text is nonempty, with no control or bidirectional override characters. A read-only snapshot may omit controls.
-* Supply up to eight controls. Unique names match `[a-z][a-z0-9_]{0,23}` and exclude `query`, `title` and `prefix`. Labels are at most 40 characters. Use integers from −1,000,000 to 1,000,000. Require `min < max` and positive `step`. Both current and maximum values must be reachable from `min` in whole steps.
+* A snapshot needs `title` (48 characters), `context` (128) and an opaque `revision` (128). Text is nonempty, with no control or bidirectional override characters. A read-only snapshot may omit `properties`.
+* Supply up to eight properties, each with a [`type`](#properties). Unique names match `[a-z][a-z0-9_]{0,23}` and exclude `query`, `title` and `prefix`. Labels are at most 40 characters. Integer properties range from −1,000,000 to 1,000,000. Require `min < max` and positive `step`. Both current and maximum values must be reachable from `min` in whole steps.
 * Optional `facts` holds up to eight strings of 120 characters. Optional `metrics` holds up to four labelled calculations with 96-character ASCII expressions in the [local arithmetic language](HTML.md). Metric labels have the same limit as control labels. Folio evaluates them only for the default panel. No provider markup runs.
 * Recheck identity, revision, current values and restrictions during both preparation and application. `prepare` contains every writable input, including unchanged values. Issue a fresh opaque token of up to 128 characters, bound to those exact values and revision, with a note of up to 240 characters. Error messages have the same limit. Consume the token once and invalidate it on any intervening request. Cancellation in Folio drops the review and sends no apply request.
 * After a successful write, return a fresh revision, the same target and control definitions, and the actual resulting values. Folio compares the result with the proposal. It never retries an uncertain write automatically. When `reversible` is true on both snapshots, undo uses a new prepare, confirmation and apply with the previous values.
@@ -139,9 +139,7 @@ The first three messages of a proof request look like this.
 
 A receipt confirms what the trusted provider reports. Folio cannot independently verify arbitrary side effects. Named actions have no automatic undo or retry. Offer an explicit compensating action when needed. A lost connection during a write requires checking the app.
 
-### Compatibility and limits
-
-Wire version 1 keeps the original integer-only `controls` array as an alias for `properties`. Existing providers can keep sending that shape, and receive the original `inspect`, `prepare` and `apply` requests. Use one array or the other. A provider opts into the new action operations by advertising `actions`. There is no automatic upgrade of an old host.
+### Limits
 
 Names are unique across all grants and match `[a-z][a-z0-9_]{0,23}`, excluding `query`, `title` and `prefix`. Display labels are unique and at most 40 characters. Each snapshot allows up to eight properties, four collections, four actions and four metrics, with at most 16 total. The 32 KiB limit applies to the complete envelope. Page or filter larger datasets inside the app.
 

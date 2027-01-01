@@ -1,5 +1,5 @@
 //! Only this adapter knows about JSON versions, paths and atomic replacement.
-use super::{Entry, Key, Layout, Snapshot};
+use super::{Key, Layout, Snapshot};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -17,15 +17,6 @@ struct Header {
     version: u32,
 }
 
-#[derive(Deserialize)]
-struct Legacy {
-    expanded: bool,
-    #[serde(default)]
-    solo: bool,
-    floating_from: Option<usize>,
-    windows: Vec<Entry>,
-}
-
 #[derive(Serialize)]
 struct Document<'a> {
     version: u32,
@@ -35,37 +26,8 @@ struct Document<'a> {
 
 fn decode(bytes: &[u8]) -> Result<Snapshot> {
     let version = serde_json::from_slice::<Header>(bytes)?.version;
-    let mut snapshot: Snapshot = match version {
-        VERSION => serde_json::from_slice(bytes)?,
-        1 => {
-            let mut old: Legacy = serde_json::from_slice(bytes)?;
-            let floating = old.floating_from.is_some();
-            ensure!(
-                old.windows
-                    .iter()
-                    .all(|w| w.placement.is_some() == floating),
-                "Incomplete floating layout"
-            );
-            if old.expanded
-                && let Some(first) = old.windows.first_mut()
-            {
-                first.maximized = true;
-            }
-            let layout = if floating {
-                Layout::Floating
-            } else if old.solo {
-                Layout::Solo
-            } else {
-                Layout::Tiled
-            };
-            Snapshot {
-                layout,
-                windows: old.windows,
-                closed: vec![],
-            }
-        }
-        _ => anyhow::bail!("Unsupported layout version {version}"),
-    };
+    ensure!(version == VERSION, "Unsupported layout version {version}");
+    let mut snapshot: Snapshot = serde_json::from_slice(bytes)?;
     let mut keys = HashSet::new();
     let mut slots = HashSet::new();
     for key in &snapshot.closed {
@@ -93,7 +55,7 @@ fn decode(bytes: &[u8]) -> Result<Snapshot> {
             ensure!(p.free.width > 0 && p.free.height > 0, "Invalid window size");
         }
     }
-    // Old profiles may contain gaps. The order, never the numeric magnitude,
+    // Profiles may contain gaps. The order, never the numeric magnitude,
     // determines where a later window should go.
     let mut visible: Vec<_> = snapshot
         .windows

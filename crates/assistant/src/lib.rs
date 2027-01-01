@@ -17,13 +17,7 @@ pub trait Provider: Send + 'static {
 pub struct Ollama;
 impl Provider for Ollama {
     fn generate(&mut self, r: Request) -> Result<String> {
-        Ok(folio_ollama::generate(
-            &r.model,
-            &r.prompt,
-            &r.guide.system,
-            r.guide.format.as_ref(),
-        )?
-        .response)
+        Ok(folio_ollama::generate(&r.model, &r.prompt, &r.guide.system)?.response)
     }
 }
 
@@ -133,7 +127,6 @@ mod tests {
             prompt: s.into(),
             guide: Instructions {
                 system: String::new(),
-                format: None,
             },
         };
         let timeout = Duration::from_secs(2);

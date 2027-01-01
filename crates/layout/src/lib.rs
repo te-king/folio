@@ -1,4 +1,4 @@
-//! Durable workspace format, migration and atomic background writes.
+//! Durable workspace format and atomic background writes.
 mod storage;
 mod writer;
 use folio_shell::Placement;

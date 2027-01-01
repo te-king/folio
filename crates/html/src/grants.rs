@@ -66,10 +66,7 @@ impl Instructions {
             system.push_str(&format!("{} ({hint})\n", grant.markup()));
         }
         system.push_str(r#"Use earlier integer fields in <output data-calc="NAME * 2">Double</output> or <p data-if="NAME > 50">Large</p>. Integer + - * / and comparisons only. No scripts, links, styles or Markdown. Return <aside hidden></aside> to dismiss or REFUSE for unsupported requests."#);
-        Self {
-            system,
-            format: None,
-        }
+        Self { system }
     }
 }
 
