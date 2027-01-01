@@ -1,7 +1,6 @@
 {
-  "version": 1,
-  "expanded": false,
-  "floating_from": 2,
+  "version": 2,
+  "layout": "floating",
   "windows": [
     {
       "window": "files",

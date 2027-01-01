@@ -20,7 +20,7 @@ pub struct Snapshot {
     pub title: String,
     pub context: String,
     pub revision: String,
-    #[serde(default, alias = "controls", deserialize_with = "properties")]
+    #[serde(default)]
     pub properties: Vec<Property>,
     #[serde(default)]
     pub collections: Vec<Collection>,
@@ -70,52 +70,6 @@ pub enum Kind {
         options: Vec<Item>,
         value: String,
     },
-}
-
-// Normalize the original integer-only format at the wire boundary.
-fn properties<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Vec<Property>, D::Error> {
-    #[derive(Deserialize)]
-    #[serde(untagged)]
-    enum Wire {
-        Typed(Property),
-        Legacy(Legacy),
-    }
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Legacy {
-        name: String,
-        label: String,
-        min: i64,
-        max: i64,
-        step: i64,
-        value: i64,
-    }
-    Ok(Vec::<Wire>::deserialize(deserializer)?
-        .into_iter()
-        .map(|p| match p {
-            Wire::Typed(p) => p,
-            Wire::Legacy(Legacy {
-                name,
-                label,
-                min,
-                max,
-                step,
-                value,
-            }) => Property {
-                name,
-                label,
-                readonly: false,
-                kind: Kind::Integer {
-                    min,
-                    max,
-                    step,
-                    value,
-                },
-            },
-        })
-        .collect())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -26,22 +26,11 @@ pub struct Generation {
     pub stats: Stats,
 }
 
-pub fn generate(
-    model: &str,
-    prompt: &str,
-    system: &str,
-    format: Option<&serde_json::Value>,
-) -> Result<Generation> {
-    request_at(11434, model, prompt, system, format)
+pub fn generate(model: &str, prompt: &str, system: &str) -> Result<Generation> {
+    request_at(11434, model, prompt, system)
 }
 
-fn request_at(
-    port: u16,
-    model: &str,
-    prompt: &str,
-    system: &str,
-    format: Option<&serde_json::Value>,
-) -> Result<Generation> {
+fn request_at(port: u16, model: &str, prompt: &str, system: &str) -> Result<Generation> {
     ensure!(
         !model.trim().is_empty() && !model.to_ascii_lowercase().contains("cloud"),
         "Use an installed local Ollama model"
@@ -52,14 +41,11 @@ fn request_at(
         .timeout_global(Some(Duration::from_secs(90)))
         .build()
         .into();
-    let mut payload = json!({
+    let payload = json!({
         "model":model,"stream":false,"system":system,
         "prompt":prompt,
         "options":{"temperature":0,"num_predict":1024}
     });
-    if let Some(schema) = format {
-        payload["format"] = schema.clone();
-    }
     let mut reply = agent
         .post(format!("http://127.0.0.1:{port}/api/generate"))
         .send_json(payload)
@@ -82,64 +68,59 @@ mod tests {
             io::{BufRead, Read, Write},
             net::TcpListener,
         };
-        for format in [None, Some(json!({"type":"object"}))] {
-            let expected = format.clone();
-            let listener = TcpListener::bind("127.0.0.1:0")?;
-            let port = listener.local_addr()?.port();
-            let worker = std::thread::spawn(move || {
-                let (mut client, _) = listener.accept().unwrap();
-                let mut r = std::io::BufReader::new(&client);
-                let mut size = 0;
-                let mut line = String::new();
+        let listener = TcpListener::bind("127.0.0.1:0")?;
+        let port = listener.local_addr()?.port();
+        let worker = std::thread::spawn(move || {
+            let (mut client, _) = listener.accept().unwrap();
+            let mut r = std::io::BufReader::new(&client);
+            let mut size = 0;
+            let mut line = String::new();
+            r.read_line(&mut line).unwrap();
+            assert!(line.starts_with("POST /api/generate "));
+            loop {
+                line.clear();
                 r.read_line(&mut line).unwrap();
-                assert!(line.starts_with("POST /api/generate "));
-                loop {
-                    line.clear();
-                    r.read_line(&mut line).unwrap();
-                    if line.trim().is_empty() {
-                        break;
-                    }
-                    if let Some(s) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        size = s.trim().parse().unwrap()
-                    }
+                if line.trim().is_empty() {
+                    break;
                 }
-                let mut bytes = vec![0; size];
-                r.read_exact(&mut bytes).unwrap();
-                let payload: Value = serde_json::from_slice(&bytes).unwrap();
-                assert!(
-                    payload["prompt"]
-                        .as_str()
-                        .unwrap()
-                        .contains("My next two events")
-                );
-                assert_eq!(payload["stream"], false);
-                assert_eq!(payload["options"]["temperature"], 0);
-                assert_eq!(payload["options"]["num_predict"], 1024);
-                assert_eq!(
-                    payload["prompt"],
-                    "Current panel definition: none\nRequest: My next two events"
-                );
-                let system = payload["system"].as_str().unwrap();
-                assert_eq!(system, "HTML test");
-                assert_eq!(payload.get("format"), expected.as_ref());
-                let body =
-                    json!({"response":RESPONSE,"done":true,"eval_count":11, "total_duration":42})
-                        .to_string();
-                write!(client,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
-            });
-            let patch = request_at(
-                port,
-                "test",
-                "Current panel definition: none\nRequest: My next two events",
-                "HTML test",
-                format.as_ref(),
-            )?;
-            worker.join().unwrap();
-            assert_eq!(patch.response, RESPONSE);
-            assert_eq!(patch.stats.eval_count, Some(11));
-            assert_eq!(patch.stats.total_duration, Some(42));
-            assert_eq!(patch.stats.prompt_eval_count, None);
-        }
+                if let Some(s) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    size = s.trim().parse().unwrap()
+                }
+            }
+            let mut bytes = vec![0; size];
+            r.read_exact(&mut bytes).unwrap();
+            let payload: Value = serde_json::from_slice(&bytes).unwrap();
+            assert!(
+                payload["prompt"]
+                    .as_str()
+                    .unwrap()
+                    .contains("My next two events")
+            );
+            assert_eq!(payload["stream"], false);
+            assert_eq!(payload["options"]["temperature"], 0);
+            assert_eq!(payload["options"]["num_predict"], 1024);
+            assert_eq!(
+                payload["prompt"],
+                "Current panel definition: none\nRequest: My next two events"
+            );
+            let system = payload["system"].as_str().unwrap();
+            assert_eq!(system, "HTML test");
+            let body =
+                json!({"response":RESPONSE,"done":true,"eval_count":11, "total_duration":42})
+                    .to_string();
+            write!(client,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+        });
+        let patch = request_at(
+            port,
+            "test",
+            "Current panel definition: none\nRequest: My next two events",
+            "HTML test",
+        )?;
+        worker.join().unwrap();
+        assert_eq!(patch.response, RESPONSE);
+        assert_eq!(patch.stats.eval_count, Some(11));
+        assert_eq!(patch.stats.total_duration, Some(42));
+        assert_eq!(patch.stats.prompt_eval_count, None);
         Ok(())
     }
 }

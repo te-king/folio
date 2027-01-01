@@ -124,12 +124,12 @@ fn builtins_opened_from_the_dock_and_tile_reset_round_trip() -> Result<()> {
 }
 
 #[test]
-fn legacy_zoom_and_inactive_maximize_round_trip() -> Result<()> {
+fn inactive_maximize_round_trip() -> Result<()> {
     let dir = tempfile::tempdir()?;
-    let path = dir.path().join("legacy.json");
+    let path = dir.path().join("maximized.json");
     fs::write(
         &path,
-        r#"{"version":1,"expanded":true,"windows":[{"window":"calendar","slot":0},{"window":"files","slot":1}]}"#,
+        r#"{"version":2,"layout":"tiled","windows":[{"window":"calendar","slot":0,"maximized":true},{"window":"files","slot":1}]}"#,
     )?;
     let mut store = profile(path.clone(), &[], true, false)?;
     let area = Area::new(1600, 880);
@@ -157,14 +157,15 @@ fn invalid_files_are_never_overwritten_and_exports_are_read_only() -> Result<()>
     let path = dir.path().join("state.json");
     for text in [
         "broken",
-        r#"{"version":100,"windows":[],"expanded":false}"#,
-        r#"{"version":1,"expanded":false,"windows":[{"window":"files"},{"window":"files"}]}"#,
+        r#"{"version":1,"windows":[],"layout":"tiled"}"#,
+        r#"{"version":100,"windows":[],"layout":"tiled"}"#,
+        r#"{"version":2,"layout":"tiled","windows":[{"window":"files"},{"window":"files"}]}"#,
     ] {
         fs::write(&path, text)?;
         assert!(profile(path.clone(), &[], true, false).is_err());
         assert_eq!(fs::read_to_string(&path)?, text);
     }
-    let empty = r#"{"version":1,"windows":[],"expanded":false}"#;
+    let empty = r#"{"version":2,"windows":[],"layout":"tiled"}"#;
     fs::write(&path, empty)?;
     let mut file = profile(path.clone(), &[], false, false)?;
     file.commit(&WindowBindings::new(Mode::Calendar, App::CALENDAR));
@@ -413,7 +414,7 @@ fn slow_writer_coalesces_and_drains_the_final_commit_on_shutdown() -> Result<()>
 }
 
 #[test]
-fn version_one_fixture_is_read_only_until_a_committed_change() -> Result<()> {
+fn example_profile_is_read_only_until_a_committed_change() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("side-by-side.json");
     let original = include_bytes!("../../../../../examples/side-by-side.json");

@@ -7,4 +7,3 @@ rust-version.workspace = true
 [dependencies]
 anyhow.workspace = true
 html5ever.workspace = true
-serde_json.workspace = true

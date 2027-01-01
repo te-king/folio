@@ -82,7 +82,6 @@ fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
                         model,
                         &folio_html::prompt(turn.prompt, current.as_deref()),
                         &instructions.system,
-                        instructions.format.as_ref(),
                     );
                     row.elapsed_ms = Some(start.elapsed().as_millis() as u64);
                     match result {

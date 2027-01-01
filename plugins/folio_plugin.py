@@ -18,7 +18,7 @@ class Rejected(Exception):
 
 
 def valid_property(spec, value):
-    kind = spec.get("type", "integer")
+    kind = spec.get("type")
     if kind == "integer":
         return (type(value) is int and spec["min"] <= value <= spec["max"]
                 and spec["step"] > 0 and (value - spec["min"]) % spec["step"] == 0)
@@ -47,11 +47,10 @@ class Reading:
     identity: object
     title: str
     context: str
-    controls: list[dict] = field(default_factory=list)
+    properties: list[dict] = field(default_factory=list)
     facts: list[str] = field(default_factory=list)
     reversible: bool = False
     metrics: list[dict] = field(default_factory=list)
-    properties: list[dict] = field(default_factory=list)
     collections: list[dict] = field(default_factory=list)
     actions: list[dict] = field(default_factory=list)
 
@@ -60,13 +59,8 @@ class Reading:
         # while retaining native handles in identity by reference.
         return replace(self, **{k: deepcopy(v) for k, v in vars(self).items() if k != "identity"})
 
-    def fields(self):
-        if self.properties and self.controls:
-            raise Rejected("Use either properties or legacy controls.")
-        return self.properties or self.controls
-
     def values(self):
-        values = {p["name"]: p["value"] for p in self.fields() if not p.get("readonly")}
+        values = {p["name"]: p["value"] for p in self.properties if not p.get("readonly")}
         values.update({c["name"]: c["selection"]["selected"] for c in self.collections
                        if c.get("selection") is not None})
         return values
@@ -81,7 +75,7 @@ class Reading:
             required = set(spec["inputs"])
         if type(values) is not dict or values.keys() != required:
             raise Rejected("Unexpected or missing inputs.")
-        for p in self.fields():
+        for p in self.properties:
             if p["name"] in required and not valid_property(p, values[p["name"]]):
                 raise Rejected("Invalid property value.")
         for c in self.collections:
@@ -110,15 +104,11 @@ class Session:
         self.current = reading.frozen()
         self.revision = secrets.token_hex(16)
         self.prepared = None
-        snapshot = dict(op="snapshot", revision=self.revision, title=reading.title,
-                        context=reading.context, facts=reading.facts,
-                        reversible=reading.reversible, metrics=reading.metrics)
-        if reading.properties or reading.collections or reading.actions:
-            snapshot.update(properties=reading.fields(), collections=reading.collections,
-                            actions=reading.actions)
-        else:
-            snapshot["controls"] = reading.controls
-        return snapshot
+        return dict(op="snapshot", revision=self.revision, title=reading.title,
+                    context=reading.context, properties=reading.properties,
+                    collections=reading.collections, actions=reading.actions,
+                    facts=reading.facts, reversible=reading.reversible,
+                    metrics=reading.metrics)
 
     def check(self, revision):
         if (self.current is None or revision != self.revision

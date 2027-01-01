@@ -9,11 +9,11 @@ rust-version.workspace = true
 folio-notes = { path = "../notes" }
 folio-interaction = { path = "../../crates/interaction" }
 folio-shell = { path = "../../crates/shell" }
-blitz-dom = { version = "=0.3.0-beta.8", default-features = false, features = ["system-fonts", "svg", "accessibility", "custom-widget"] }
-blitz-html = "=0.3.0-beta.8"
-blitz-traits = { version = "=0.3.0-beta.8", features = ["data-uri"] }
-blitz-shell = { version = "=0.3.0-beta.8", default-features = false, features = ["winit", "accessibility", "custom-widget"] }
-anyrender = "0.16.0"
+blitz-dom.workspace = true
+blitz-html.workspace = true
+blitz-traits.workspace = true
+blitz-shell.workspace = true
+anyrender.workspace = true
 anyrender_vello = "0.17.0"
 image = { version = "0.25.9", default-features = false, features = ["png", "jpeg"] }
 clap.workspace = true
@@ -26,8 +26,8 @@ folio-files = { path = "../files", features = ["ui"] }
 winit = "=0.31.0-beta.5"
 # Load the system font library at runtime on Linux.
 fontique = { version = "0.14", features = ["fontconfig-dlopen"] }
-kurbo = "0.13"
-peniko = "0.6"
+kurbo.workspace = true
+peniko.workspace = true
 futures-util = "0.3"
 keyboard-types = "0.8"
 folio-wayland = { path = "../../crates/wayland" }
@@ -44,4 +44,4 @@ folio-renderer = { path = "../../crates/renderer" }
 
 [dev-dependencies]
 serde_json.workspace = true
-tempfile = "3"
+tempfile.workspace = true

@@ -67,7 +67,7 @@ def control(node, number):
     label = " ".join((node.get_name() or "").split())
     if not label or len(label) > 40:
         return None
-    return dict(name=f"value{number}", label=label, min=low, max=high, step=step, value=value)
+    return dict(type="integer", name=f"value{number}", label=label, min=low, max=high, step=step, value=value)
 
 
 class AccessibleControls:
@@ -109,7 +109,7 @@ class AccessibleControls:
                        "Accessibility · AT-SPI", controls, facts, reversible=bool(controls))
 
     def change(self, reading, values):
-        changed = [(i, c) for i, c in enumerate(reading.controls)
+        changed = [(i, c) for i, c in enumerate(reading.properties)
                    if c["value"] != values[c["name"]]]
         if len(changed) != 1:
             raise Rejected("Change one accessible control at a time.")

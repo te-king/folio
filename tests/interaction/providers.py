@@ -56,7 +56,7 @@ class Settings:
 
     def read(self, pid):
         return Reading(self.identity, "Settings", "Zoom", [
-            dict(name="zoom", label="Zoom", min=1, max=9, step=2, value=self.current)
+            dict(type="integer", name="zoom", label="Zoom", min=1, max=9, step=2, value=self.current)
         ])
 
     def preview(self, reading, values):
@@ -234,12 +234,12 @@ class Calc(unittest.TestCase):
             self.assertEqual(cells("B4").Value, 19500)
             for region in ("B4", "A2:B2", "B3:B4", "D1"):
                 select(region)
-                self.assertEqual(inspect()["controls"], [])
+                self.assertEqual(inspect()["properties"], [])
             select("A1:D3")
             self.assertRaises(Rejected, inspect)
             select("B3")
             cells("B3").Value = 3.5
-            self.assertEqual(inspect()["controls"], [])
+            self.assertEqual(inspect()["properties"], [])
             cells("B3").Value = 55
             date = cells("B3")
             original = date.NumberFormat
@@ -247,10 +247,10 @@ class Calc(unittest.TestCase):
             date.NumberFormat = calc.doc.getNumberFormats().getStandardFormat(
                 uno.getConstantByName("com.sun.star.util.NumberFormat.DATE"),
                 uno.createUnoStruct("com.sun.star.lang.Locale"))
-            self.assertEqual(inspect()["controls"], [])
+            self.assertEqual(inspect()["properties"], [])
             date.NumberFormat = original
             sheet.protect("test")
-            self.assertEqual(inspect()["controls"], [])
+            self.assertEqual(inspect()["properties"], [])
             self.assertFalse(calc.doc.hasLocation())
 
 

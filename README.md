@@ -90,7 +90,7 @@ Live sessions automatically save window placement under `$XDG_STATE_HOME/folio` 
 
 Folio remembers sizes, snap regions, stacking, focus, minimization and maximization. A built-in you close stays closed on the next default launch. Use its dock icon or `--app` to reopen it. To restore native windows, launch their programs again with `--embed`. Layout files never start programs.
 
-Native windows that open later keep their saved places across restarts. Switching to another window while waiting keeps your newer focus choice. **Tile windows** and a fresh `--cascade` clear pending placements. Version 1 files still load. The first changed layout saves in version 2, which older builds cannot read.
+Native windows that open later keep their saved places across restarts. Switching to another window while waiting keeps your newer focus choice. **Tile windows** and a fresh `--cascade` clear pending placements.
 
 By default, launches of the same executable use their order on the command line. Folio skips ambiguous matches if the number of unnamed instances changes. To reorder two instances reliably, give each a short, unique `--client-id`. Put all labels before the first `--embed` in the same order as the commands. Reuse the labels with their respective programs. Labels are stored in the layout, so keep them free of private information. Multiple windows created by one client still use creation order.
 

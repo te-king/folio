@@ -280,7 +280,7 @@ mod tests {
 
     fn snapshot() -> Result<Reply> {
         Ok(serde_json::from_str(
-            r#"{"op":"snapshot","title":"Private","context":"Secret <img>","revision":"secret_id","controls":[{"name":"a1","label":"Cell A1","value":12345,"min":0,"max":99999,"step":1}]}"#,
+            r#"{"op":"snapshot","title":"Private","context":"Secret <img>","revision":"secret_id","properties":[{"type":"integer","name":"a1","label":"Cell A1","value":12345,"min":0,"max":99999,"step":1}]}"#,
         )?)
     }
 

@@ -1249,7 +1249,6 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "html5ever",
- "serde_json",
 ]
 
 [[package]]

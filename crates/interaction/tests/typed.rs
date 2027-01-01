@@ -105,6 +105,12 @@ fn bad_schemas_do_not_become_grants() {
     data["properties"][1]["script"] = json!("x");
     assert!(serde_json::from_value::<Snapshot>(data).is_err());
     let mut data = fixture();
+    data["properties"][3]
+        .as_object_mut()
+        .unwrap()
+        .remove("type");
+    assert!(serde_json::from_value::<Snapshot>(data).is_err());
+    let mut data = fixture();
     data["controls"] = json!([]);
     assert!(serde_json::from_value::<Snapshot>(data).is_err());
     let mut s = snapshot();

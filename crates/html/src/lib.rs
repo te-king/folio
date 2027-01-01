@@ -110,7 +110,6 @@ impl Panel {
 }
 pub struct Instructions {
     pub system: String,
-    pub format: Option<serde_json::Value>,
 }
 pub fn prompt(request: &str, current: Option<&str>) -> String {
     let current = current.unwrap_or("none");
@@ -125,7 +124,7 @@ impl Capabilities {
             .collect::<Vec<_>>()
             .join(", ");
         let Some(&(example, _)) = self.feeds().first() else {
-            return Instructions{system:r#"Return a single <aside aria-label="Forecast"> with up to 16 children, or <aside hidden></aside> to dismiss. Local calculator only. No access to app data, files, actions, scripts or styles. REFUSE unsupported requests. Use a short <p>Note</p>, numbers such as <label>Seats<input type="number" name="seats" min="1" max="100" step="1" value="10"></label>, <output data-calc="seats * 50">Cost</output> and <p data-if="seats > 50">Large group</p>. Use earlier numbers and integer arithmetic + - * / and comparisons only. Keep existing controls on edits unless asked to remove them."#.into(),format:None};
+            return Instructions{system:r#"Return a single <aside aria-label="Forecast"> with up to 16 children, or <aside hidden></aside> to dismiss. Local calculator only. No access to app data, files, actions, scripts or styles. REFUSE unsupported requests. Use a short <p>Note</p>, numbers such as <label>Seats<input type="number" name="seats" min="1" max="100" step="1" value="10"></label>, <output data-calc="seats * 50">Cost</output> and <p data-if="seats > 50">Large group</p>. Use earlier numbers and integer arithmetic + - * / and comparisons only. Keep existing controls on edits unless asked to remove them."#.into()};
         };
         let extras = match self {
             Self::Local => "",
@@ -151,7 +150,6 @@ For local calculations declare numbers first: <label>Seats<input type="number" n
 Use earlier numbers or collection counts by name in <output data-calc="seats * 50">Cost</output> or <p data-if="seats > 5">Large group</p>. Integer + - * / and comparisons only. A list limit can also use an earlier number bounded to 1–10.
 Use a limit from 1 to {MAX_ROWS}. The app fills the list and count. Never make up records. Keep existing controls on edits unless asked to remove them. No other attributes, links, scripts, styles or markdown. To dismiss return <aside hidden></aside>. For unsupported requests return REFUSE."#
             ),
-            format: None,
         }
     }
 }
@@ -252,15 +250,6 @@ pub fn parse(app: Capabilities, html: &str) -> Result<Option<Panel>> {
 }
 /// Bind names only against the capabilities of this specific app snapshot.
 /// Labels, defaults and constraints are exclusively supplied by the host.
-pub fn parse_bound(html: &str, controls: &[Number]) -> Result<Option<Panel>> {
-    ensure!(controls.len() <= 8, "Too many controls");
-    let grants = controls
-        .iter()
-        .cloned()
-        .map(Grant::Number)
-        .collect::<Vec<_>>();
-    parse_granted(html, &grants)
-}
 pub fn parse_granted(html: &str, grants: &[Grant]) -> Result<Option<Panel>> {
     Grant::validate(grants)?;
     parse_fragment(Capabilities::Local, html, grants)
@@ -541,18 +530,18 @@ mod binding_tests {
 
     #[test]
     fn bound_names_are_scoped_and_cannot_be_redeclared_or_reconfigured() -> Result<()> {
-        let controls = [Number {
+        let grants = [Grant::Number(Number {
             name: "price".into(),
             label: "Price".into(),
             min: 1,
             max: 20,
             step: 1,
             initial: 5,
-        }];
+        })];
         let wrap = |body: &str| format!("<aside aria-label='Cost'>{body}</aside>");
         let valid = wrap("<input data-bind='price'><output data-calc='price*2'>Pair</output>");
         assert!(parse(Capabilities::Local, &valid).is_err());
-        let mut panel = parse_bound(&valid, &controls)?.unwrap();
+        let mut panel = parse_granted(&valid, &grants)?.unwrap();
         assert!(panel.add_local_metric("images", "Files".into()).is_err());
         assert!(panel.add_local_metric("price + 1", "Each".into()).is_ok());
         let mut values = Values::new(&panel, None);
@@ -570,7 +559,7 @@ mod binding_tests {
             "<label>Fake<input type='number' name='price' min='1' max='9' step='1' value='6'></label>",
             "<output data-calc='price'>Leak</output>",
         ] {
-            assert!(parse_bound(&wrap(body), &controls).is_err(), "{body}");
+            assert!(parse_granted(&wrap(body), &grants).is_err(), "{body}");
         }
         Ok(())
     }
