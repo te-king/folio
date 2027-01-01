@@ -54,7 +54,7 @@ pub fn display(name: &OsStr) -> String {
     name.to_string_lossy()
         .chars()
         .map(|c| {
-            if c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}') {
+            if folio_interaction::unsafe_char(c) {
                 '�'
             } else {
                 c

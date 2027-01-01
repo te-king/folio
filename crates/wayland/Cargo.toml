@@ -8,3 +8,4 @@ rust-version.workspace = true
 anyhow.workspace = true
 smithay = { version = "0.7.1", default-features = false, features = ["wayland_frontend"] }
 command-fds = "0.3.4"
+folio-shell.workspace = true

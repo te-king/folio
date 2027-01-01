@@ -85,7 +85,7 @@ impl Server {
         top: ToplevelSurface,
         seat: WlSeat,
         serial: Serial,
-        kind: WindowDrag,
+        kind: Drag,
     ) {
         let pointer = self.seat.get_pointer().unwrap();
         if let Some((pressed, token)) = self.primary

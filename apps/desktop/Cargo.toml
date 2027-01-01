@@ -7,8 +7,8 @@ rust-version.workspace = true
 
 [dependencies]
 folio-notes = { path = "../notes" }
-folio-interaction = { path = "../../crates/interaction" }
-folio-shell = { path = "../../crates/shell" }
+folio-interaction.workspace = true
+folio-shell.workspace = true
 blitz-dom.workspace = true
 blitz-html.workspace = true
 blitz-traits.workspace = true

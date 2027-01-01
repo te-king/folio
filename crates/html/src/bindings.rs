@@ -2,6 +2,7 @@
 //! time to existing fields or provider counts. There are no dynamic lookups.
 use super::{Attrs, Block, Capabilities, Feed, Panel};
 use anyhow::{Context, Result, bail, ensure};
+use folio_interaction::{Range, valid_name};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,24 +14,12 @@ pub struct Number {
     pub step: i64,
     pub initial: i64,
 }
-pub(super) fn valid_name(n: &str) -> bool {
-    (1..=24).contains(&n.len())
-        && n.as_bytes()[0].is_ascii_lowercase()
-        && n.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
-        && !matches!(n, "prefix" | "title" | "query")
-}
 impl Number {
     pub fn valid(&self) -> bool {
         valid_name(&self.name)
             && !self.label.trim().is_empty()
             && self.label.chars().count() <= 40
             && !self.label.chars().any(char::is_control)
-            && self.min >= -1_000_000
-            && self.min < self.max
-            && self.max <= 1_000_000
-            && self.step > 0
-            && self.accepts(self.max)
             && self.accepts(self.initial)
     }
     pub(super) fn parse(
@@ -68,7 +57,12 @@ impl Number {
         Ok(n)
     }
     fn accepts(&self, v: i64) -> bool {
-        (self.min..=self.max).contains(&v) && (v - self.min) % self.step == 0
+        Range {
+            min: self.min,
+            max: self.max,
+            step: self.step,
+        }
+        .accepts(v)
     }
 }
 pub(super) fn field<'a>(blocks: &'a [Block], name: &str) -> Option<&'a Number> {

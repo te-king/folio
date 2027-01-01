@@ -1,8 +1,10 @@
 //! Version 1 interaction protocol. One private channel per launch, scoped
 //! to the first toplevel. No app-specific operations or UI markup on the wire.
+mod rules;
 mod schema;
 
 use anyhow::{Result, ensure};
+pub use rules::{Range, unsafe_char, valid_name};
 pub use schema::*;
 use serde::{Deserialize, Serialize};
 
@@ -62,11 +64,7 @@ pub enum Reply {
 }
 
 fn text(value: &str, limit: usize) -> bool {
-    !value.trim().is_empty()
-        && value.chars().count() <= limit
-        && !value
-            .chars()
-            .any(|c| c.is_control() || matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+    !value.trim().is_empty() && value.chars().count() <= limit && !value.chars().any(unsafe_char)
 }
 impl Reply {
     pub fn validate(&self, request: &Request) -> Result<()> {

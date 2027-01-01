@@ -6,6 +6,7 @@ mod tree;
 
 use anyhow::{Context, Result, ensure};
 use command_fds::{CommandFdExt, FdMapping};
+use folio_shell::Drag;
 use smithay::reexports::calloop::channel::{self, Sender};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -75,19 +76,6 @@ impl std::fmt::Display for WindowId {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PressId(u64);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowDrag {
-    Move,
-    Top,
-    Bottom,
-    Left,
-    Right,
-    TopLeft,
-    TopRight,
-    BottomLeft,
-    BottomRight,
-}
-
 #[derive(Debug)]
 enum Request {
     Input(WindowId, Input, Option<PressId>),
@@ -107,7 +95,7 @@ pub enum Update {
 pub struct Changes {
     pub windows: BTreeMap<WindowId, Update>,
     pub minimized: BTreeSet<WindowId>,
-    pub drag: Option<(WindowId, PressId, WindowDrag)>,
+    pub drag: Option<(WindowId, PressId, Drag)>,
     pub exits: BTreeMap<usize, Result<(), String>>,
 }
 impl Changes {
