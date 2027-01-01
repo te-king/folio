@@ -288,6 +288,9 @@ impl Session {
     pub fn grabbed(&self) -> bool {
         !self.buttons.is_empty()
     }
+    pub fn hovering(&self) -> bool {
+        self.hovering.is_some()
+    }
     pub fn leave(&mut self) {
         if let Some(id) = self.hovering.take() {
             self.send(id, Input::Leave);

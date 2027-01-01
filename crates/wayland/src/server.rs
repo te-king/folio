@@ -1,3 +1,5 @@
+mod clipboard;
+mod cursor;
 mod dialog;
 mod input;
 use super::{
@@ -19,7 +21,7 @@ use smithay::{
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
         calloop::{
-            EventLoop, Interest, Mode as PollMode, PostAction,
+            EventLoop, Interest, LoopHandle, Mode as PollMode, PostAction,
             channel::{Channel, Event},
             generic::Generic,
         },
@@ -43,12 +45,14 @@ use smithay::{
             BufferAssignment, CompositorClientState, CompositorHandler, CompositorState,
             SurfaceAttributes, with_states,
         },
+        cursor_shape::CursorShapeManagerState,
         output::{OutputHandler, OutputManagerState},
         selection::{
             SelectionHandler,
             data_device::{
                 ClientDndGrabHandler, DataDeviceHandler, DataDeviceState, ServerDndGrabHandler,
             },
+            primary_selection::PrimarySelectionState,
         },
         shell::xdg::{
             PopupSurface, PositionerState, SurfaceCachedState, ToplevelSurface, XdgShellHandler,
@@ -150,6 +154,10 @@ struct Server {
     seat_state: SeatState<Self>,
     seat: Seat<Self>,
     data: DataDeviceState,
+    primary_selection: PrimarySelectionState,
+    clipboard: clipboard::Clipboard,
+    cursor: cursor::Pointer,
+    events: LoopHandle<'static, Self>,
     output: Output,
     peers: BTreeMap<usize, Peer>,
     windows: BTreeMap<WindowId, Window>,
@@ -176,6 +184,7 @@ pub(super) fn run(
     seat.add_keyboard(Default::default(), 400, 30)
         .context("Initializing XKB keyboard")?;
     let _decorations = XdgDecorationState::new::<Server>(&dh);
+    let _shapes = CursorShapeManagerState::new::<Server>(&dh);
     let _dialogs = XdgDialogState::new::<Server>(&dh);
     let _outputs = OutputManagerState::new_with_xdg_output::<Server>(&dh);
     let output = Output::new(
@@ -203,10 +212,15 @@ pub(super) fn run(
     output.set_preferred(mode);
     output.create_global::<Server>(&dh);
 
+    let mut events = EventLoop::<Server>::try_new()?;
     let mut server = Server {
         compositor: CompositorState::new::<Server>(&dh),
         shell: XdgShellState::new::<Server>(&dh),
         data: DataDeviceState::new::<Server>(&dh),
+        primary_selection: PrimarySelectionState::new::<Server>(&dh),
+        clipboard: Default::default(),
+        cursor: Default::default(),
+        events: events.handle(),
         shm: ShmState::new::<Server>(&dh, vec![]),
         display: dh.clone(),
         seat_state,
@@ -226,7 +240,6 @@ pub(super) fn run(
     for client in clients {
         server.connect(client)?;
     }
-    let mut events = EventLoop::<Server>::try_new()?;
     events
         .handle()
         .insert_source(
@@ -258,6 +271,7 @@ pub(super) fn run(
         }
         events.dispatch(delay, &mut server)?;
         display.dispatch_clients(&mut server)?;
+        server.read_clipboard();
         server.reap();
         if server.stop {
             for w in server.windows.values_mut() {
@@ -362,6 +376,7 @@ impl Server {
             if let Some(peer) = self.peers.remove(&index) {
                 peer.process.detach();
             }
+            self.keep_clipboard(index);
         }
         self.release_missing_focus();
     }
@@ -460,6 +475,7 @@ impl Server {
                     self.pending.exits.insert(index, Err(format!("{e:#}")));
                 }
             }
+            Request::Clipboard(text) => self.set_clipboard(text),
             Request::Input(id, input, press) => self.input(id, input, press),
             Request::Size(id, size) => {
                 if let Some(w) = self.windows.get_mut(&id) {
@@ -656,6 +672,7 @@ impl CompositorHandler for Server {
         &client.get_data::<Connection>().unwrap().compositor
     }
     fn destroyed(&mut self, surface: &WlSurface) {
+        self.drop_cursor(surface);
         for w in self.windows.values_mut() {
             w.tree.remove(surface);
         }
@@ -680,8 +697,14 @@ impl CompositorHandler for Server {
         });
         let Some(id) = self.owner(surface) else {
             // Cursors and dismissed popups still own their buffers.
-            if let Some(BufferAssignment::NewBuffer(buffer)) = assignment {
-                buffer.release();
+            match assignment {
+                Some(BufferAssignment::NewBuffer(buffer)) => {
+                    let image = shm::capture(&buffer, scale, None);
+                    self.commit_cursor(surface, image.ok());
+                    buffer.release();
+                }
+                Some(BufferAssignment::Removed) => self.commit_cursor(surface, None),
+                None => {}
             }
             for cb in callbacks {
                 cb.done(self.time());
@@ -747,7 +770,12 @@ impl SeatHandler for Server {
     fn seat_state(&mut self) -> &mut SeatState<Self> {
         &mut self.seat_state
     }
-    fn cursor_image(&mut self, _: &Seat<Self>, _: CursorImageStatus) {}
+    fn cursor_image(&mut self, _: &Seat<Self>, image: CursorImageStatus) {
+        self.set_cursor(image);
+    }
+    fn focus_changed(&mut self, _: &Seat<Self>, surface: Option<&WlSurface>) {
+        self.focus_clipboard(surface.and_then(|s| s.client()));
+    }
 }
 impl OutputHandler for Server {}
 impl ShmHandler for Server {
@@ -757,9 +785,6 @@ impl ShmHandler for Server {
 }
 impl BufferHandler for Server {
     fn buffer_destroyed(&mut self, _: &WlBuffer) {}
-}
-impl SelectionHandler for Server {
-    type SelectionUserData = ();
 }
 impl DataDeviceHandler for Server {
     fn data_device_state(&self) -> &DataDeviceState {

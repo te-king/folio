@@ -59,7 +59,7 @@ To run the real window without a screen, install a software Vulkan driver such a
 ```sh
 export XDG_RUNTIME_DIR="$(mktemp -d)"
 WGPU_BACKEND=vulkan LIBGL_ALWAYS_SOFTWARE=1 dbus-run-session -- \
-    cargo test --locked -p folio-desktop --test host_quit -- --ignored
+    cargo test --locked -p folio-desktop --test live -- --ignored
 ```
 
 `crates/interaction/tests/typed.rs` tests schema validation and matching receipts. The Print Studio test exercises typed drafts, selection, undo and action cancellation. Set `FOLIO_PROOF_PREVIEW` to an absolute PNG output path when running that integration test to export the review dialog.

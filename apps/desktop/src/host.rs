@@ -1,6 +1,7 @@
 //! The shell and the snapshot renderer share the parser, resources and widgets.
 mod application;
 mod embedded;
+mod exchange;
 mod focus;
 mod frames;
 mod input;
@@ -97,6 +98,7 @@ struct Client {
     switcher: Option<switcher::Switcher>,
     focused: bool,
     focus: focus::Focus,
+    exchange: exchange::Exchange,
     layout: Option<LayoutSession>,
 }
 impl Client {
@@ -120,6 +122,7 @@ impl Client {
             switcher: None,
             focused: true,
             focus: focus::Focus::default(),
+            exchange: Default::default(),
             layout: None,
         };
         client.apply_keyboard(false);
@@ -177,6 +180,13 @@ impl Client {
             .filter(|_| self.state.dialog.is_none() && self.focused_popup().is_none());
         let session = self.session.as_mut().unwrap();
         session.cancel_presses(&updates.cancelled_presses);
+        if let Some(text) = updates.clipboard {
+            self.program_copied(text);
+        }
+        if let Some(cursor) = updates.cursor {
+            self.set_cursor(cursor);
+        }
+        let session = self.session.as_mut().unwrap();
         let repaint = !updates.windows.is_empty();
         let mut rebuild = !updates.exits.is_empty();
         let mut focus = FocusBatch {
@@ -531,7 +541,7 @@ pub fn launch(
         VelloWindowRenderer::new(),
         attr,
     ));
-    event_loop.run_app(Box::new(application::Application(shell)))?;
+    event_loop.run_app(Box::new(application::Application::new(shell)))?;
     Ok(())
 }
 

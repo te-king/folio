@@ -22,6 +22,7 @@ use std::{
     time::Duration,
 };
 
+pub use smithay::input::pointer::CursorIcon;
 pub type Size = (i32, i32);
 /// Logical window geometry and buffers from back to front, in root coordinates.
 pub struct Frame {
@@ -46,6 +47,14 @@ impl Layer {
             self.height as i32 / self.scale,
         )
     }
+}
+
+/// What the pointer looks like over a program.
+#[derive(Clone)]
+pub enum Cursor {
+    Named(CursorIcon),
+    Hidden,
+    Image { image: Layer, hotspot: (i32, i32) },
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -94,6 +103,7 @@ pub struct PressId(u64);
 
 enum Request {
     Connect(Connected),
+    Clipboard(Arc<str>),
     Input(WindowId, Input, Option<PressId>),
     Size(WindowId, Size),
     Visible(WindowId, bool),
@@ -133,6 +143,9 @@ pub struct Changes {
     pub cancelled_presses: BTreeSet<PressId>,
     pub drag: Option<(WindowId, PressId, Drag)>,
     pub exits: BTreeMap<usize, Result<(), String>>,
+    /// Text that a program copied.
+    pub clipboard: Option<Arc<str>>,
+    pub cursor: Option<Cursor>,
 }
 impl Changes {
     pub fn is_empty(&self) -> bool {
@@ -143,6 +156,8 @@ impl Changes {
             && self.minimized.is_empty()
             && self.cancelled_presses.is_empty()
             && self.drag.is_none()
+            && self.clipboard.is_none()
+            && self.cursor.is_none()
     }
 }
 struct Mailbox {
@@ -169,6 +184,8 @@ impl Mailbox {
                 current.exits.extend(batch.exits);
                 current.cancelled_presses.extend(batch.cancelled_presses);
                 current.drag = batch.drag.or(current.drag);
+                current.clipboard = batch.clipboard.or(current.clipboard.take());
+                current.cursor = batch.cursor.or(current.cursor.take());
             }
             // The request may have arrived in this dispatch or in an
             // earlier one that the host hasn't read yet.
@@ -367,6 +384,10 @@ impl Compositor {
     }
     pub fn control(&self, id: WindowId) -> Control {
         Control(self.tx.clone(), id)
+    }
+    /// Offer text from the host to every program.
+    pub fn set_clipboard(&self, text: Arc<str>) {
+        let _ = self.tx.send(Request::Clipboard(text));
     }
     pub fn take(&self) -> Changes {
         std::mem::take(&mut *self.mailbox.latest.lock().unwrap())

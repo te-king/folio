@@ -85,6 +85,12 @@ Ask Folio targets the selected window. Opening or cancelling Ask preserves that 
 
 `programs.rs` reads `.desktop` entries each time the list opens, and splits `Exec` lines without a shell. `host/launcher.rs` starts the chosen program and opens its window at once, before the first frame. The display starts with the first program and runs until Folio closes. Client indices are never reused, but the layout file lets a program take the place of an earlier one that has closed. A program that disconnects may keep running to finish its work.
 
+### Clipboard and pointer image
+
+Programs share one clipboard and one primary selection in `server/clipboard.rs`, in every format. Folio also keeps a copy of copied text, which outlives the program, and passes it to the outer desktop. When a program gets the keyboard from elsewhere, `host/application.rs` reads the outer clipboard and offers its text inside. It skips text that the two sides already share, so richer formats survive a visit to another window. Only the program with the keyboard can set or read the clipboard.
+
+`server/cursor.rs` keeps the pointer image a program asks for, as a name or a surface. The window shows it while the pointer is over that program. Blitz chooses the cursor everywhere else.
+
 ### Closing Folio
 
 `state/quit.rs` closes Folio by asking its programs to close, one window at a time and dialogs first. The display stays up, and the window being closed takes input so that it can show a save prompt. New prompts are not asked to close. Escape, **Keep working** or a second close request cancels. **Quit now** ends the remaining programs without waiting. The layout file keeps the arrangement from before.

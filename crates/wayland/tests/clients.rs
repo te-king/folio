@@ -1,6 +1,6 @@
 //! Exercises independently packaged clients over the private WAYLAND_SOCKET.
 use anyhow::Result;
-use folio_wayland::{Compositor, Frame, Input, Launch, WindowId};
+use folio_wayland::{Compositor, Cursor, Frame, Input, Launch, WindowId};
 use std::ffi::OsString;
 const FIRST: WindowId = WindowId {
     client: 0,
@@ -348,6 +348,30 @@ fn a_stale_sender_cannot_type_into_another_window() -> Result<()> {
             }
             break;
         }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires weston-terminal on PATH"]
+fn a_program_chooses_its_pointer_image_on_every_entry() -> Result<()> {
+    let argv = ["weston-terminal".into(), "--shell=/bin/cat".into()];
+    let display = start(&argv, (680, 480))?;
+    display.wait_for_frame(FIRST, WAIT)?;
+    let control = display.control(FIRST);
+    control.input(Input::Focus(true));
+    for _ in 0..2 {
+        control.input(Input::Motion(200., 200.));
+        let start = Instant::now();
+        loop {
+            if let Some(Cursor::Image { image, hotspot }) = display.take().cursor {
+                assert!(hotspot.0 > 0 && hotspot.0 < image.width as i32);
+                break;
+            }
+            assert!(start.elapsed() < WAIT);
+            display.wait_for_updates(WAIT);
+        }
+        control.input(Input::Leave);
     }
     Ok(())
 }

@@ -97,7 +97,11 @@ impl Client {
             _ => None,
         };
         if let Some(session) = &mut self.session {
+            let before = session.focused;
             session.focus(&mut self.dom, guest);
+            if before.is_none() && guest.is_some() {
+                self.program_focused();
+            }
         }
         if guest.is_some() {
             if self.session.is_none() {

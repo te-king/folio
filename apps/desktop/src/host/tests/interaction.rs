@@ -228,3 +228,80 @@ fn interaction_typed_changes_selection_and_named_action() -> Result<()> {
     assert!(c.state.command(app, "confirm-change", "").is_err());
     Ok(())
 }
+
+#[test]
+#[ignore = "requires GTK3 and PyGObject"]
+fn interaction_copied_text_reaches_other_programs_and_outlives_its_own() -> Result<()> {
+    use folio_wayland::{Compositor, Input, Launch};
+    use std::time::{Duration, Instant};
+    const WAIT: Duration = Duration::from_secs(15);
+    let dir = tempfile::tempdir()?;
+    let program = |action: &str| -> [OsString; 4] {
+        let script = format!(
+            r#"import gi, sys
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gdk
+def note(text):
+    open(sys.argv[1] + "/pasted", "a").write((text or "nothing") + "\n")
+clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+window = Gtk.Window()
+window.connect("key-press-event", lambda *_: {action})
+window.connect("destroy", Gtk.main_quit)
+window.show_all()
+Gtk.main()"#
+        );
+        [
+            "/usr/bin/python3".into(),
+            "-c".into(),
+            script.into(),
+            dir.path().into(),
+        ]
+    };
+    let copy = program(r#"clipboard.set_text("Grüße", -1)"#);
+    let paste = program("clipboard.request_text(lambda _, text: note(text))");
+    let display = Compositor::start(
+        &[
+            Launch::new(&copy, (400, 300)),
+            Launch::new(&paste, (400, 300)),
+        ],
+        || {},
+    )?;
+    let (first, second) = (WindowId::first(0), WindowId::first(1));
+    display.wait_for_frame(first, WAIT)?;
+    display.wait_for_frame(second, WAIT)?;
+    let press = |id| {
+        let control = display.control(id);
+        control.input(Input::Focus(true));
+        for down in [true, false] {
+            control.input(Input::Key { code: 30, down });
+        }
+    };
+    let pasted = |count: usize| {
+        let start = Instant::now();
+        loop {
+            let text = std::fs::read_to_string(dir.path().join("pasted")).unwrap_or_default();
+            if text.lines().count() == count {
+                assert_eq!(text, "Grüße\n".repeat(count));
+                return;
+            }
+            assert!(start.elapsed() < WAIT, "Nothing was pasted");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    press(first);
+    let start = Instant::now();
+    while display.take().clipboard.as_deref() != Some("Grüße") {
+        assert!(start.elapsed() < WAIT, "Nothing was copied");
+        display.wait_for_updates(Duration::from_millis(100));
+    }
+    press(second);
+    pasted(1);
+    display.control(first).close();
+    while !display.take().exits.contains_key(&0) {
+        assert!(start.elapsed() < WAIT, "The program did not close");
+        display.wait_for_updates(Duration::from_millis(100));
+    }
+    press(second);
+    pasted(2);
+    Ok(())
+}
