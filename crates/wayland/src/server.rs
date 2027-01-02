@@ -429,6 +429,7 @@ impl Server {
             child,
             size,
         } = client;
+        self.pending.pids.insert(index, child.0.id());
         self.insert(index, socket, size, Some(child))?;
         self.windows
             .insert(WindowId::first(index), Window::new(size));
@@ -445,6 +446,7 @@ impl Server {
         let opener = pid.and_then(|pid| self.opener(pid));
         self.peers.get_mut(&index).unwrap().pid = pid;
         self.pending.connected.insert(index, opener);
+        self.pending.pids.extend(pid.map(|pid| (index, pid)));
         Ok(())
     }
     /// The client whose process is this one or its closest ancestor.

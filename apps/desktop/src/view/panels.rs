@@ -234,6 +234,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         Dialog::Ask{..}=>{"Ask Folio"}
                         Dialog::Files(dialog)=>{(dialog.title())}
                         Dialog::Programs(_)=>{"Programs"}
+                        Dialog::Context=>{"What Folio sees"}
                         Dialog::Review(_,_)=>{"Review suggestion"}
                         Dialog::Quit(_)=>{}
                     }
@@ -277,6 +278,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     // The host fills this in, so typing keeps the field.
                     div id="programs" role="listbox" aria-label="Programs"{}
                 }
+                Dialog::Context=>@if let App::Guest(id)=owner{(context::dialog(s.windows.title(owner),s.watching.watches(id)))}
                 Dialog::Quit(_)=>{}
                 Dialog::Review(source,panel)=>{
                     p{(if panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}

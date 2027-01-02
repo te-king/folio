@@ -2,6 +2,7 @@
 mod app;
 mod clock;
 mod config;
+mod context;
 mod document;
 mod files;
 mod glass;

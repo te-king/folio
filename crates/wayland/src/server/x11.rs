@@ -192,6 +192,7 @@ impl Server {
         (peer.pid, peer.x11_only) = (pid, true);
         self.peers.insert(index, peer);
         self.pending.connected.insert(index, opener);
+        self.pending.pids.extend(pid.map(|pid| (index, pid)));
         index
     }
 

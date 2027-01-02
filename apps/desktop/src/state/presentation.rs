@@ -22,6 +22,9 @@ impl Desktop {
     }
     pub fn guest_opened(&mut self, id: folio_wayland::WindowId, title: String) {
         self.windows.open(id, title, false);
+        if let Err(e) = self.watching.opened(id, &self.outbox) {
+            self.error = Some(format!("{e:#}"));
+        }
         if let Some(Modal {
             kind: Dialog::Quit(quit),
             ..
@@ -33,6 +36,7 @@ impl Desktop {
     pub fn guest_exited(&mut self, id: folio_wayland::WindowId) {
         let app = App::Guest(id);
         self.plugins.disconnect(app);
+        self.watching.closed(id);
         self.discard_panel(app);
         if let Some(dialog) = &self.dialog
             && dialog.owner == app

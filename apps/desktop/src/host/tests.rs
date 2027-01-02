@@ -786,6 +786,7 @@ fn wait_until(c: &mut Client, mut predicate: impl FnMut(&mut Client) -> bool) {
     }
 }
 
+mod context;
 mod dialogs;
 mod interaction;
 mod launcher;

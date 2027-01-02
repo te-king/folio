@@ -1,5 +1,6 @@
 //! Standard HTML controls plus a handful of Folio shell elements. All styling
 //! lives in CSS. Only the built-in stylesheet is inserted as raw text.
+mod context;
 pub mod panels;
 use crate::{
     App, files,
@@ -19,8 +20,9 @@ pub struct Scene {
     pub layout: &'static str,
     pub windows: Vec<Window>,
     pub regions: [(&'static str, Markup); 3],
-    /// The matches in the list of programs.
-    pub programs: Option<Markup>,
+    /// The contents of a list in the open dialog, and the ID of its element.
+    /// The host fills it in, so that a change keeps the rest of the dialog.
+    pub list: Option<(&'static str, Markup)>,
 }
 
 pub struct Window {
@@ -104,7 +106,13 @@ pub fn scene(s: &Desktop) -> Scene {
             ("overlay", panels::dialog(s)),
             ("notice", error),
         ],
-        programs: s.launcher().map(programs),
+        list: match s.dialog.as_ref().map(|d| (d.owner, &d.kind)) {
+            Some((_, Dialog::Programs(launcher))) => Some(("programs", programs(launcher))),
+            Some((App::Guest(id), Dialog::Context)) if s.watching.watches(id) => {
+                Some(("seen", context::list(s.watching.seen(id))))
+            }
+            _ => None,
+        },
     }
 }
 
@@ -139,7 +147,7 @@ fn closing(s: &Desktop, id: folio_wayland::WindowId) -> Scene {
         layout: "expanded",
         windows: vec![window],
         regions: [("dock", dock), ("overlay", html! {}), ("notice", html! {})],
-        programs: None,
+        list: None,
     }
 }
 fn dock_style(s: &Desktop) -> String {
@@ -170,8 +178,8 @@ impl Window {
                 files::view::header(s.browser(app), expanded),
                 Some(files::view::body(s, app)),
             ),
-            Content::Window(App::Guest(_)) => (
-                html! {h1{(icon(guest_icon(&title))) (title)} (controls(expanded))},
+            Content::Window(App::Guest(id)) => (
+                html! {h1{(icon(guest_icon(&title))) (title)} (context::button(s.watching.watches(id))) (controls(expanded))},
                 None,
             ),
             Content::Window(App::Desktop) => unreachable!("the desktop has no window"),

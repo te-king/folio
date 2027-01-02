@@ -1,0 +1,406 @@
+//! Turn a tree of accessible objects into a short list of what is on screen.
+use std::collections::BTreeSet;
+
+const MAX_ELEMENTS: usize = 300;
+/// Of all labels and values in a snapshot together.
+const MAX_TEXT: usize = 16 * 1024;
+const MAX_LABEL: usize = 200;
+/// Of one text field, document or terminal.
+pub(crate) const MAX_VALUE: usize = 4000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Alert,
+    Button,
+    Cell,
+    Checkbox,
+    Choice,
+    Dialog,
+    Document,
+    Field,
+    Group,
+    Header,
+    Heading,
+    Image,
+    Item,
+    Link,
+    Menu,
+    Number,
+    Password,
+    Progress,
+    Radio,
+    Slider,
+    Tab,
+    Terminal,
+    Text,
+    Toggle,
+    Window,
+}
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Alert => "alert",
+            Self::Button => "button",
+            Self::Cell => "cell",
+            Self::Checkbox => "checkbox",
+            Self::Choice => "choice",
+            Self::Dialog => "dialog",
+            Self::Document => "document",
+            Self::Field => "field",
+            Self::Group => "group",
+            Self::Header => "header",
+            Self::Heading => "heading",
+            Self::Image => "image",
+            Self::Item => "item",
+            Self::Link => "link",
+            Self::Menu => "menu",
+            Self::Number => "number",
+            Self::Password => "password",
+            Self::Progress => "progress",
+            Self::Radio => "radio button",
+            Self::Slider => "slider",
+            Self::Tab => "tab",
+            Self::Terminal => "terminal",
+            Self::Text => "text",
+            Self::Toggle => "toggle",
+            Self::Window => "window",
+        }
+    }
+    /// From an `AtspiRole`. None is an object that only holds others, or only
+    /// decorates them.
+    pub(crate) fn from_role(role: u32) -> Option<Self> {
+        Some(match role {
+            2 | 101 | 102 => Self::Alert,
+            43 | 129 => Self::Button,
+            56 => Self::Cell,
+            7 | 8 => Self::Checkbox,
+            11 => Self::Choice,
+            16 => Self::Dialog,
+            82 | 92..=96 => Self::Document,
+            61 | 76 | 79 => Self::Field,
+            10 | 47 | 57 | 58 => Self::Header,
+            83 => Self::Heading,
+            26 | 27 => Self::Image,
+            32 | 91 => Self::Item,
+            88 => Self::Link,
+            33 | 35 => Self::Menu,
+            52 => Self::Number,
+            40 => Self::Password,
+            42 | 103 => Self::Progress,
+            44 | 45 => Self::Radio,
+            15 | 51 => Self::Slider,
+            37 => Self::Tab,
+            60 => Self::Terminal,
+            // A label, paragraph, caption, quote, status bar or plain text.
+            29 | 54 | 73 | 81 | 105 | 116 => Self::Text,
+            62 => Self::Toggle,
+            23 | 69 => Self::Window,
+            _ => return None,
+        })
+    }
+    /// Whether the object's own text says more than its name.
+    pub(crate) fn has_text(self) -> bool {
+        matches!(
+            self,
+            Self::Document | Self::Field | Self::Terminal | Self::Text
+        )
+    }
+    /// Whether there can be many, with only some of them in view.
+    pub(crate) fn scrolls(self) -> bool {
+        matches!(self, Self::Cell | Self::Item)
+    }
+    pub(crate) fn has_number(self) -> bool {
+        matches!(self, Self::Number | Self::Progress | Self::Slider)
+    }
+    fn can_be_on(self) -> bool {
+        matches!(self, Self::Checkbox | Self::Radio | Self::Toggle)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum State {
+    Focused,
+    Selected,
+    On,
+    Off,
+    Disabled,
+    /// It has contents that Folio left out, such as a password.
+    Withheld,
+}
+impl State {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Focused => "focused",
+            Self::Selected => "selected",
+            Self::On => "on",
+            Self::Off => "off",
+            Self::Disabled => "disabled",
+            Self::Withheld => "not read",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Element {
+    /// How many listed elements contain this one.
+    pub depth: usize,
+    pub kind: Kind,
+    pub label: String,
+    /// The contents of a field, document or terminal, or the number that a
+    /// control is set to. A password never has one.
+    pub value: Option<String>,
+    pub states: BTreeSet<State>,
+}
+
+/// The visible part of a window at one moment, in reading order.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Snapshot {
+    pub title: String,
+    pub elements: Vec<Element>,
+    /// The window shows more than was listed.
+    pub partial: bool,
+}
+
+/// An accessible object as its program reports it.
+#[derive(Debug, Default)]
+pub(crate) struct Node {
+    pub role: u32,
+    /// A bit for each `AtspiStateType`.
+    pub states: u64,
+    pub name: String,
+    pub value: Option<String>,
+    /// The value may be secret and was not asked for.
+    pub withheld: bool,
+    /// Positions in the list that holds all nodes.
+    pub children: Vec<usize>,
+}
+const CHECKED: u32 = 4;
+const EDITABLE: u32 = 7;
+const FOCUSED: u32 = 12;
+pub(crate) const MULTI_LINE: u32 = 17;
+const PRESSED: u32 = 20;
+const SELECTED: u32 = 23;
+const SENSITIVE: u32 = 24;
+pub(crate) const SHOWING: u32 = 25;
+impl Node {
+    pub fn is(&self, state: u32) -> bool {
+        self.states >> state & 1 == 1
+    }
+    fn kind(&self) -> Option<Kind> {
+        match Kind::from_role(self.role) {
+            // Toolkits use the same role for text that cannot be changed.
+            Some(Kind::Field) if !self.is(EDITABLE) => Some(Kind::Text),
+            kind => kind,
+        }
+    }
+    fn states(&self, kind: Kind) -> BTreeSet<State> {
+        let on = self.is(CHECKED) || self.is(PRESSED);
+        let active = !matches!(
+            kind,
+            Kind::Group | Kind::Text | Kind::Heading | Kind::Image | Kind::Window | Kind::Document
+        );
+        [
+            (self.is(FOCUSED) && kind != Kind::Window, State::Focused),
+            (self.is(SELECTED), State::Selected),
+            (kind.can_be_on() && on, State::On),
+            (kind.can_be_on() && !on, State::Off),
+            (active && !self.is(SENSITIVE), State::Disabled),
+        ]
+        .into_iter()
+        .filter_map(|(set, state)| set.then_some(state))
+        .collect()
+    }
+}
+
+/// Keep line breaks, but nothing that could reorder or hide text. Toolkits put
+/// an object replacement character where another object is.
+fn clean(text: &str, max: usize) -> String {
+    let text = text.replace('\u{fffc}', " ");
+    let text = text.trim();
+    let mut out: String = text
+        .chars()
+        .filter(|&c| {
+            (c == '\n' || !c.is_control())
+                && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+        })
+        .take(max)
+        .collect();
+    if text.chars().nth(max).is_some() {
+        out.push('…');
+    }
+    out
+}
+/// What a field shows in place of a password.
+fn masked(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| "•●∙⬤*".contains(c))
+}
+
+impl Snapshot {
+    /// `nodes[0]` is the window.
+    pub(crate) fn new(nodes: &[Node], mut partial: bool) -> Self {
+        let mut elements: Vec<Element> = Vec::new();
+        let mut budget = MAX_TEXT;
+        // Each node with the element that contains it.
+        let mut pending: Vec<(usize, Option<usize>)> = nodes
+            .first()
+            .map(|window| window.children.iter().rev().map(|&i| (i, None)).collect())
+            .unwrap_or_default();
+        while let Some((index, parent)) = pending.pop() {
+            let node = &nodes[index];
+            let mut below = parent;
+            if let Some(mut element) = node.element(parent.map(|p| &elements[p])) {
+                element.depth = parent.map_or(0, |p| elements[p].depth + 1);
+                let size = element.label.len() + element.value.as_ref().map_or(0, String::len);
+                if elements.len() == MAX_ELEMENTS || size > budget {
+                    partial = true;
+                    break;
+                }
+                budget -= size;
+                below = Some(elements.len());
+                elements.push(element);
+            }
+            pending.extend(node.children.iter().rev().map(|&i| (i, below)));
+        }
+        Self {
+            title: nodes
+                .first()
+                .map(|window| clean(&window.name, MAX_LABEL))
+                .unwrap_or_default(),
+            elements,
+            partial,
+        }
+    }
+}
+impl Node {
+    fn element(&self, parent: Option<&Element>) -> Option<Element> {
+        let label = clean(&self.name, MAX_LABEL);
+        let value = self.value.as_deref().map(|text| clean(text, MAX_VALUE));
+        let mut value = value.filter(|text| !text.is_empty());
+        let mut kind = match self.kind() {
+            Some(kind) => kind,
+            None if label.is_empty() => return None,
+            None => Kind::Group,
+        };
+        let hidden = kind == Kind::Field && value.as_deref().is_some_and(masked);
+        if kind == Kind::Password || hidden {
+            (kind, value) = (Kind::Password, None);
+        }
+        // Plain text is its own label.
+        let label = if kind == Kind::Text && value.is_some() {
+            value.take().unwrap()
+        } else {
+            label
+        };
+        let says_nothing = label.is_empty() && value.is_none();
+        let empty = says_nothing
+            && matches!(
+                kind,
+                Kind::Text | Kind::Group | Kind::Image | Kind::Cell | Kind::Item | Kind::Heading
+            );
+        let bullet = kind == Kind::Text && masked(&label);
+        // A button often contains a label with the same words.
+        let repeated = matches!(kind, Kind::Text | Kind::Group)
+            && parent.is_some_and(|p| p.label == label || p.value.as_ref() == Some(&label));
+        if empty || bullet || repeated {
+            return None;
+        }
+        let mut states = self.states(kind);
+        if self.withheld || kind == Kind::Password {
+            states.insert(State::Withheld);
+        }
+        Some(Element {
+            depth: 0,
+            kind,
+            label,
+            value,
+            states,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn node(
+        role: u32,
+        states: &[u32],
+        name: &str,
+        value: Option<&str>,
+        children: &[usize],
+    ) -> Node {
+        Node {
+            role,
+            states: states.iter().fold(1 << SENSITIVE, |all, s| all | 1 << s),
+            name: name.into(),
+            value: value.map(Into::into),
+            withheld: false,
+            children: children.into(),
+        }
+    }
+
+    #[test]
+    fn a_window_becomes_a_short_list_without_containers_or_repeated_labels() {
+        let nodes = [
+            node(23, &[], "Mail", None, &[1, 6]),
+            node(39, &[], "", None, &[2, 4, 5]),
+            node(43, &[], "Send", None, &[3]),
+            node(29, &[], "Send", None, &[]),
+            node(79, &[EDITABLE, FOCUSED], "To", Some(" Sam\u{202e} "), &[]),
+            node(7, &[CHECKED], "Urgent", None, &[]),
+            node(39, &[], "Attachments", None, &[7]),
+            node(61, &[], "", Some("None\u{fffc}"), &[]),
+        ];
+        let seen = Snapshot::new(&nodes, false);
+        let list: Vec<_> = seen
+            .elements
+            .iter()
+            .map(|e| (e.depth, e.kind, e.label.as_str(), e.value.as_deref()))
+            .collect();
+        assert_eq!(
+            list,
+            [
+                (0, Kind::Button, "Send", None),
+                (0, Kind::Field, "To", Some("Sam")),
+                (0, Kind::Checkbox, "Urgent", None),
+                (0, Kind::Group, "Attachments", None),
+                (1, Kind::Text, "None", None),
+            ]
+        );
+        assert_eq!(seen.title, "Mail");
+        assert_eq!(seen.elements[1].states, [State::Focused].into());
+        assert_eq!(seen.elements[2].states, [State::On].into());
+    }
+
+    #[test]
+    fn passwords_have_no_value() {
+        let nodes = [
+            node(23, &[], "Sign in", None, &[1, 2, 3]),
+            node(40, &[EDITABLE], "Password", Some("hunter2"), &[]),
+            node(79, &[EDITABLE], "PIN", Some("••••"), &[]),
+            // The marker of a list.
+            node(116, &[], "•", None, &[]),
+        ];
+        let elements = Snapshot::new(&nodes, false).elements;
+        assert_eq!(elements.len(), 2);
+        for element in elements {
+            assert_eq!((element.kind, element.value), (Kind::Password, None));
+            assert!(element.states.contains(&State::Withheld));
+        }
+    }
+
+    #[test]
+    fn long_windows_are_cut_short() {
+        let long = "x".repeat(MAX_VALUE + 1);
+        let mut nodes = vec![node(23, &[], "", None, &(1..=10).collect::<Vec<_>>())];
+        nodes.extend((0..10).map(|_| node(61, &[EDITABLE], "", Some(&long), &[])));
+        let seen = Snapshot::new(&nodes, false);
+        assert!(seen.partial && seen.elements.len() == 4);
+        assert!(seen.elements[0].value.as_ref().unwrap().ends_with('…'));
+        let all: Vec<_> = (1..=MAX_ELEMENTS + 1).collect();
+        let mut nodes = vec![node(23, &[], "", None, &all)];
+        nodes.extend(all.iter().map(|i| node(29, &[], &i.to_string(), None, &[])));
+        let seen = Snapshot::new(&nodes, false);
+        assert!(seen.partial && seen.elements.len() == MAX_ELEMENTS);
+    }
+}

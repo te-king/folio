@@ -12,7 +12,7 @@ check() {
 }
 
 graphical='folio-(desktop|wayland)|smithay|blitz-[^ ]+|winit|wayland-[^ ]+|vello|wgpu'
-for package in folio-assistant folio-eval folio-files folio-html \
+for package in folio-assistant folio-context folio-eval folio-files folio-html \
     folio-interaction; do
     check "$package" "$graphical"
 done

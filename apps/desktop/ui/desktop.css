@@ -301,6 +301,15 @@ main.grid {--heading:48px;--inset:10px}
 #programs .choice {flex-shrink:0}
 #programs .choice.selected {background:#eceeff}
 
+/* What Folio sees of a program */
+.watch.watching {width:auto;display:flex;align-items:center;gap:6px;padding:0 10px;color:white;background:#e0503d;border-radius:10px;font-size:13px;font-weight:bold}
+#seen {max-height:400px;margin-bottom:14px;padding:6px 10px;overflow:auto;border:1px solid var(--rule);border-radius:10px;font-size:14px}
+.seen-row {display:flex;align-items:flex-start;gap:10px;padding:5px 0}
+.seen-row > small {width:74px;flex-shrink:0;color:var(--muted)}
+.seen-row div {display:flex;flex-direction:column;min-width:0;overflow-wrap:anywhere}
+.seen-row span {white-space:pre-wrap}
+.seen-row div small {color:#525997}
+
 /* Panel fields and the lists of connected apps */
 .field {display:flex;flex-direction:column;gap:5px;font-size:14px;margin-bottom:12px}
 .number {display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:14px;margin-bottom:12px}

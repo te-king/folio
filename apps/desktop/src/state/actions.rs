@@ -27,6 +27,10 @@ pub enum Action {
     /// Start a listed program, or the selected one.
     Launch(Option<usize>),
     Ask,
+    /// Show what Folio sees of a program.
+    Context,
+    /// Start or stop watching it.
+    Watch(bool),
     Generate,
     Activate,
     Adjust(String, bool),
@@ -48,6 +52,9 @@ impl Action {
             ["close"] => Close,
             [crate::widgets::ASK] => Ask,
             ["inspect"] if matches!(app, App::Guest(_)) => Inspect,
+            ["context"] if matches!(app, App::Guest(_)) => Context,
+            ["watch"] if matches!(app, App::Guest(_)) => Watch(true),
+            ["unwatch"] if matches!(app, App::Guest(_)) => Watch(false),
             ["preview-change"] => Preview(ChangeMode::Edit),
             ["restore-change"] => Preview(ChangeMode::Undo),
             ["invoke", name] => Preview(ChangeMode::Action((*name).into())),
@@ -94,6 +101,9 @@ impl fmt::Display for Action {
             Close => "close",
             Ask => crate::widgets::ASK,
             Inspect => "inspect",
+            Context => "context",
+            Watch(true) => "watch",
+            Watch(false) => "unwatch",
             Preview(ChangeMode::Edit) => "preview-change",
             Preview(ChangeMode::Undo) => "restore-change",
             Preview(ChangeMode::Action(name)) => return write!(f, "invoke:{name}"),
@@ -130,6 +140,7 @@ impl Dialog {
                 Self::Files(FilesDialog::Search) => {
                     matches!(command, Files(FilesAction::Filter))
                 }
+                Self::Context => matches!(command, Watch(_)),
                 Self::Programs(_) => matches!(command, Launch(_)),
                 Self::Ask { .. } => matches!(command, Generate | Inspect),
                 Self::Waiting(..) => false,
@@ -199,9 +210,11 @@ mod tests {
                 ],
             );
         }
-        check(guest, vec![Inspect]);
+        check(guest, vec![Inspect, Context, Watch(true), Watch(false)]);
         check(App::FILES, vec![Files(FilesAction::Parent)]);
         assert!(Action::decode(guest, "parent").is_err());
-        assert!(Action::decode(App::FILES, "inspect").is_err());
+        for command in ["inspect", "context", "watch"] {
+            assert!(Action::decode(App::FILES, command).is_err());
+        }
     }
 }

@@ -31,6 +31,9 @@ pub fn glyph(name: &str, color: &str) -> Markup {
         "download" => "M12 2v13M6 9l6 6 6-6M3 15v5h18v-5",
         "pictures" => "M3 4h18v16H3zM3 17l6-7 6 7 3-3 3 3M17 8a1 1 0 1 0-2 0a1 1 0 1 0 2 0",
         "archive" => "M2 4h20v5H2zM4 9v11h16V9M9 13h6",
+        "eye" => {
+            "M2 12C5 7 8 5 12 5s7 2 10 7c-3 5-6 7-10 7s-7-2-10-7ZM15 12a3 3 0 1 0-6 0a3 3 0 1 0 6 0"
+        }
         "check" => "M5 12l5 5L20 6",
         "terminal" => "M3 4h18v16H3zM7 9l3 3-3 3M13 15h4",
         "application" => "M3 4h18v16H3zM3 9h18M6 6.5h1",

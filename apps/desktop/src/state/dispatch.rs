@@ -33,6 +33,14 @@ impl Desktop {
                 ensure!(app != App::Desktop, "Open a window first");
                 self.open_dialog(app, Dialog::Ask { pending: None });
             }
+            A::Context => {
+                self.open_dialog(app, Dialog::Context);
+                return Ok(Effect::None);
+            }
+            A::Watch(on) => {
+                self.watch(app, on)?;
+                return Ok(Effect::None);
+            }
             A::Programs => {
                 let launcher = Launcher::open(&self.programs);
                 self.open_dialog(App::Desktop, Dialog::Programs(launcher));

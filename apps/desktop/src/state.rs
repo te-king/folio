@@ -7,6 +7,7 @@ mod dispatch;
 mod quit;
 use crate::{
     App,
+    context::Watching,
     files::{FilesDialog, FilesWindow, FilesWindows, Response},
     panels::Panels,
     programs::{Catalog, Launcher, Program},
@@ -40,6 +41,8 @@ pub enum Dialog {
     },
     Files(FilesDialog),
     Programs(Launcher),
+    /// What Folio sees of a program, and whether it may look.
+    Context,
     Review(String, Option<Panel>),
     Quit(Quit),
 }
@@ -55,6 +58,8 @@ pub enum Message {
     Thumbnail,
     Minute,
     Model(u64, App, Result<String>),
+    /// A window, which watch on it, and the reading.
+    Seen(folio_wayland::WindowId, u64, folio_context::Seen),
 }
 /// Deliver results from background work and wake the event loop.
 #[derive(Clone)]
@@ -93,6 +98,7 @@ pub struct Desktop {
     pub files: FilesWindows,
     pub panels: Panels,
     pub plugins: Plugins,
+    pub watching: Watching,
     pub programs: Catalog,
     /// For native programs.
     pub keyboard: folio_wayland::Keyboard,
@@ -125,6 +131,7 @@ impl Desktop {
             files,
             panels: Panels::default(),
             plugins: Plugins::default(),
+            watching: Watching::default(),
             programs: Catalog::from_env(),
             keyboard: Default::default(),
             blur: true,
@@ -160,6 +167,19 @@ impl Desktop {
             Dialog::Programs(launcher) => Some(launcher),
             _ => None,
         }
+    }
+    /// Start or stop watching the program of this window.
+    fn watch(&mut self, app: App, on: bool) -> Result<()> {
+        let App::Guest(id) = app else {
+            bail!("Folio can only watch other programs")
+        };
+        if on {
+            let open = self.windows.names.keys().copied();
+            self.watching.start(id.client, open, &self.outbox)?;
+        } else {
+            self.watching.stop(id.client);
+        }
+        Ok(())
     }
     fn take_dialog(&mut self) -> Option<Dialog> {
         self.dialog.take().map(|d| d.kind)
@@ -256,6 +276,7 @@ impl Desktop {
                     self.open_dialog(app, Dialog::Review(html, parsed));
                 }
             }
+            Message::Seen(id, serial, seen) => self.watching.receive(id, serial, seen),
             Message::Thumbnail => {}
         }
         Ok(())

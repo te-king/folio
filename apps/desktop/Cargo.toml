@@ -30,6 +30,7 @@ serde_json.workspace = true
 tempfile.workspace = true
 toml.workspace = true
 folio-html.workspace = true
+folio-context.workspace = true
 folio-files = { path = "../../crates/files" }
 winit = "=0.31.0-beta.5"
 # Load the system font library at runtime on Linux.
@@ -50,7 +51,7 @@ name = "folio-desktop"
 maintainer = "te-king <te-king@users.noreply.github.com>"
 section = "x11"
 depends = "$auto, libfontconfig1, libwayland-client0, libxkbcommon0, libxkbcommon-x11-0, xkb-data"
-recommends = "fonts-noto-core, libvulkan1, mesa-vulkan-drivers, xwayland"
+recommends = "at-spi2-core, fonts-noto-core, libvulkan1, mesa-vulkan-drivers, xwayland"
 extended-description = "Folio shows Wayland and X11 programs, a file browser and an optional local assistant in one window."
 assets = [
     ["target/release/folio", "usr/bin/", "755"],

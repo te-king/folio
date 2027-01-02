@@ -214,6 +214,12 @@ impl Client {
         for (client, opener) in updates.connected {
             session.connected(client, opener);
         }
+        for (client, pid) in updates.pids {
+            self.state.watching.launched(client, pid);
+        }
+        for (&id, title) in &updates.titles {
+            self.state.watching.titled(id, title);
+        }
         let repaint = !updates.windows.is_empty();
         let mut rebuild = !updates.exits.is_empty();
         let mut focus = FocusBatch {
@@ -300,6 +306,7 @@ impl Client {
         }
         for (index, result) in exits {
             session.disconnected(index);
+            self.state.watching.exited(index);
             let ids: Vec<_> = self
                 .state
                 .windows

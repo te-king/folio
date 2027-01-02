@@ -9,6 +9,7 @@
 | `crates/html` | The allowed HTML for panels, and its calculations |
 | `crates/interaction` | The protocol for programs that offer their own controls |
 | `crates/assistant` | Requests to a local model |
+| `crates/context` | What other programs show, through accessibility |
 | `tools/eval` | Scoring of model answers |
 
 `scripts/check-boundaries.sh` checks that only the first and third depend on any display or rendering code.
@@ -165,6 +166,16 @@ The shell owns presentation. Only a host action or launch option chooses a place
 A panel always retains its original target and grants. Detachment preserves entered values, and closing its source closes any detached panel. Without grants a panel has only its own fields and calculations, and no access to processes, files or the program.
 
 Clicks over a guest reach Smithay only when Blitz hits the actual native surface or an existing guest pointer grab owns the sequence. A focused popup suspends the guest keyboard seat and scopes Tab traversal to its own controls. A click back in the client or popup dismissal restores the seat. Native xdg popups retain their own lifecycle.
+
+## Watching programs
+
+`crates/context` turns a program's window into a `Snapshot`: its visible elements in reading order, each with a kind, a label, a value and states. It reads the AT-SPI accessibility bus and has no part in drawing or input. A `Watch` has a thread of its own. It reads the tree one level at a time with many calls in flight, then waits for an event from the program before it reads again. It rests for at least three times as long as the reading took. Dropping the watch cancels a read that is under way.
+
+- **Finding the window.** The compositor reports the process of every client and the title of every window. A program is matched by process, and a window by title. If a script started the program, the title has to match, so that another program from the same script is never read by mistake. Two windows with the same title are not guessed.
+- **Secrets.** Password fields are listed without their contents, which are never requested. GTK 4 before 4.18 reports a hidden entry as an ordinary one with its real text, so single-line fields of those versions are not read at all.
+- **Limits.** A snapshot has up to 300 elements and 16 KiB of text, and says so if there was more. Lists are read around the rows in view.
+
+`apps/desktop/src/context.rs` holds the user's choice for each program and the latest snapshot of each window. Both go when the program ends. Programs get two environment variables that make Qt and Firefox describe their windows. Folio does not change the accessibility settings of the desktop outside. `cargo run -p folio-context --example look -- PID TITLE` prints what Folio would see of a program.
 
 ## Optional native interactions
 

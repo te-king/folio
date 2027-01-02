@@ -183,6 +183,8 @@ pub struct Changes {
     /// Clients that connected by themselves, each with the client whose program
     /// started it if that is known.
     pub connected: BTreeMap<usize, Option<usize>>,
+    /// The process of each new client, if it is known.
+    pub pids: BTreeMap<usize, u32>,
     /// Latest title per toplevel.
     pub titles: BTreeMap<WindowId, String>,
     /// Text that a program copied.
@@ -201,6 +203,7 @@ impl Changes {
             && self.cancelled_presses.is_empty()
             && self.drag.is_none()
             && self.connected.is_empty()
+            && self.pids.is_empty()
             && self.titles.is_empty()
             && self.clipboard.is_none()
             && self.cursor.is_none()
@@ -230,6 +233,7 @@ impl Mailbox {
                 current.minimized.extend(batch.minimized);
                 current.exits.extend(batch.exits);
                 current.connected.extend(batch.connected);
+                current.pids.extend(batch.pids);
                 current.titles.extend(batch.titles);
                 current.cancelled_presses.extend(batch.cancelled_presses);
                 current.drag = batch.drag.or(current.drag);
@@ -375,6 +379,10 @@ fn spawn(
         .args(args)
         .env("WAYLAND_SOCKET", "3")
         .env("WAYLAND_DISPLAY", display)
+        // Describe windows to other programs, which Qt and Firefox do only
+        // on request. Nothing reads that unless the user asks for it.
+        .env("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", "1")
+        .env("GNOME_ACCESSIBILITY", "1")
         .stdin(Stdio::null())
         .env_remove("FOLIO_INTERACTION_FD");
     // Without an X server of its own, do not let a program open its window on

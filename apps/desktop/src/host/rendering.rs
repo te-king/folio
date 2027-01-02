@@ -193,10 +193,13 @@ impl Client {
                 changed = true;
             }
         }
-        if let Some(list) = &next.programs
-            && previous.programs.as_ref().map(|p| &p.0) != Some(&list.0)
+        if let Some((mount, list)) = &next.list
+            && previous
+                .list
+                .as_ref()
+                .is_none_or(|(old, before)| old != mount || before.0 != list.0)
         {
-            let id = dom.get_element_by_id("programs").expect("open dialog");
+            let id = dom.get_element_by_id(mount).expect("open dialog");
             dom.mutate().set_inner_html(id, &list.0);
             changed = true;
         }

@@ -54,6 +54,18 @@ layout = "de"
 folio --files --embed foot --embed gedit notes.txt
 ```
 
+## Let Folio watch a program
+
+Folio can read what a program shows: its text, fields and buttons. Select the eye in the title bar of a window, then **Start watching**. The title bar says **Watching** until you stop. Select it to see what Folio sees, updated as the program changes.
+
+![A list of everything that Folio sees in a small window](previews/watching.png)
+
+- It is off for every program until you turn it on, and off again after the program closes.
+- It covers all windows of that program. Folio only reads, and leaves out password fields.
+- Nothing is saved or sent, and Ask Folio does not use it yet.
+
+Programs describe themselves through the same service that screen readers use, which needs `at-spi2-core`. Most GTK and Qt programs work, but many terminals say nothing. Chrome and programs built on it share the contents of a window only when started with `--force-renderer-accessibility`. With GTK 4 before 4.18, as in Ubuntu 24.04, Folio skips all single-line fields, because these versions give away hidden passwords.
+
 ## Ask Folio
 
 **Ask Folio** adds a small panel to a window, with notes, fields and calculations that you describe. It needs [Ollama](https://ollama.com) and a model on your machine, chosen with `--model NAME` or in the settings. Folio checks the model's answer against [a short list of allowed HTML](docs/HTML.md) and shows it to you before using it. Your files and their names are never sent to the model.
