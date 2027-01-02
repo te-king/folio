@@ -52,7 +52,7 @@ maintainer = "te-king <te-king@users.noreply.github.com>"
 section = "x11"
 depends = "$auto, libfontconfig1, libwayland-client0, libxkbcommon0, libxkbcommon-x11-0, xkb-data"
 recommends = "at-spi2-core, fonts-noto-core, libvulkan1, mesa-vulkan-drivers, xwayland"
-extended-description = "Folio shows Wayland and X11 programs, a file browser and an optional local assistant in one window."
+extended-description = "Folio shows Wayland and X11 programs, a file browser and an optional assistant in one window."
 assets = [
     ["target/release/folio", "usr/bin/", "755"],
     ["../../packaging/io.github.te_king.Folio.desktop", "usr/share/applications/", "644"],

@@ -187,10 +187,7 @@ fn html_press_cannot_cancel_a_reopened_dialog() {
     c.dom.set_focus_to(ask);
     c.enter();
     c.send(UiEventData::PointerUp(release));
-    assert!(matches!(
-        c.state.open(),
-        Some(crate::state::Dialog::Ask { .. })
-    ));
+    assert!(matches!(c.state.open(), Some(crate::state::Dialog::Ask)));
     c.click(cancel);
     assert!(c.state.dialog.is_none());
 }

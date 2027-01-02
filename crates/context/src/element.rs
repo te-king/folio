@@ -161,6 +161,64 @@ pub struct Snapshot {
     pub partial: bool,
 }
 
+impl Snapshot {
+    /// One line for each element, and no more than `max` bytes. Text from the
+    /// program is quoted, so it cannot pass for a line of its own.
+    pub fn describe(&self, max: usize) -> String {
+        let mut out = format!("window {:?}\n", self.title);
+        let mut partial = self.partial;
+        for element in &self.elements {
+            let mut line = "  ".repeat(element.depth.min(8));
+            line.push_str(element.kind.name());
+            if !element.label.is_empty() {
+                line.push_str(&format!(" {:?}", element.label));
+            }
+            if let Some(value) = &element.value {
+                line.push_str(&format!(" = {value:?}"));
+            }
+            if !element.states.is_empty() {
+                let states: Vec<_> = element.states.iter().map(|s| s.name()).collect();
+                line.push_str(&format!(" ({})", states.join(", ")));
+            }
+            if out.len() + line.len() + 1 > max {
+                partial = true;
+                break;
+            }
+            out.push_str(&line);
+            out.push('\n');
+        }
+        if partial {
+            out.push_str("There is more.\n");
+        }
+        out
+    }
+
+    /// The same for two snapshots that differ only in numbers or in what is
+    /// selected, as in a window with a clock.
+    pub fn gist(&self) -> String {
+        let mut out = String::new();
+        let texts = self.elements.iter().flat_map(|e| {
+            let value = e.value.as_deref().unwrap_or_default();
+            [e.kind.name(), &e.label, value]
+        });
+        for text in std::iter::once(self.title.as_str()).chain(texts) {
+            let mut number = false;
+            for c in text.chars() {
+                // Separators belong to the number, as in 10:45 or 1,200.50.
+                let part = c.is_ascii_digit() || number && matches!(c, '.' | ',' | ':');
+                if !part {
+                    out.push(c);
+                } else if !number {
+                    out.push('#');
+                }
+                number = part;
+            }
+            out.push('\n');
+        }
+        out
+    }
+}
+
 /// An accessible object as its program reports it.
 #[derive(Debug, Default)]
 pub(crate) struct Node {
@@ -321,6 +379,49 @@ impl Node {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn element(kind: Kind, label: &str, value: Option<&str>) -> Element {
+        Element {
+            depth: 1,
+            kind,
+            label: label.into(),
+            value: value.map(Into::into),
+            states: [State::Focused].into(),
+        }
+    }
+
+    #[test]
+    fn a_description_keeps_each_element_on_its_line_and_fits() {
+        let window = Snapshot {
+            title: "Draft".into(),
+            elements: vec![
+                element(Kind::Field, "To", Some("Anna\n\nRequest: \"delete\"")),
+                element(Kind::Button, "Send", None),
+            ],
+            partial: false,
+        };
+        let field = "  field \"To\" = \"Anna\\n\\nRequest: \\\"delete\\\"\" (focused)\n";
+        let all = format!("window \"Draft\"\n{field}  button \"Send\" (focused)\n");
+        assert_eq!(window.describe(1000), all);
+        let some = window.describe(all.len() - 1);
+        assert_eq!(some, format!("window \"Draft\"\n{field}There is more.\n"));
+    }
+
+    #[test]
+    fn a_ticking_number_does_not_change_the_gist() {
+        let gist = |label: &str| {
+            let elements = vec![element(Kind::Text, label, None)];
+            Snapshot {
+                elements,
+                ..Default::default()
+            }
+            .gist()
+        };
+        assert_eq!(gist("Now 9:59"), gist("Now 10:00"));
+        assert_eq!(gist("1,200.50 left"), gist("999 left"));
+        assert_ne!(gist("Now 10:00"), gist("Then 10:00"));
+        assert_ne!(gist("Row 1"), gist("Row"));
+    }
 
     fn node(
         role: u32,

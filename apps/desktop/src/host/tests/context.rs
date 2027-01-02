@@ -1,7 +1,23 @@
 //! Watch real programs over the accessibility bus.
 use super::*;
 use folio_context::{Kind, Seen, Snapshot, State};
-use std::time::{Duration, Instant};
+use std::{
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+/// Answers at once, and reports each request.
+struct Model(mpsc::Sender<String>);
+impl folio_assistant::Provider for Model {
+    fn answer(&self, r: &folio_assistant::Request, _: &dyn Fn() -> bool) -> Result<String> {
+        self.0.send(r.prompt.clone())?;
+        Ok(if r.prompt.contains("= \"Lunch\"") {
+            include_str!("../../../../../examples/panel.html").into()
+        } else {
+            "<aside hidden></aside>".into()
+        })
+    }
+}
 
 fn look(c: &Client, id: WindowId) -> Option<&Snapshot> {
     match c.state.watching.seen(id)? {
@@ -111,6 +127,81 @@ Gtk.main()"#,
     for id in [FIRST, second] {
         assert!(c.state.watching.seen(id).is_none());
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires GTK3, PyGObject and an AT-SPI session bus"]
+fn interaction_watch_offers_panels_that_fit_the_window() -> Result<()> {
+    let mut c = start(
+        r#"import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, GLib
+window = Gtk.Window(title="Trip")
+window.set_default_size(400, 300)
+box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+plan = Gtk.Entry(text="Lunch")
+clock = Gtk.Label(label="Ticks 0")
+for child in [plan, Gtk.Entry(text="hunter2", visibility=False), clock]:
+    box.add(child)
+window.add(box)
+window.show_all()
+count = 0
+def tick():
+    global count
+    count += 1
+    clock.set_text("Ticks %d" % count)
+    return True
+GLib.timeout_add(100, tick)
+plan.connect("activate", lambda entry: entry.set_text("Done"))
+Gtk.main()"#,
+    )?;
+    let (tx, requests) = mpsc::channel();
+    let pace = folio_assistant::Pace {
+        settle: Duration::from_millis(50),
+        patience: Duration::from_millis(200),
+        rest: Duration::from_millis(50),
+    };
+    let app = App::Guest(FIRST);
+    c.state.assistant = crate::assistant::Assistant::with(Model(tx), "small".into(), None, pace);
+    c.state.command(app, "watch", "")?;
+    wait(&mut c, "a suggestion", |c| {
+        c.state.assistant.suggestion(app).is_some()
+    });
+    let sent: Vec<_> = requests.try_iter().collect();
+    assert!(sent.iter().all(|r| !r.contains("hunter2")), "{sent:?}");
+    assert!(sent.last().unwrap().contains(folio_html::SUGGEST));
+    // The clock alone is no reason to ask again.
+    let quiet = Instant::now();
+    while quiet.elapsed() < Duration::from_secs(1) {
+        c.state.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(requests.try_recv().is_err());
+
+    c.update();
+    c.dom.resolve_at_time_origin();
+    assert!(c.state.panels.get(app).is_none());
+    if let Ok(path) = std::env::var("FOLIO_CHIP_PREVIEW") {
+        let pixels = render(&mut c.dom, 1280, 800);
+        image::save_buffer(path, &pixels, 1280, 800, image::ColorType::Rgba8)?;
+    }
+    c.click("[data-action=open-suggestion]");
+    assert!(c.state.panels.popup(app));
+    assert!(c.dom.query_selector(".chip").unwrap().is_none());
+
+    // The program moves on. The panel stays until the user closes it.
+    c.click("#wayland-0-0");
+    c.enter();
+    wait(&mut c, "the next request", |c| {
+        look(c, FIRST).is_some_and(|w| w.describe(1000).contains("Done"))
+    });
+    let next = requests.recv_timeout(Duration::from_secs(5))?;
+    assert!(next.contains("= \"Done\"") && next.contains("<aside"));
+    assert!(c.state.panels.get(app).is_some());
+
+    c.state.command(app, "unwatch", "")?;
+    assert!(c.state.assistant.suggestion(app).is_none());
     Ok(())
 }
 

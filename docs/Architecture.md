@@ -8,7 +8,7 @@
 | `crates/files` | Safe read-only access to folders, previews and the browser's state |
 | `crates/html` | The allowed HTML for panels, and its calculations |
 | `crates/interaction` | The protocol for programs that offer their own controls |
-| `crates/assistant` | Requests to a local model |
+| `crates/assistant` | Requests to a model, and when to make them |
 | `crates/context` | What other programs show, through accessibility |
 | `tools/eval` | Scoring of model answers |
 
@@ -88,7 +88,7 @@ The buffer path validates XRGB8888 and ARGB8888 `wl_shm` buffers, copies cropped
 
 The shell resolves one keyboard destination. Host blur suspends delivery. A modal takes priority over the switcher, followed by the active window or the desktop when none is active. `host/focus.rs` applies this decision to both Blitz and the Wayland seat. Editor restoration requires the same live shell ID and a field inside the matching frame. Tab traversal is scoped to the modal, focused popup, or active HTML window and dock. Wayland clients handle their own Tab events while the seat is focused.
 
-Ask Folio targets the selected window. Opening or cancelling Ask preserves that window and its placement. A client exit invalidates its request, closes associated panels and leaves any open review with a window-closed message.
+Ask Folio targets the selected window. Opening or cancelling Ask preserves that window and its placement. A client exit invalidates its request, closes associated panels and replaces its open dialog with a window-closed message.
 
 `crates/wayland` reports each toplevel's parent, modal hint and first frame apart from its images. `windows/native.rs` turns them into focus changes once per batch of updates:
 
@@ -143,9 +143,9 @@ This is a nested compositor. Shared-memory copies, default XKB input and clippin
 
 `clock.rs` formats local time and wakes the host on each minute. The files library owns listing snapshots, navigation, search and preview workers. Disk paths are relative to a directory descriptor and resolved with Linux openat2 beneath the root, excluding symlinks and other mounts. Text and image previews have byte limits. A failed directory load leaves the old listing in place. File commands carry a snapshot ID so an old click cannot address a different listing.
 
-The desktop maps trusted controls to commands, reads text from the Blitz editor and drives the app libraries. Each target has one replaceable assistant panel. Entered values live with the target's panel and carry over to fields of the same name. A generation is scoped to its requesting app and dialog. Cancelled or superseded responses cannot replace the user's current panel. Cancelling an in-flight HTTP request discards the response when it arrives.
+The desktop maps trusted controls to commands, reads text from the Blitz editor and drives the app libraries. Each target has one replaceable assistant panel. Entered values live with the target's panel and carry over to fields of the same name. An answer never replaces a panel by itself. It waits until the user opens it.
 
-`crates/html` tokenizes model HTML with html5ever. It rejects malformed or unrecognized fragments before they reach the DOM. Typed blocks are rendered through the same escaped templates as native controls. No model source is interpolated as raw HTML. `folio_assistant::ollama` supplies loopback transport, shared by the desktop and headless evaluator.
+`crates/html` tokenizes model HTML with html5ever. It rejects malformed or unrecognized fragments before they reach the DOM. Typed blocks are rendered through the same escaped templates as native controls. No model source is interpolated as raw HTML. The desktop and the headless evaluator send the same requests through `folio_assistant::Model`.
 
 See [the panel contract](HTML.md).
 
@@ -181,7 +181,7 @@ Clicks over a guest reach Smithay only when Blitz hits the actual native surface
 
 `crates/interaction` defines a versioned request/reply protocol. `plugins.rs` in the desktop runs a bounded worker per channel. `crates/wayland` transfers an optional file descriptor when spawning a client, reports its PID and handles Wayland independently of the interaction protocol. It reports client move and resize requests with the shell's `Drag` type. The host can alternatively start an adapter executable connected over stdin and stdout. A launch has at most one provider. Only the first native window receives its grant.
 
-`apps/desktop/src/state/interaction.rs` binds the provider to that window. Its snapshot supplies data for validated `data-bind` fields. Model review and app review are separate. Inspection and preparation are cancellable. Late responses are ignored. Once the user confirms, the host waits for readback or reports an uncertain outcome. The app must revalidate its private target identity and values before writing. Undo uses the same path with the prior values.
+`apps/desktop/src/state/interaction.rs` binds the provider to that window. Its snapshot supplies data for validated `data-bind` fields. Opening a panel from a model never changes the app. That takes a separate review. Inspection and preparation are cancellable. Late responses are ignored. Once the user confirms, the host waits for readback or reports an uncertain outcome. The app must revalidate its private target identity and values before writing. Undo uses the same path with the prior values.
 
 The protocol carries typed data and constrained arithmetic. The shell renders the diff, confirmation controls and errors. Optional adapters run with the user's privileges. See [Native interaction plugins](Interactions.md) for the trust model, GTK example, Calc integration and AT-SPI limits.
 
@@ -189,4 +189,19 @@ A snapshot grants typed properties. It can also grant read-only or selectable co
 
 Files uses the protocol's rule for unsafe characters in displayed names, and `folio-html` its rules for names and ranges. An optional sidecar that cannot start leaves the program available. An explicit `--inspect` reports the failure and ends Folio.
 
-The assistant's single worker keeps only the latest waiting request. Cancelling drops queued work and suppresses late answers, but a request already sent to Ollama can run until it times out.
+## Asking a model
+
+`crates/assistant` has two parts. `Model` turns a request into an answer, with Ollama or a server that has `/chat/completions`. It follows no redirects, allows plain HTTP only on this computer, and reads the answer as it is written, so that it can hang up when the answer is no longer wanted. The server then stops too.
+
+`Queue` decides when. It runs one request at a time and holds at most one suggestion per window.
+
+| Request | Starts | If another request is running |
+| --- | --- | --- |
+| Ask Folio | At once | A suggestion gives way and starts again later. An earlier question finishes first |
+| A suggestion | After 2 seconds without a change, or 10 seconds after the first one | It waits |
+
+After a suggestion, its window rests for 15 seconds or three times as long as the answer took.
+
+`apps/desktop/src/assistant.rs` keeps the state of each window. It asks for a suggestion only if `Snapshot::gist` changed, which leaves out numbers and the selection. Every answer carries a serial, so one for a closed window or an earlier question is dropped. Suggestions are also dropped while a question or its answer waits, and their problems appear only in **What Folio sees**. The panel is parsed when it arrives and again when the user opens it, because the program may have changed its controls.
+
+Text from a window is untrusted. Each element is quoted on its own line of the request, and the model is told to treat it as data. That does not stop every trick, so the real limit is the panel language, which has no links, scripts or actions beyond the granted ones.

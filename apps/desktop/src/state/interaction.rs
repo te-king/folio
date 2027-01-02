@@ -111,18 +111,8 @@ impl Desktop {
     }
     fn submit(&mut self, app: App, job: Job, request: Request) -> Result<()> {
         let id = self.next_request();
-        let generating = matches!(
-            self.dialog,
-            Some(Modal {
-                kind: Dialog::Ask { pending: Some(_) },
-                ..
-            })
-        );
         let plugin = self.plugins.get_mut(app)?;
-        ensure!(
-            plugin.busy.is_none() && !generating,
-            "Wait for the previous request"
-        );
+        ensure!(plugin.busy.is_none(), "Wait for the previous request");
         plugin.connection.send(id, request)?;
         plugin.busy = Some(id);
         self.open_dialog(app, Dialog::Waiting(id, job));
@@ -353,13 +343,9 @@ mod tests {
         }
         assert!(crate::view::page(&d).contains("Secret &lt;img&gt;"));
         let html = "<aside aria-label='Forecast'><input data-bind='a1'><output data-calc='a1 * 2'>Double</output></aside>";
-        assert!(
-            d.parse_proposal(App::Guest(WindowId::first(1)), html)
-                .is_err()
-        );
-        let request = d.wait_for_model(owner);
-        d.receive(Message::Model(request, owner, Ok(html.into())))?;
-        d.command(owner, "accept", "")?;
+        assert!(folio_html::parse(html, &d.grants(App::Guest(WindowId::first(1)))).is_err());
+        d.answer(owner, html)?;
+        d.command(owner, "open-suggestion", "")?;
         assert_eq!(d.panels.get(owner).unwrap().values.get("a1"), Some(12345));
         assert!(d.binding(owner).is_some());
         assert!(d.plugins.connections[&owner].busy.is_none());
@@ -428,7 +414,7 @@ mod tests {
         exchange(&mut d, &socket, reply)?;
         let binding = d.binding(owner).unwrap();
         let source = &d.panels.get(owner).unwrap().source;
-        let instructions = folio_html::Instructions::new(&binding.grants());
+        let instructions = folio_html::Instructions::new(&binding.grants(), false);
         for private in ["private", "Private", "Full colour", "Proof preview"] {
             assert!(!instructions.system.contains(private));
             assert!(!source.contains(private));
@@ -439,13 +425,9 @@ mod tests {
         d.panel_command(owner, "toggle:color", "")?;
         d.panel_command(owner, "pick:pages:0", "")?;
         let html = r#"<aside aria-label="Proof"><ol data-bind="pages"></ol><button data-invoke="proof"></button></aside>"#;
-        assert!(
-            d.parse_proposal(App::Guest(WindowId::first(1)), html)
-                .is_err()
-        );
-        let request = d.wait_for_model(owner);
-        d.receive(Message::Model(request, owner, Ok(html.into())))?;
-        d.command(owner, "accept", "")?;
+        assert!(folio_html::parse(html, &d.grants(App::Guest(WindowId::first(1)))).is_err());
+        d.answer(owner, html)?;
+        d.command(owner, "open-suggestion", "")?;
         assert!(d.plugins.connections[&owner].busy.is_none());
         assert!(d.panel_command(owner, "toggle:color", "").is_err());
         let b = d.binding(owner).unwrap();
@@ -472,13 +454,11 @@ mod tests {
         assert_eq!(proposal.change.values["pages"], proposed["pages"]);
         d.command(owner, "cancel", "")?;
         assert!(d.command(owner, "confirm-change", "").is_err());
-        let request = d.wait_for_model(owner);
-        d.receive(Message::Model(
-            request,
+        d.answer(
             owner,
-            Ok(r#"<aside aria-label="Subset"><ol data-bind="pages"></ol></aside>"#.into()),
-        ))?;
-        d.command(owner, "accept", "")?;
+            r#"<aside aria-label="Subset"><ol data-bind="pages"></ol></aside>"#,
+        )?;
+        d.command(owner, "open-suggestion", "")?;
         assert!(d.panel_command(owner, "invoke:proof", "").is_err());
         Ok(())
     }

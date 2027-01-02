@@ -159,9 +159,9 @@ A model can arrange the granted elements in a fragment like [proof.html](../exam
 </aside>
 ```
 
-With `--model` enabled, inspect Print Studio first. Ask for a panel that puts project and paper first, with the proof action after its inputs. Only keys, widget kinds, argument names, the previous panel definition and the user request go into the model prompt. Folio keeps actual values, options, row IDs, contents, provider labels, facts, review notes and tokens local. Information you put in your own prompt is part of the request.
+With a model in the settings, inspect Print Studio first. Ask for a panel that puts project and paper first, with the proof action after its inputs. Only keys, widget kinds, argument names, the previous panel definition and the user request go into the model prompt. Folio keeps actual values, options, row IDs, contents, provider labels, facts, review notes and tokens local. Information you put in your own prompt is part of the request. So is the text in the window if you let Folio watch the program.
 
-Each grant may be referenced once. Declare every required input before the corresponding action button. The host supplies the widgets, button caption and argument values. Additional attributes, literal items, button contents, hidden arguments and arbitrary commands are rejected. Calculations can reference earlier writable integer inputs. Accepting a model panel never runs an action. An omitted field loses its draft. A panel with no grant references loses the binding. Open **App controls** again to start over.
+Each grant may be referenced once. Declare every required input before the corresponding action button. The host supplies the widgets, button caption and argument values. Additional attributes, literal items, button contents, hidden arguments and arbitrary commands are rejected. Calculations can reference earlier writable integer inputs. Opening a model's panel never runs an action. An omitted field loses its draft. A panel with no grant references loses the binding. Open **App controls** again to start over.
 
 ## Package a provider
 

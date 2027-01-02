@@ -1,5 +1,6 @@
 //! The user's settings file. Command line options win over it.
 use anyhow::{Context, Result, ensure};
+use folio_assistant::Model;
 use folio_wayland::Keyboard;
 use serde::Deserialize;
 use std::{fs, io::ErrorKind, path::Path, path::PathBuf};
@@ -9,8 +10,7 @@ use std::{fs, io::ErrorKind, path::Path, path::PathBuf};
 pub struct Config {
     /// The folder that Files opens.
     pub root: Option<PathBuf>,
-    /// An installed Ollama model for Ask Folio.
-    pub model: Option<String>,
+    pub assistant: AssistantConfig,
     /// Programs to start with Folio, by the name of their `.desktop` file.
     pub startup: Vec<String>,
     /// The command that runs another one in a terminal window.
@@ -18,6 +18,34 @@ pub struct Config {
     /// Blur what is behind the glass of windows and the dock. On by default.
     pub blur: Option<bool>,
     keyboard: KeyboardConfig,
+}
+
+/// The model that writes panels.
+#[derive(Debug, Default, PartialEq, Deserialize)]
+#[serde(default, rename_all = "kebab-case", deny_unknown_fields)]
+pub struct AssistantConfig {
+    model: Option<String>,
+    /// A server with `/chat/completions`. Ollama on this computer otherwise.
+    url: Option<String>,
+    /// Holds the key for that server.
+    key_file: Option<PathBuf>,
+}
+impl AssistantConfig {
+    /// A name from the command line wins over the one here.
+    pub fn model(&self, name: Option<&str>) -> Result<Option<Model>> {
+        let Some(name) = name.or(self.model.as_deref()) else {
+            return Ok(None);
+        };
+        Model::new(name, self.url.as_deref(), self.key_file.as_deref()).map(Some)
+    }
+}
+
+/// A path that can start with `~/`.
+fn expand(path: &mut PathBuf) -> Result<()> {
+    if let Ok(rest) = path.strip_prefix("~") {
+        *path = std::env::home_dir().context("No home folder")?.join(rest);
+    }
+    Ok(())
 }
 
 /// XKB names, as in `setxkbmap` or `/etc/default/keyboard`.
@@ -55,12 +83,12 @@ impl Config {
     fn parse(text: &str) -> Result<Self> {
         let mut config: Self = toml::from_str(text)?;
         if let Some(root) = &mut config.root {
-            if let Ok(rest) = root.strip_prefix("~") {
-                *root = std::env::home_dir()
-                    .context("No home folder for root")?
-                    .join(rest);
-            }
+            expand(root)?;
             ensure!(root.is_absolute(), "root must start with / or ~/");
+        }
+        if let Some(key) = &mut config.assistant.key_file {
+            expand(key)?;
+            ensure!(key.is_absolute(), "key-file must start with / or ~/");
         }
         ensure!(
             config.terminal.as_ref().is_none_or(|t| !t.is_empty()),
@@ -95,7 +123,7 @@ mod tests {
             config.root,
             Some(std::env::home_dir().unwrap().join("Documents"))
         );
-        assert!(config.model.is_some() && config.terminal.is_some());
+        assert!(config.assistant.model(None).unwrap().is_some() && config.terminal.is_some());
         assert!(!config.startup.is_empty() && config.blur.is_some());
         let keyboard = config.keyboard();
         assert_eq!((&*keyboard.layout, keyboard.repeat_rate), ("us,de", 30));
@@ -114,7 +142,8 @@ mod tests {
             ("terminal = []", "terminal"),
             ("[keyboard]\nlayout = 'nowhere'", "keyboard layout"),
             ("[keyboard]\nrepeat-rate = -1", "repeat-rate"),
-            ("model =", "model"),
+            ("[assistant]\nmodel =", "model"),
+            ("[assistant]\nkey-file = 'key'", "key-file must start"),
         ] {
             fs::write(&path, text).unwrap();
             let error = format!("{:#}", Config::read(&path).unwrap_err());

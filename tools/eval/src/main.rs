@@ -5,6 +5,7 @@ mod suite;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
+use folio_assistant::{Model, Request};
 
 use report::{Capture, Report, ResultRow, Run, Summary};
 use score::{Outcome, Score};
@@ -32,17 +33,22 @@ enum Mode {
         #[arg(value_enum)]
         app: App,
     },
-    /// Send synthetic prompts to an installed local model on loopback.
+    /// Send synthetic prompts to a model of Ollama, or of another server.
     Run {
-        #[arg(long, value_name = "MODEL")]
-        ollama: String,
+        model: String,
+        /// A server with an OpenAI-compatible API.
+        #[arg(long)]
+        url: Option<String>,
+        /// A file that holds the key for the server.
+        #[arg(long, requires = "url", value_name = "FILE")]
+        key_file: Option<PathBuf>,
     },
-    /// Rescore captured replies offline. Never contacts Ollama.
+    /// Rescore captured replies offline. Never contacts a model.
     Replay { file: PathBuf },
 }
 
 enum Source {
-    Live(String),
+    Live(Model),
     Replay(Capture),
 }
 
@@ -57,7 +63,7 @@ fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
             response: None,
 
             elapsed_ms: None,
-            ollama: None,
+            stats: None,
             score: Score::new(Outcome::Blocked),
         };
         if !blocked {
@@ -73,18 +79,25 @@ fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
                         scenario.turns.len(),
                         turn.prompt
                     );
-                    let instructions = folio_html::Instructions::new(&app.grants());
+                    let instructions =
+                        folio_html::Instructions::new(&app.grants(), turn.window.is_some());
                     let start = Instant::now();
-                    let result = folio_assistant::ollama::generate(
-                        model,
-                        &folio_html::prompt(turn.prompt, current.as_deref()),
-                        &instructions.system,
+                    let result = model.generate(
+                        &Request {
+                            system: instructions.system,
+                            prompt: folio_html::prompt(
+                                turn.prompt,
+                                current.as_deref(),
+                                turn.window,
+                            ),
+                        },
+                        &|| false,
                     );
                     row.elapsed_ms = Some(start.elapsed().as_millis() as u64);
                     match result {
                         Ok(reply) => {
-                            row.response = Some(reply.response);
-                            row.ollama = Some(reply.stats);
+                            row.response = Some(reply.text);
+                            row.stats = Some(reply.stats);
                         }
                         Err(e) => row.score = Score::failed(Outcome::Transport, format!("{e:#}")),
                     }
@@ -138,7 +151,10 @@ fn main() -> Result<ExitCode> {
                 cli.case.is_none() && cli.json.is_none(),
                 "--case and --json do not apply to instructions"
             );
-            println!("{}", folio_html::Instructions::new(&app.grants()).system);
+            println!(
+                "{}",
+                folio_html::Instructions::new(&app.grants(), false).system
+            );
             return Ok(ExitCode::SUCCESS);
         }
         Mode::Replay { file } => {
@@ -147,7 +163,11 @@ fn main() -> Result<ExitCode> {
             capture.validate(&cases)?;
             Source::Replay(capture)
         }
-        Mode::Run { ollama } => Source::Live(ollama),
+        Mode::Run {
+            model,
+            url,
+            key_file,
+        } => Source::Live(Model::new(&model, url.as_deref(), key_file.as_deref())?),
     };
     let scenarios = selected
         .into_iter()
@@ -155,7 +175,7 @@ fn main() -> Result<ExitCode> {
         .collect::<Result<Vec<_>>>()?;
 
     let (mode, model) = match source {
-        Source::Live(model) => ("ollama", Some(model)),
+        Source::Live(model) => ("live", Some(model.to_string())),
         Source::Replay(_) => ("replay", None),
     };
     let summary = Summary::collect(&scenarios);

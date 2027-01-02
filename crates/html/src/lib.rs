@@ -36,9 +36,17 @@ impl Panel {
         Ok(())
     }
 }
-pub fn prompt(request: &str, current: Option<&str>) -> String {
+/// The request when nobody asked for anything.
+pub const SUGGEST: &str = "Suggest one small panel that helps the user with what this window shows now. Return the current panel unchanged if it still helps. Return <aside hidden></aside> unless a panel would save real work.";
+
+/// `window` is a description of what the window shows, if the user lets Folio
+/// watch it.
+pub fn prompt(request: &str, current: Option<&str>, window: Option<&str>) -> String {
     let current = current.unwrap_or("none");
-    format!("Current panel definition: {current}\nRequest: {request}")
+    let window = window.map_or_else(String::new, |w| {
+        format!("What the window shows, one element per line:\n{w}\n")
+    });
+    format!("{window}Current panel definition: {current}\nRequest: {request}")
 }
 
 type Attrs = BTreeMap<String, String>;
@@ -241,9 +249,9 @@ mod tests {
         );
         assert_eq!(parse("<aside hidden></aside>", &[]).unwrap(), None);
         assert!(
-            Instructions::new(&[])
+            Instructions::new(&[], false)
                 .system
-                .contains("No access to app data")
+                .contains("has no access to app data")
         );
     }
     #[test]

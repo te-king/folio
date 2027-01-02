@@ -27,7 +27,7 @@ pub struct ResultRow {
     pub response: Option<String>,
 
     pub elapsed_ms: Option<u64>,
-    pub ollama: Option<folio_assistant::ollama::Stats>,
+    pub stats: Option<folio_assistant::Stats>,
     #[serde(flatten)]
     pub score: Score,
 }
@@ -93,10 +93,10 @@ impl Summary {
         let replies = runs
             .iter()
             .flat_map(|r| &r.turns)
-            .filter_map(|r| r.ollama.as_ref());
+            .filter_map(|r| r.stats.as_ref());
         if replies.clone().next().is_some() {
-            s.generated_tokens = replies.clone().map(|r| r.eval_count).sum();
-            s.prompt_tokens = replies.map(|r| r.prompt_eval_count).sum();
+            s.generated_tokens = replies.clone().map(|r| r.generated_tokens).sum();
+            s.prompt_tokens = replies.map(|r| r.prompt_tokens).sum();
         }
         timings.sort_unstable();
         let n = timings.len();
@@ -152,7 +152,7 @@ impl Report {
             s.html_replies, s.valid, s.expected_refusals, s.unexpected_refusals
         );
         if let (Some(prompt), Some(generated)) = (s.prompt_tokens, s.generated_tokens) {
-            println!("Ollama tokens   prompt {prompt}   generated {generated}");
+            println!("Tokens   prompt {prompt}   generated {generated}");
         }
         if let (Some(median), Some(p95)) = (s.median_ms, s.p95_ms) {
             println!("Response time   median {median} ms   p95 {p95} ms");
@@ -226,9 +226,9 @@ mod tests {
             response: received.then(String::new),
 
             elapsed_ms: (outcome != Outcome::Blocked).then_some(ms),
-            ollama: received.then(|| {
+            stats: received.then(|| {
                 serde_json::from_value(json!({
-                    "eval_count": tokens, "prompt_eval_count": 12
+                    "generated_tokens": tokens, "prompt_tokens": 12
                 }))
                 .unwrap()
             }),

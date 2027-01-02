@@ -157,6 +157,10 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
   .paired .parent,.paired .slash {display:none}
   .paired .art {max-height:108px}
 }
+@media (max-width:1400px) {
+  /* The name of the folder matters more. */
+  .paired folio-window[data-app|=files] .chip span {display:none}
+}
 @media (max-width:1180px) {
   main.single,main.expanded {--rail:150px;--heading:60px;--inset:12px;--gap:10px}
   .surface-body {flex-direction:column}
@@ -175,6 +179,7 @@ input {min-width:0;background:white;width:100%;height:40px;padding:6px 10px;bord
   .content {flex-direction:column}
   h1,.controls,.parent,.slash,.rail h3 {display:none}
   header {gap:2px}
+  folio-window[data-app|=files] .chip span {display:none}
   .path {font-size:16px;margin-left:8px}
   .tool,.paired .tool {width:34px;height:38px}
   .rail {width:100%;height:38px;flex-direction:row;align-items:center;overflow:auto;gap:2px}
@@ -301,7 +306,14 @@ main.grid {--heading:48px;--inset:10px}
 #programs .choice {flex-shrink:0}
 #programs .choice.selected {background:#eceeff}
 
+/* What the model is doing or has ready, in the title bar */
+.chip {height:30px;min-width:0;max-width:190px;flex-shrink:1;padding:0 11px;gap:6px;font-size:13px;background:rgba(255,255,255,.16);border-radius:10px}
+.chip.ready {font-weight:bold;color:#262d50;background:#f3efff;--hover:white}
+.chip svg {width:15px;height:15px}
+.chip span {min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
 /* What Folio sees of a program */
+.problem {color:#a8321f}
 .watch.watching {width:auto;display:flex;align-items:center;gap:6px;padding:0 10px;color:white;background:#e0503d;border-radius:10px;font-size:13px;font-weight:bold}
 #seen {max-height:400px;margin-bottom:14px;padding:6px 10px;overflow:auto;border:1px solid var(--rule);border-radius:10px;font-size:14px}
 .seen-row {display:flex;align-items:flex-start;gap:10px;padding:5px 0}

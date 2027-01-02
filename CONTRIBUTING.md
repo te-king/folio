@@ -49,8 +49,8 @@ export XDG_RUNTIME_DIR="$(mktemp -d)" GSETTINGS_BACKEND=memory
 `folio-eval` sends a model the same requests as Ask Folio and scores its panels. It needs no display.
 
 ```sh
-cargo run --locked -p folio-eval -- run --ollama MODEL_NAME --json target/run.json
+cargo run --locked -p folio-eval -- run MODEL_NAME --json target/run.json
 cargo run --locked -p folio-eval -- replay target/run.json
 ```
 
-`tools/eval/reference.json` holds hand-written answers. It tests the scorer, not a model.
+Add `--url` and `--key-file` for a server other than Ollama. `tools/eval/reference.json` holds hand-written answers. It tests the scorer, not a model.

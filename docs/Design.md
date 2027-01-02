@@ -13,6 +13,7 @@ Folio should stay readable over any wallpaper and keep out of the way of the pro
 - Labels and icons on the glass are white. Text on the work surface is dark. Aim for a contrast of at least 4.5 to 1.
 - Minimize, maximize and close stay in the same place in every window.
 - A title and the empty space beside it move the window. The edges resize it. Buttons and fields keep their own actions.
+- A panel from a model waits in the title bar, next to the sign that Folio is watching. Nothing that a model does opens, moves or covers a window.
 - Inactive frames are quiet. The active one is dense enough to read over another window.
 - Narrow windows hide secondary actions before they hide navigation.
 

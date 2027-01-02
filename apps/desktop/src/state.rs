@@ -7,6 +7,7 @@ mod dispatch;
 mod quit;
 use crate::{
     App,
+    assistant::{self, Assistant, Suggestion, Ticket},
     context::Watching,
     files::{FilesDialog, FilesWindow, FilesWindows, Response},
     panels::Panels,
@@ -15,6 +16,8 @@ use crate::{
 };
 use actions::Action;
 use anyhow::{Context, Result, bail, ensure};
+use folio_assistant::Model;
+use folio_context::Seen;
 use folio_files::{reads, storage::Source};
 use folio_html::Panel;
 use futures_util::task::AtomicWaker;
@@ -35,15 +38,11 @@ pub enum Dialog {
     Proposal(Proposal),
     Closed,
     OutcomeUnknown,
-    Ask {
-        /// The model request this dialog is waiting for.
-        pending: Option<u64>,
-    },
+    Ask,
     Files(FilesDialog),
     Programs(Launcher),
     /// What Folio sees of a program, and whether it may look.
     Context,
-    Review(String, Option<Panel>),
     Quit(Quit),
 }
 /// Only one dialog is open at a time. It accepts commands from its owner only.
@@ -57,9 +56,10 @@ pub enum Message {
     Disk(u8, u64, reads::Completion),
     Thumbnail,
     Minute,
-    Model(u64, App, Result<String>),
+    /// What the model wrote.
+    Model(Ticket, Result<String>),
     /// A window, which watch on it, and the reading.
-    Seen(folio_wayland::WindowId, u64, folio_context::Seen),
+    Seen(folio_wayland::WindowId, u64, Seen),
 }
 /// Deliver results from background work and wake the event loop.
 #[derive(Clone)]
@@ -86,12 +86,6 @@ pub enum Effect {
     Quit,
 }
 
-/// A local model, if one was chosen.
-pub struct Assistant {
-    pub model: Option<String>,
-    service: folio_assistant::Service,
-}
-
 pub struct Desktop {
     pub clock: String,
     pub windows: WindowBindings,
@@ -107,13 +101,13 @@ pub struct Desktop {
     pub assistant: Assistant,
     pub dialog: Option<Modal>,
     pub error: Option<String>,
-    /// Numbers the requests sent to plugins and the model.
+    /// Numbers the requests sent to plugins.
     requests: u64,
     pub outbox: Outbox,
     pub(crate) rx: mpsc::Receiver<Message>,
 }
 impl Desktop {
-    pub fn new(source: Source, model: Option<String>, live: bool) -> Result<Self> {
+    pub fn new(source: Source, model: Option<Model>, live: bool) -> Result<Self> {
         let (messages, rx) = mpsc::channel();
         let outbox = Outbox {
             messages,
@@ -135,10 +129,7 @@ impl Desktop {
             programs: Catalog::from_env(),
             keyboard: Default::default(),
             blur: true,
-            assistant: Assistant {
-                model,
-                service: folio_assistant::Service::new(folio_assistant::Ollama),
-            },
+            assistant: model.map(Assistant::new).unwrap_or_default(),
             dialog: None,
             error: None,
             requests: 0,
@@ -178,6 +169,11 @@ impl Desktop {
             self.watching.start(id.client, open, &self.outbox)?;
         } else {
             self.watching.stop(id.client);
+            for &window in self.windows.names.keys() {
+                if window.client == id.client {
+                    self.assistant.forget(App::Guest(window));
+                }
+            }
         }
         Ok(())
     }
@@ -228,7 +224,6 @@ impl Desktop {
         }
     }
     fn cancel(&mut self) {
-        self.assistant.service.cancel();
         self.dialog = None;
         self.error = None;
     }
@@ -258,60 +253,87 @@ impl Desktop {
                     self.dialog = None;
                 }
             }
-            Message::Model(id, app, result) => {
-                if let Some(Modal {
-                    owner,
-                    kind: Dialog::Ask { pending },
-                }) = &mut self.dialog
-                    && *owner == app
-                    && *pending == Some(id)
-                {
-                    *pending = None;
-                    let html = result?;
-                    ensure!(
-                        html != "REFUSE",
-                        "This request is outside the available controls"
-                    );
-                    let parsed = self.parse_proposal(app, &html)?;
-                    self.open_dialog(app, Dialog::Review(html, parsed));
-                }
+            Message::Model(ticket, result) => self.answered(ticket, result)?,
+            Message::Seen(id, serial, seen) => {
+                self.watching.receive(id, serial, seen);
+                self.consider(id)?;
             }
-            Message::Seen(id, serial, seen) => self.watching.receive(id, serial, seen),
             Message::Thumbnail => {}
         }
         Ok(())
     }
     fn request(&mut self, app: App, prompt: &str) -> Result<()> {
-        let Some(Modal {
-            kind: Dialog::Ask { pending: None },
-            ..
-        }) = self.dialog
-        else {
-            bail!("Waiting for a response")
-        };
         ensure!(
             !prompt.trim().is_empty() && prompt.len() <= 1024,
             "Enter a short request"
         );
-        let model = self
-            .assistant
-            .model
-            .clone()
-            .context("Use --model to enable local generation")?;
-        let current = self.panels.get(app).map(|l| l.source.clone());
-        let guide = folio_html::Instructions::new(&self.grants(app));
-        let (outbox, id) = (self.outbox.clone(), self.next_request());
-        self.assistant.service.submit(
-            folio_assistant::Request {
-                model,
-                prompt: folio_html::prompt(prompt, current.as_deref()),
-                guide,
-            },
-            move |result| {
-                outbox.send(Message::Model(id, app, result));
-            },
-        )?;
-        self.open_dialog(app, Dialog::Ask { pending: Some(id) });
+        let request = self.describe(app, prompt);
+        self.assistant.ask(app, request, &self.outbox)?;
+        self.dialog = None;
+        Ok(())
+    }
+    /// Look for a suggestion if a watched window has changed.
+    fn consider(&mut self, id: folio_wayland::WindowId) -> Result<()> {
+        let app = App::Guest(id);
+        if let Some(Seen::Window(window)) = self.watching.seen(id)
+            && self.assistant.consider(app, window)
+        {
+            let request = self.describe(app, folio_html::SUGGEST);
+            self.assistant.suggest(app, request, &self.outbox)?;
+        }
+        Ok(())
+    }
+    fn describe(&self, app: App, prompt: &str) -> folio_assistant::Request {
+        let seen = match app {
+            App::Guest(id) => self.watching.seen(id),
+            _ => None,
+        };
+        let seen = match seen {
+            Some(Seen::Window(window)) => Some(&**window),
+            _ => None,
+        };
+        let panel = self.panels.get(app).map(|l| l.source.as_str());
+        assistant::request(prompt, &self.grants(app), panel, seen)
+    }
+    fn answered(&mut self, ticket: Ticket, result: Result<String>) -> Result<()> {
+        if !self.assistant.receive(ticket) {
+            return Ok(());
+        }
+        let Ticket { app, asked, .. } = ticket;
+        let answer = result.and_then(|source| {
+            let refused = source == "REFUSE";
+            ensure!(!refused || !asked, "The model cannot do this with a panel");
+            if refused {
+                return Ok(None);
+            }
+            let panel = folio_html::parse(&source, &self.grants(app))
+                .context("The model did not write a usable panel")?;
+            Ok(panel.map(|panel| Suggestion {
+                title: panel.title,
+                source,
+                asked,
+            }))
+        });
+        if !asked {
+            let current = self.panels.get(app).map(|l| &l.source);
+            let answer = answer.map(|s| s.filter(|s| current != Some(&s.source)));
+            self.assistant.offer(app, answer);
+            return Ok(());
+        }
+        // The user asked to remove the panel.
+        let suggestion = answer?;
+        if suggestion.is_none() {
+            self.discard_panel(app);
+        }
+        self.assistant.offer(app, Ok(suggestion));
+        Ok(())
+    }
+    /// The app may have changed its controls since the model wrote the panel.
+    fn open_suggestion(&mut self, app: App) -> Result<()> {
+        let suggestion = self.assistant.take_suggestion(app);
+        let source = suggestion.context("This suggestion is gone")?.source;
+        let panel = folio_html::parse(&source, &self.grants(app))?.context("Missing panel")?;
+        self.replace_panel(app, source, panel);
         Ok(())
     }
 
@@ -370,12 +392,11 @@ impl Desktop {
     pub fn open(&self) -> Option<&Dialog> {
         self.dialog.as_ref().map(|d| &d.kind)
     }
-    /// Pretend the owner asked the model and wait for its answer.
+    /// Pretend that the user asked and the model wrote this.
     #[cfg(test)]
-    pub fn wait_for_model(&mut self, owner: App) -> u64 {
-        let id = self.next_request();
-        self.open_dialog(owner, Dialog::Ask { pending: Some(id) });
-        id
+    pub fn answer(&mut self, app: App, source: &str) -> Result<()> {
+        let ticket = self.assistant.expect(app);
+        self.receive(Message::Model(ticket, Ok(source.into())))
     }
 }
 /// A panel with every kind of local element, and a small one.
@@ -452,37 +473,63 @@ mod tests {
     }
 
     #[test]
-    fn stale_and_invalid_proposals_never_replace_user_work() {
-        let mut d = desktop();
-        let request = d.wait_for_model(App::FILES);
-        d.install(App::FILES, PANEL.into()).unwrap();
-        d.receive(Message::Model(request, App::FILES, Ok(NOTE.into())))
-            .unwrap();
-        assert!(d.dialog.is_none());
-        let request = d.wait_for_model(App::FILES);
-        assert!(
-            d.receive(Message::Model(
-                request,
-                App::FILES,
-                Ok(NOTE.replace("<p>", "<p onclick=x>"))
-            ))
-            .is_err()
-        );
-        assert_eq!(d.panels.get(App::FILES).unwrap().source, PANEL);
-    }
-    #[test]
-    fn valid_proposals_are_reviewed_and_bound_to_one_app() {
+    fn answers_wait_for_the_user_and_belong_to_one_window() {
         let mut d = pair();
-        d.install(App::Files(2), PANEL.into()).unwrap();
-        let request = d.wait_for_model(App::FILES);
-        d.receive(Message::Model(request, App::FILES, Ok(NOTE.into())))
-            .unwrap();
-        assert!(d.panels.get(App::FILES).is_none());
-        d.command(App::FILES, "accept", "").unwrap();
+        for app in [App::FILES, App::Files(2)] {
+            d.install(app, PANEL.into()).unwrap();
+        }
+        let stale = d.assistant.expect(App::FILES);
+        d.assistant.forget(App::FILES);
+        d.receive(Message::Model(stale, Ok(NOTE.into()))).unwrap();
+        assert!(d.assistant.suggestion(App::FILES).is_none());
+        for bad in ["REFUSE", "<aside><script></script></aside>"] {
+            assert!(d.answer(App::FILES, bad).is_err());
+            assert!(!d.assistant.asking(App::FILES));
+        }
+        assert!(d.command(App::FILES, "open-suggestion", "").is_err());
+
+        d.answer(App::FILES, NOTE).unwrap();
+        let waiting = d.assistant.suggestion(App::FILES).unwrap();
+        assert_eq!(waiting.title, "Reminder");
+        assert_eq!(d.panels.get(App::FILES).unwrap().source, PANEL);
+        d.command(App::FILES, "open-suggestion", "").unwrap();
+        assert!(d.assistant.suggestion(App::FILES).is_none());
         assert_eq!(d.panels.get(App::FILES).unwrap().source, NOTE);
-        d.command(App::FILES, "dismiss", "").unwrap();
+
+        d.answer(App::FILES, "<aside hidden></aside>").unwrap();
         assert!(d.panels.get(App::FILES).is_none());
         assert_eq!(d.panels.get(App::Files(2)).unwrap().source, PANEL);
+    }
+
+    #[test]
+    fn suggestions_never_replace_what_the_user_asked_for() {
+        let mut d = desktop();
+        let asked = d.assistant.expect(App::FILES);
+        let suggested = Ticket {
+            asked: false,
+            ..asked
+        };
+        let suggest = |d: &mut Desktop, source: Result<&str>| {
+            let source = source.map(Into::into);
+            d.receive(Message::Model(suggested, source)).unwrap();
+            let waiting = d.assistant.suggestion(App::FILES);
+            waiting.map(|s| s.title.clone())
+        };
+        assert_eq!(suggest(&mut d, Ok(NOTE)), None);
+        d.receive(Message::Model(asked, Ok(PANEL.into()))).unwrap();
+        let title = d.assistant.suggestion(App::FILES).unwrap().title.clone();
+        assert_eq!(suggest(&mut d, Ok(NOTE)), Some(title));
+        d.command(App::FILES, "open-suggestion", "").unwrap();
+        // Nothing new, nothing useful, or a problem: the user is not disturbed.
+        assert_eq!(suggest(&mut d, Ok(PANEL)), None);
+        assert_eq!(suggest(&mut d, Ok(NOTE)), Some("Reminder".into()));
+        assert!(suggest(&mut d, Ok("<p>")).is_some());
+        assert!(suggest(&mut d, Err(anyhow::anyhow!("Busy"))).is_some());
+        assert_eq!(d.assistant.problem(App::FILES), Some("Busy"));
+        assert_eq!(suggest(&mut d, Ok("<aside hidden></aside>")), None);
+        assert_eq!(d.assistant.problem(App::FILES), None);
+        assert!(d.error.is_none());
+        assert_eq!(d.panels.get(App::FILES).unwrap().source, PANEL);
     }
     #[test]
     fn stale_entry_commands_are_rejected_after_navigation() {
@@ -517,15 +564,14 @@ mod tests {
             d.browser(App::FILES).files.location
         );
         let instance = d.browser(other).opened();
-        let id = d.wait_for_model(other);
-        d.cancel();
+        let ticket = d.assistant.expect(other);
         d.command(other, "close", "")?;
         assert!(d.command(other, "list", "").is_err());
         d.command(App::FILES, "new-files", "")?;
         assert_eq!(other, d.target());
         assert_ne!(d.browser(other).opened(), instance);
-        d.receive(Message::Model(id, other, Ok(PANEL.into())))?;
-        assert!(d.dialog.is_none());
+        d.receive(Message::Model(ticket, Ok(PANEL.into())))?;
+        assert!(d.assistant.suggestion(other).is_none());
         assert!(d.panels.get(other).is_none());
         Ok(())
     }

@@ -94,17 +94,11 @@ impl Desktop {
         self.windows.activate(self.panels.target(app));
         Ok(())
     }
-    pub(in crate::state) fn parse_proposal(&self, app: App, html: &str) -> Result<Option<Panel>> {
-        folio_html::parse(html, &self.grants(app))
-    }
-    pub(in crate::state) fn accept_proposal(
-        &mut self,
-        app: App,
-        src: String,
-        panel: Option<Panel>,
-    ) {
+    /// Show another panel for the same controls, and keep the edits that it
+    /// still shows.
+    pub(in crate::state) fn replace_panel(&mut self, app: App, src: String, panel: Panel) {
         let binding = self.panels.get_mut(app).and_then(|l| l.binding.take());
-        self.publish(app, src, panel);
+        self.publish(app, src, Some(panel));
         if let Some(layer) = self.panels.get_mut(app)
             && let Some(mut binding) = binding
             && binding

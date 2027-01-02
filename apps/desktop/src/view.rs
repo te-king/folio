@@ -1,6 +1,6 @@
 //! Standard HTML controls plus a handful of Folio shell elements. All styling
 //! lives in CSS. Only the built-in stylesheet is inserted as raw text.
-mod context;
+pub mod context;
 pub mod panels;
 use crate::{
     App, files,
@@ -175,11 +175,11 @@ impl Window {
         let title = title.to_owned();
         let (header, view) = match content {
             Content::Window(App::Files(_)) => (
-                files::view::header(s.browser(app), expanded),
+                files::view::header(s, app, expanded),
                 Some(files::view::body(s, app)),
             ),
             Content::Window(App::Guest(id)) => (
-                html! {h1{(icon(guest_icon(&title))) (title)} (context::button(s.watching.watches(id))) (controls(expanded))},
+                html! {h1{(icon(guest_icon(&title))) (title)} (context::suggestion(s,app)) (context::button(s.watching.watches(id))) (controls(expanded))},
                 None,
             ),
             Content::Window(App::Desktop) => unreachable!("the desktop has no window"),

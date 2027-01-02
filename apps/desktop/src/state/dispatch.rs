@@ -31,7 +31,7 @@ impl Desktop {
             }
             A::Ask => {
                 ensure!(app != App::Desktop, "Open a window first");
-                self.open_dialog(app, Dialog::Ask { pending: None });
+                self.open_dialog(app, Dialog::Ask);
             }
             A::Context => {
                 self.open_dialog(app, Dialog::Context);
@@ -79,12 +79,13 @@ impl Desktop {
                 layer.values.adjust(&layer.panel, &name, up)?;
                 return Ok(self.focus(app, from_panel));
             }
-            A::Accept => {
-                let Some(Dialog::Review(source, panel)) = self.take_dialog() else {
-                    bail!("Nothing to review")
-                };
-                self.accept_proposal(app, source, panel);
+            A::OpenSuggestion => {
+                self.open_suggestion(app)?;
                 return Ok(self.focus(app, true));
+            }
+            A::StopAsking => {
+                self.assistant.forget(app);
+                return Ok(Effect::None);
             }
             A::Dismiss => {
                 self.publish(app, String::new(), None);
@@ -147,6 +148,7 @@ impl Desktop {
             Action::Close => match app {
                 App::Files(n) => {
                     self.files.close(n);
+                    self.assistant.forget(app);
                     self.discard_panel(app);
                     self.windows.close(window);
                 }

@@ -5,15 +5,17 @@ use crate::widgets::{icon, tool};
 use crate::{
     App,
     state::{Desktop, actions::Action},
-    view::{AppView, controls, panels::editor},
+    view::{AppView, context, controls, panels::editor},
 };
 use folio_files::{action::FilesAction as F, storage::Kind};
 use maud::{Markup, html};
 
-pub fn header(window: &FilesWindow, maximized: bool) -> Markup {
+pub fn header(s: &Desktop, app: App, maximized: bool) -> Markup {
+    let window = s.browser(app);
     html! {
         h1{(icon("files")) "Files"}
         (browser::toolbar(&window.files, Action::NewFiles))
+        (context::suggestion(s, app))
         (tool(F::Search,"Search","search",!window.files.query().is_empty()))
         div.controls{(controls(maximized))}
     }

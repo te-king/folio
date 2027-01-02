@@ -1,6 +1,6 @@
 # Folio
 
-Folio is a desktop in a window. It runs your Linux programs side by side in one place, with a dock, a program launcher, a read-only file browser and an optional assistant that runs on your own machine.
+Folio is a desktop in a window. It runs your Linux programs side by side in one place, with a dock, a program launcher, a read-only file browser and an optional assistant that can run on your own machine.
 
 ![A terminal in front of Files, with the dock below](previews/floating.png)
 
@@ -62,13 +62,40 @@ Folio can read what a program shows: its text, fields and buttons. Select the ey
 
 - It is off for every program until you turn it on, and off again after the program closes.
 - It covers all windows of that program. Folio only reads, and leaves out password fields.
-- Nothing is saved or sent, and Ask Folio does not use it yet.
+- Nothing is saved. Without a model, nothing is sent anywhere either.
 
 Programs describe themselves through the same service that screen readers use, which needs `at-spi2-core`. Most GTK and Qt programs work, but many terminals say nothing. Chrome and programs built on it share the contents of a window only when started with `--force-renderer-accessibility`. With GTK 4 before 4.18, as in Ubuntu 24.04, Folio skips all single-line fields, because these versions give away hidden passwords.
 
-## Ask Folio
+## Panels from a model
 
-**Ask Folio** adds a small panel to a window, with notes, fields and calculations that you describe. It needs [Ollama](https://ollama.com) and a model on your machine, chosen with `--model NAME` or in the settings. Folio checks the model's answer against [a short list of allowed HTML](docs/HTML.md) and shows it to you before using it. Your files and their names are never sent to the model.
+With a model, Folio can add small panels to a window, with notes, fields and calculations. They come in two ways:
+
+- **Ask Folio** in the dock makes the panel that you describe for the window in front.
+- **Suggestions** come by themselves for programs that Folio watches, when something in the window has changed and a panel would help.
+
+Either way the panel waits as a button in the title bar. It opens when you select it, and never covers the program by itself.
+
+![A suggestion waiting in the title bar, next to the sign that Folio is watching](previews/suggestion.png)
+
+The simplest way to get a model is [Ollama](https://ollama.com), which runs it on your own machine. Name one that you have installed in the settings, or with `--model NAME`:
+
+```toml
+[assistant]
+model = "qwen3:4b"
+```
+
+To use another server with an OpenAI-compatible API, on your computer or elsewhere, set its address too. Put the key in a file that only you can read.
+
+```toml
+[assistant]
+model = "some-model"
+url = "https://models.example.com/v1"
+key-file = "~/.config/folio/key"
+```
+
+**Folio sends the model** your request, the layout of the panel that is open, and, only for programs it watches, the text that it sees in the window. If the model is not on your computer, that text leaves it, and its owner may charge for each change. Folio names the server before you start watching. What you type into panels, your files and their names are not sent.
+
+Folio checks each answer against [a short list of allowed HTML](docs/HTML.md). A panel cannot act on a program without your review, but a model can be wrong, and a suggestion does not change when the window does. Folio waits for a pause in the changes, ignores changes that are only in numbers, such as a clock, and leaves at least 15 seconds between two suggestions for a window.
 
 Programs can also [offer their own controls](docs/Interactions.md) to these panels.
 

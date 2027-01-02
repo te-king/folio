@@ -1,5 +1,6 @@
 //! One document for the desktop. Only trusted Rust templates produce DOM.
 mod app;
+mod assistant;
 mod clock;
 mod config;
 mod context;
@@ -54,7 +55,8 @@ struct Options {
     /// Corner of the owner for floating panels.
     #[arg(long,value_enum,default_value_t=state::Anchor::TopRight)]
     anchor: state::Anchor,
-    /// Enable generation via an installed local Ollama model.
+    /// Use this model instead of the one in the settings. Without a server
+    /// there, it is an installed Ollama model.
     #[arg(long)]
     model: Option<String>,
     /// Write a headless native render.
@@ -108,9 +110,6 @@ pub fn run() -> Result<()> {
             })
             .unwrap_or_default(),
     };
-    if let Some(problem) = &problem {
-        eprintln!("{problem}");
-    }
     let keyboard = config.keyboard();
     let clients = commands(&options.embed)?;
     let registrations =
@@ -130,7 +129,15 @@ pub fn run() -> Result<()> {
         .unwrap_or_else(|| "/".into());
     let source = Source::open(&root)?;
     let live = options.snapshot.is_none() && options.html.is_none();
-    let mut state = state::Desktop::new(source, options.model.or(config.model), live)?;
+    let model = config.assistant.model(options.model.as_deref());
+    let model = model.unwrap_or_else(|e| {
+        problem.get_or_insert(format!("{e:#}"));
+        None
+    });
+    let mut state = state::Desktop::new(source, model, live)?;
+    if let Some(problem) = &problem {
+        eprintln!("{problem}");
+    }
     state.error = problem;
     state.keyboard = keyboard;
     state.blur = config.blur.unwrap_or(true);

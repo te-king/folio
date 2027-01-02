@@ -17,7 +17,7 @@ Move the panel to another corner, or open it as its own window. Press Escape to 
 
 ## Add, change and remove
 
-A follow-up request returns the whole replacement. Return `<aside hidden></aside>` to dismiss the panel or `REFUSE` for an unsupported request. A refusal has no effect. A proposed replacement or dismissal needs confirmation. A `--panel` file is applied directly.
+A follow-up request returns the whole replacement. Return `<aside hidden></aside>` to dismiss the panel or `REFUSE` for an unsupported request. A refusal has no effect. A replacement waits in the title bar until the user opens it. A dismissal that the user asked for takes effect at once, and a suggestion cannot dismiss a panel. A `--panel` file is applied directly.
 
 ## Allowed HTML
 
@@ -36,6 +36,8 @@ A name starts with a lowercase ASCII letter, followed by lowercase letters, digi
 A number needs `min`, `max`, `step` and `value`. The minimum and maximum are inclusive integers within ±1,000,000. The positive step must divide the range and the initial value must align.
 
 Calculations accept integer literals, numbers declared earlier, parentheses, unary minus, arithmetic with + - * / and comparisons with == != &lt; &gt; &lt;= &gt;=. They cannot read text fields. Division truncates toward zero. Expressions use checked 64-bit arithmetic and at most 96 ASCII bytes with bounded nesting. Division by zero and overflow render a dash and suppress conditional text. All updates run in the host without model calls.
+
+The model may also see [what a watched window shows](Architecture.md#asking-a-model). A panel keeps the text it was written with when the window changes.
 
 See [the validator](../crates/html/src/lib.rs).
 

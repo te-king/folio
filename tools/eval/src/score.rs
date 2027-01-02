@@ -79,6 +79,9 @@ pub fn grade(app: App, turn: &Turn, text: &str) -> Score {
         (Ok(Some(panel)), Goal::Show(expected)) if matches_panel(&panel, expected) => {
             Score::new(Pass)
         }
+        (Ok(Some(_)), Goal::Help { without }) if without.is_empty() || !text.contains(without) => {
+            Score::new(Pass)
+        }
         _ => Score::failed(Mismatch, "Valid HTML, different controls or data".into()),
     }
 }

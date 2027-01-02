@@ -231,11 +231,10 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         Dialog::Property{label,..}=>{(label)}
                         Dialog::Closed=>{"Window closed"}
                         Dialog::OutcomeUnknown=>{"Change unconfirmed"}
-                        Dialog::Ask{..}=>{"Ask Folio"}
+                        Dialog::Ask=>{"Ask Folio"}
                         Dialog::Files(dialog)=>{(dialog.title())}
                         Dialog::Programs(_)=>{"Programs"}
                         Dialog::Context=>{"What Folio sees"}
-                        Dialog::Review(_,_)=>{"Review suggestion"}
                         Dialog::Quit(_)=>{}
                     }
                 }
@@ -261,16 +260,13 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                 }
                 Dialog::Closed=>{p{"This request ended when its window closed."}}
                 Dialog::OutcomeUnknown=>{p{"The window closed before we could confirm the result. The change may have taken effect. Check the app before retrying."}}
-                Dialog::Ask{pending}=>{
-                    @if let App::Guest(_)=owner{
-                        p{"For "(s.windows.title(owner)) (if s.plugins.connected(owner){" · integration enabled"}else{" · local controls only"})}
-                    }@else{p{"For " (s.windows.title(owner))}}
-                    div.actions{
-                        @if s.plugins.connected(owner){button data-action=(Action::Inspect){"App controls"}}
-                    }
-                    @if pending.is_some(){p{"Waiting for local model…"}}
-                    @else if s.assistant.model.is_some(){(editor("","Describe a panel…",Action::Generate,"Generate"))}
-                    @else{p{"Choose a local model with "code{"--model"}" or in the settings file to make panels."}}
+                Dialog::Ask=>{
+                    p{"For "(s.windows.title(owner))}
+                    @if s.plugins.connected(owner){div.actions{button data-action=(Action::Inspect){"App controls"}}}
+                    @if s.assistant.model().is_some(){
+                        (editor("","Describe a panel…",Action::Generate,"Ask"))
+                        p{(context::sent(s,owner))}
+                    }@else{p{"Folio needs a model to make panels. Choose one in the settings file, or start Folio with "code{"--model"}"."}}
                 }
                 Dialog::Files(dialog)=>{(dialog.html(s.browser(owner)))}
                 Dialog::Programs(_)=>{
@@ -278,13 +274,8 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     // The host fills this in, so typing keeps the field.
                     div id="programs" role="listbox" aria-label="Programs"{}
                 }
-                Dialog::Context=>@if let App::Guest(id)=owner{(context::dialog(s.windows.title(owner),s.watching.watches(id)))}
+                Dialog::Context=>@if let App::Guest(id)=owner{(context::dialog(s,id))}
                 Dialog::Quit(_)=>{}
-                Dialog::Review(source,panel)=>{
-                    p{(if panel.is_some(){"Replace the current panel?"}else{"Dismiss the current panel?"})}
-                    pre{(source)}
-                    button.primary data-action=(Action::Accept){"Apply"}
-                }
             }
         }
     }}

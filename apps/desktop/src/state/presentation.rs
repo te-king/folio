@@ -37,6 +37,7 @@ impl Desktop {
         let app = App::Guest(id);
         self.plugins.disconnect(app);
         self.watching.closed(id);
+        self.assistant.forget(app);
         self.discard_panel(app);
         if let Some(dialog) = &self.dialog
             && dialog.owner == app
@@ -74,16 +75,17 @@ mod tests {
         let id = folio_wayland::WindowId::first(0);
         let owner = App::Guest(id);
         d.windows.activate(owner.owner());
-        let request = d.wait_for_model(owner);
-        d.receive(Message::Model(request, owner, Ok(PANEL.into())))?;
+        d.answer(owner, PANEL)?;
         assert!(d.panels.get(owner).is_none());
-        d.command(owner, "accept", "")?;
+        d.command(owner, "open-suggestion", "")?;
         assert!(d.panels.popup(owner));
         d.panel_command(owner, "detach", "")?;
         assert_eq!(d.windows.active(), Some(Content::Tool(owner)));
-        let request = d.wait_for_model(owner);
+        let ticket = d.assistant.expect(owner);
+        d.command(owner, "ask", "")?;
         d.guest_exited(id);
-        d.receive(Message::Model(request, owner, Ok(NOTE.into())))?;
+        d.receive(Message::Model(ticket, Ok(NOTE.into())))?;
+        assert!(d.assistant.suggestion(owner).is_none());
         assert!(matches!(d.take_dialog(), Some(Dialog::Closed)));
         assert!(d.panels.get(owner).is_none());
         assert!(d.windows.lookup(Content::Tool(owner)).is_none());
