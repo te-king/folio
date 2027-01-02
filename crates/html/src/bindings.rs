@@ -1,9 +1,9 @@
-//! Bounded, side-effect-free integer bindings. Identifiers resolve at validation
-//! time to existing fields. There are no dynamic lookups.
-use super::{Attrs, Block, Panel, clean};
+//! Bounded, side-effect-free calculations. Identifiers resolve at validation
+//! time to existing fields, or to elements of the window. There are no dynamic lookups.
+use super::{Attrs, Block, Decimal, Panel, clean, numbers};
 use anyhow::{Context, Result, bail, ensure};
 use folio_interaction::{Range, valid_name};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Number {
@@ -92,8 +92,33 @@ fn number<'a>(blocks: &'a [Block], name: &str) -> Option<&'a Number> {
     })
 }
 
+/// What an element of the window shows now, or last did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Live {
+    pub text: String,
+    numbers: Vec<Decimal>,
+}
+impl Live {
+    /// `comma` says how the user's language writes decimals.
+    pub fn text(text: &str, comma: bool) -> Self {
+        Self {
+            text: text.to_owned(),
+            numbers: numbers(text, comma),
+        }
+    }
+    /// A checkbox, which counts as one or zero.
+    pub fn switch(on: bool) -> Self {
+        Self {
+            text: if on { "on" } else { "off" }.into(),
+            numbers: vec![on.into()],
+        }
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct Values {
+    /// By the number of the element.
+    pub live: BTreeMap<u32, Live>,
     numbers: BTreeMap<String, i64>,
     texts: BTreeMap<String, String>,
 }
@@ -141,14 +166,20 @@ impl Values {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Expression {
-    Literal(i64),
+    Literal(Decimal),
     Field(String),
+    /// An element, and which number in its text.
+    Live(u32, usize),
     Binary(Box<Self>, &'static str, Box<Self>),
 }
 impl Expression {
-    pub(super) fn parse(text: &str, blocks: &[Block]) -> Result<Self> {
+    pub(super) fn parse(text: &str, blocks: &[Block], elements: &BTreeSet<u32>) -> Result<Self> {
         ensure!(text.len() <= 96 && text.is_ascii(), "Invalid calculation");
-        let mut parser = Parser { rest: text, blocks };
+        let mut parser = Parser {
+            rest: text,
+            blocks,
+            elements,
+        };
         let expr = parser.expression(0, 0)?;
         ensure!(
             parser.rest.trim().is_empty(),
@@ -156,33 +187,49 @@ impl Expression {
         );
         Ok(expr)
     }
-    pub fn evaluate(&self, values: &Values) -> Option<i64> {
+    pub fn evaluate(&self, values: &Values) -> Option<Decimal> {
         Some(match self {
             Self::Literal(v) => *v,
-            Self::Field(name) => values.get(name)?,
+            Self::Field(name) => Decimal::whole(values.get(name)?)?,
+            Self::Live(id, nth) => *values.live.get(id)?.numbers.get(*nth)?,
             Self::Binary(left, op, right) => {
                 let a = left.evaluate(values)?;
                 let b = right.evaluate(values)?;
                 match *op {
-                    "+" => a.checked_add(b)?,
-                    "-" => a.checked_sub(b)?,
-                    "*" => a.checked_mul(b)?,
-                    "/" => a.checked_div(b)?,
-                    "==" => i64::from(a == b),
-                    "!=" => i64::from(a != b),
-                    "<=" => i64::from(a <= b),
-                    ">=" => i64::from(a >= b),
-                    "<" => i64::from(a < b),
-                    ">" => i64::from(a > b),
+                    "+" => a.add(b)?,
+                    "-" => a.subtract(b)?,
+                    "*" => a.multiply(b)?,
+                    "/" => a.divide(b)?,
+                    "==" => Decimal::from(a == b),
+                    "!=" => Decimal::from(a != b),
+                    "<=" => Decimal::from(a <= b),
+                    ">=" => Decimal::from(a >= b),
+                    "<" => Decimal::from(a < b),
+                    ">" => Decimal::from(a > b),
                     _ => return None,
                 }
             }
         })
     }
 }
+impl Expression {
+    pub(super) fn links(&self, into: &mut BTreeSet<u32>) {
+        match self {
+            Self::Live(id, _) => {
+                into.insert(*id);
+            }
+            Self::Binary(left, _, right) => {
+                left.links(into);
+                right.links(into);
+            }
+            Self::Literal(_) | Self::Field(_) => {}
+        }
+    }
+}
 struct Parser<'a> {
     rest: &'a str,
     blocks: &'a [Block],
+    elements: &'a BTreeSet<u32>,
 }
 impl Parser<'_> {
     fn expression(&mut self, minimum: u8, depth: u8) -> Result<Expression> {
@@ -201,19 +248,31 @@ impl Parser<'_> {
         } else if let Some(s) = s.strip_prefix('-') {
             self.rest = s;
             Binary(
-                Box::new(Literal(0)),
+                Box::new(Literal(Decimal::ZERO)),
                 "-",
                 Box::new(self.expression(4, depth + 1)?),
             )
+        } else if let Some(s) = s.strip_prefix('#') {
+            let len = s.bytes().take_while(|b| b"0123456789.".contains(b)).count();
+            self.rest = &s[len..];
+            let (id, nth) = s[..len].split_once('.').unwrap_or((&s[..len], "1"));
+            let id = id.parse()?;
+            let nth: usize = nth.parse()?;
+            ensure!(
+                self.elements.contains(&id) && (1..=20).contains(&nth),
+                "No such element in the window"
+            );
+            Live(id, nth - 1)
         } else {
+            let literal = s.starts_with(|c: char| c.is_ascii_digit());
             let len = s
                 .bytes()
-                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_' || literal && *b == b'.')
                 .count();
             ensure!(len > 0, "Missing number or binding");
             let token = &s[..len];
             self.rest = &s[len..];
-            if let Ok(v) = token.parse() {
+            if let Some(v) = Decimal::parse(token) {
                 Literal(v)
             } else if number(self.blocks, token).is_some() {
                 Field(token.into())
@@ -262,10 +321,11 @@ mod tests {
         let Block::Conditional(loss, _) = &panel.blocks[5] else {
             panic!()
         };
-        assert_eq!(net.evaluate(&state), Some(1000));
+        let whole = Decimal::whole;
+        assert_eq!(net.evaluate(&state), whole(1000));
         state.adjust(&panel, "price", false)?;
-        assert_eq!(net.evaluate(&state), Some(-900));
-        assert_eq!(loss.evaluate(&state), Some(1));
+        assert_eq!(net.evaluate(&state), whole(-900));
+        assert_eq!(loss.evaluate(&state), whole(1));
         for _ in 0..40 {
             state.adjust(&panel, "price", false)?;
         }
@@ -273,14 +333,21 @@ mod tests {
         assert!(state.adjust(&panel, "another", true).is_err());
         for source in [
             "1 / 0",
-            "9223372036854775807 + 1",
-            "(-9223372036854775807 - 1) / -1",
+            "999999999999999 + 2",
+            "999999999999999 * -999999999999999",
         ] {
-            let e = Expression::parse(source, &panel.blocks)?;
+            let e = Expression::parse(source, &panel.blocks, &BTreeSet::new())?;
             assert_eq!(e.evaluate(&state), None);
         }
-        let expr = Expression::parse("guests * 3 - (price + 1)", &panel.blocks)?;
-        assert_eq!(expr.evaluate(&state), Some(1134));
+        let expr = Expression::parse(
+            "guests * 3 - (price + 1.5)",
+            &panel.blocks,
+            &BTreeSet::new(),
+        )?;
+        assert_eq!(
+            expr.evaluate(&state),
+            numbers("1133.5", false).first().copied()
+        );
         Ok(())
     }
     #[test]
@@ -297,6 +364,44 @@ mod tests {
                 "{input}"
             );
         }
+    }
+
+    #[test]
+    fn a_panel_follows_the_elements_it_was_given() -> Result<()> {
+        let src = r##"<aside aria-label="Order"><output data-live="#7">Chairs</output><output data-calc="#7 * #9 / #9.2">Price</output><p data-if="#12">Gift</p></aside>"##;
+        let elements = [7, 9, 12].into();
+        assert!(parse(src, &[]).is_err());
+        assert!(crate::parse_live(src, &[], &[7, 12].into()).is_err());
+        let panel = crate::parse_live(src, &[], &elements)?.unwrap();
+        assert_eq!(panel.links(), elements);
+        let mut values = Values::new(&panel, None);
+        let Block::Calculation(price, _) = &panel.blocks[1] else {
+            panic!()
+        };
+        let Block::Conditional(gift, _) = &panel.blocks[2] else {
+            panic!()
+        };
+        assert_eq!(price.evaluate(&values), None);
+        values.live.insert(7, Live::text("30", false));
+        values.live.insert(9, Live::text("12.50 for 4", false));
+        values.live.insert(12, Live::switch(true));
+        assert_eq!(price.evaluate(&values).unwrap().show(false), "93.75");
+        assert_eq!(gift.evaluate(&values), Some(true.into()));
+        values.live.insert(7, Live::text("", false));
+        assert_eq!(price.evaluate(&values), None);
+        for bad in [
+            "<output data-live='7'>A</output>",
+            "<output data-live='#8'>A</output>",
+            "<output data-live='#7' data-calc='1'>A</output>",
+            "<output data-calc='#'>A</output>",
+            "<output data-calc='#7.0'>A</output>",
+            "<output data-calc='#7.1.1'>A</output>",
+            "<output data-calc='7.'>A</output>",
+        ] {
+            let src = format!("<aside aria-label='A'>{bad}</aside>");
+            assert!(crate::parse_live(&src, &[], &elements).is_err(), "{bad}");
+        }
+        Ok(())
     }
 
     #[test]

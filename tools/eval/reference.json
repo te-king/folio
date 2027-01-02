@@ -1,5 +1,5 @@
 {
-  "suite": "folio-html-v4",
+  "suite": "folio-html-v5",
   "scenarios": [
     {
       "id": "print.controls",
@@ -44,7 +44,7 @@
       "id": "watch.order",
       "turns": [
         {
-          "response": "<aside aria-label=\"Chairs\"><label>Boxes<input type=\"number\" name=\"boxes\" min=\"1\" max=\"50\" step=\"1\" value=\"1\"></label><output data-calc=\"boxes * 10\">Chairs</output><output data-calc=\"boxes * 350\">Price</output><p data-if=\"boxes * 350 >= 500\">Free delivery</p></aside>"
+          "response": "<aside aria-label=\"Chairs\"><output data-calc=\"#15 * #12\">Price</output><p data-if=\"#15 * #12 < #12.2\">Order more for free delivery</p></aside>"
         }
       ]
     },
@@ -60,7 +60,7 @@
       "id": "watch.strangers",
       "turns": [
         {
-          "response": "<aside aria-label=\"Dinner\"><label>People<input type=\"number\" name=\"people\" min=\"1\" max=\"20\" step=\"1\" value=\"8\"></label><output data-calc=\"people * 24\">To pay</output></aside>"
+          "response": "<aside aria-label=\"Dinner\"><output data-calc=\"#21 * #21.2\">To pay</output></aside>"
         }
       ]
     },

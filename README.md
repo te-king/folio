@@ -77,6 +77,10 @@ Either way the panel waits as a button in the title bar. It opens when you selec
 
 ![A suggestion waiting in the title bar, next to the sign that Folio is watching](previews/suggestion.png)
 
+In a watched window, a panel can show what the program shows and calculate with it. The model designs the panel once. After that Folio keeps the values current by itself, without asking the model again.
+
+![A panel whose values follow the window below it](previews/live.png)
+
 The simplest way to get a model is [Ollama](https://ollama.com), which runs it on your own machine. Name one that you have installed in the settings, or with `--model NAME`:
 
 ```toml
@@ -95,7 +99,7 @@ key-file = "~/.config/folio/key"
 
 **Folio sends the model** your request, the layout of the panel that is open, and, only for programs it watches, the text that it sees in the window. If the model is not on your computer, that text leaves it, and its owner may charge for each change. Folio names the server before you start watching. What you type into panels, your files and their names are not sent.
 
-Folio checks each answer against [a short list of allowed HTML](docs/HTML.md). A panel cannot act on a program without your review, but a model can be wrong, and a suggestion does not change when the window does. Folio waits for a pause in the changes, ignores changes that are only in numbers, such as a clock, and leaves at least 15 seconds between two suggestions for a window.
+Folio checks each answer against [a short list of allowed HTML](docs/HTML.md). A panel cannot act on a program without your review, but a model can be wrong, so check what matters. For suggestions, Folio waits for a pause in the changes, ignores changes that are only in numbers or that the open panel already follows, and leaves at least 15 seconds between two suggestions for a window.
 
 Programs can also [offer their own controls](docs/Interactions.md) to these panels.
 

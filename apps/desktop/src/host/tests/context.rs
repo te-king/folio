@@ -11,11 +11,20 @@ struct Model(mpsc::Sender<String>);
 impl folio_assistant::Provider for Model {
     fn answer(&self, r: &folio_assistant::Request, _: &dyn Fn() -> bool) -> Result<String> {
         self.0.send(r.prompt.clone())?;
-        Ok(if r.prompt.contains("= \"Lunch\"") {
-            include_str!("../../../../../examples/panel.html").into()
-        } else {
-            "<aside hidden></aside>".into()
-        })
+        let id = |what: &str| {
+            let line = r.prompt.lines().find(|line| line.contains(what))?;
+            line.split_whitespace().next()
+        };
+        let (Some(plan), Some(ticks)) = (id("= \"Lunch\""), id("text \"Ticks")) else {
+            return Ok("<aside hidden></aside>".into());
+        };
+        Ok(format!(
+            r#"<aside aria-label="Trip plan">
+  <label>Price<input type="number" name="price" min="0" max="100" step="1" value="2"></label>
+  <output data-live="{plan}">Plan</output>
+  <output data-calc="{ticks} * 1000 + price">Cost</output>
+</aside>"#
+        ))
     }
 }
 
@@ -142,7 +151,8 @@ window.set_default_size(400, 300)
 box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
 plan = Gtk.Entry(text="Lunch")
 clock = Gtk.Label(label="Ticks 0")
-for child in [plan, Gtk.Entry(text="hunter2", visibility=False), clock]:
+status = Gtk.Label(label="Open")
+for child in [plan, Gtk.Entry(text="hunter2", visibility=False), clock, status]:
     box.add(child)
 window.add(box)
 window.show_all()
@@ -153,7 +163,12 @@ def tick():
     clock.set_text("Ticks %d" % count)
     return True
 GLib.timeout_add(100, tick)
-plan.connect("activate", lambda entry: entry.set_text("Done"))
+def sent(entry):
+    if entry.get_text() == "Lunch":
+        entry.set_text("Dinner")
+    else:
+        status.set_text("Booked")
+plan.connect("activate", sent)
 Gtk.main()"#,
     )?;
     let (tx, requests) = mpsc::channel();
@@ -190,18 +205,44 @@ Gtk.main()"#,
     assert!(c.state.panels.popup(app));
     assert!(c.dom.query_selector(".chip").unwrap().is_none());
 
-    // The program moves on. The panel stays until the user closes it.
+    // What the panel shows is always current, without the model.
+    let outputs = |c: &Client| -> Vec<String> {
+        let found = c.dom.query_selector_all(".panel output strong").unwrap();
+        let text = |&id| c.dom.get_node(id).unwrap().text_content();
+        found.iter().map(text).collect()
+    };
+    let cost = |c: &Client| outputs(c)[1].parse::<i64>().unwrap();
+    assert_eq!(outputs(&c)[0], "Lunch");
+    c.click("[data-action='increase:price']");
+    let before = cost(&c);
+    assert_eq!(before % 1000, 3);
+    wait(&mut c, "a later cost", |c| cost(c) >= before + 2000);
+    if let Ok(path) = std::env::var("FOLIO_LIVE_PREVIEW") {
+        let pixels = render(&mut c.dom, 1280, 800);
+        image::save_buffer(path, &pixels, 1280, 800, image::ColorType::Rgba8)?;
+    }
     c.click("#wayland-0-0");
     c.enter();
-    wait(&mut c, "the next request", |c| {
-        look(c, FIRST).is_some_and(|w| w.describe(1000).contains("Done"))
+    wait(&mut c, "the new plan", |c| outputs(c)[0] == "Dinner");
+    assert_eq!(cost(&c) % 1000, 3, "the user's own number stays");
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(requests.try_recv().is_err());
+
+    // Something else has changed, so the model may have a better idea.
+    c.enter();
+    wait(&mut c, "the next state", |c| {
+        look(c, FIRST).is_some_and(|w| labels(w).contains(&"Booked"))
     });
     let next = requests.recv_timeout(Duration::from_secs(5))?;
-    assert!(next.contains("= \"Done\"") && next.contains("<aside"));
-    assert!(c.state.panels.get(app).is_some());
+    assert!(next.contains("= \"Dinner\"") && next.contains("<aside"));
+    assert_eq!(outputs(&c)[0], "Dinner");
 
+    // Folio keeps nothing of a window that it does not watch.
     c.state.command(app, "unwatch", "")?;
+    c.update();
+    c.dom.resolve_at_time_origin();
     assert!(c.state.assistant.suggestion(app).is_none());
+    assert_eq!(outputs(&c), ["—", "—"]);
     Ok(())
 }
 

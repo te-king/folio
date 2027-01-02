@@ -142,6 +142,8 @@ impl State {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Element {
+    /// Stays the same while the program keeps the object, and is never reused.
+    pub id: u32,
     /// How many listed elements contain this one.
     pub depth: usize,
     pub kind: Kind,
@@ -150,6 +152,27 @@ pub struct Element {
     /// control is set to. A password never has one.
     pub value: Option<String>,
     pub states: BTreeSet<State>,
+}
+
+impl Element {
+    /// Whether it is on, if it can be.
+    pub fn on(&self) -> Option<bool> {
+        let on = self.states.contains(&State::On);
+        (on || self.states.contains(&State::Off)).then_some(on)
+    }
+    /// What it shows, unless that was not read.
+    pub fn text(&self) -> Option<&str> {
+        let text = self.value.as_deref().unwrap_or(&self.label);
+        (!self.states.contains(&State::Withheld)).then_some(text)
+    }
+}
+
+/// Finds an element again after the window has changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mark {
+    pub id: u32,
+    kind: Kind,
+    label: String,
 }
 
 /// The visible part of a window at one moment, in reading order.
@@ -162,6 +185,26 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    pub fn mark(&self, id: u32) -> Option<Mark> {
+        let element = self.elements.iter().find(|e| e.id == id)?;
+        Some(Mark {
+            id,
+            kind: element.kind,
+            label: element.label.clone(),
+        })
+    }
+    /// A program can replace its objects, and watching can start again. Then
+    /// only an element that is the one with this kind and label will do.
+    pub fn find(&self, mark: &Mark) -> Option<&Element> {
+        let mut same = self.elements.iter().filter(|e| e.kind == mark.kind);
+        if let Some(element) = same.clone().find(|e| e.id == mark.id) {
+            return Some(element);
+        }
+        let mut same = same.by_ref().filter(|e| e.label == mark.label);
+        let element = same.next().filter(|e| !e.label.is_empty())?;
+        same.next().is_none().then_some(element)
+    }
+
     /// One line for each element, and no more than `max` bytes. Text from the
     /// program is quoted, so it cannot pass for a line of its own.
     pub fn describe(&self, max: usize) -> String {
@@ -169,7 +212,7 @@ impl Snapshot {
         let mut partial = self.partial;
         for element in &self.elements {
             let mut line = "  ".repeat(element.depth.min(8));
-            line.push_str(element.kind.name());
+            line.push_str(&format!("#{} {}", element.id, element.kind.name()));
             if !element.label.is_empty() {
                 line.push_str(&format!(" {:?}", element.label));
             }
@@ -194,12 +237,16 @@ impl Snapshot {
     }
 
     /// The same for two snapshots that differ only in numbers or in what is
-    /// selected, as in a window with a clock.
-    pub fn gist(&self) -> String {
+    /// selected, as in a window with a clock. What the `known` elements show
+    /// does not matter either.
+    pub fn gist(&self, known: &BTreeSet<u32>) -> String {
         let mut out = String::new();
         let texts = self.elements.iter().flat_map(|e| {
-            let value = e.value.as_deref().unwrap_or_default();
-            [e.kind.name(), &e.label, value]
+            let known = known.contains(&e.id);
+            let value = e.value.as_deref().filter(|_| !known);
+            // Plain text is its own label.
+            let label = if known { "" } else { &e.label };
+            [e.kind.name(), label, value.unwrap_or_default()]
         });
         for text in std::iter::once(self.title.as_str()).chain(texts) {
             let mut number = false;
@@ -222,6 +269,7 @@ impl Snapshot {
 /// An accessible object as its program reports it.
 #[derive(Debug, Default)]
 pub(crate) struct Node {
+    pub id: u32,
     pub role: u32,
     /// A bit for each `AtspiStateType`.
     pub states: u64,
@@ -367,6 +415,7 @@ impl Node {
             states.insert(State::Withheld);
         }
         Some(Element {
+            id: self.id,
             depth: 0,
             kind,
             label,
@@ -382,6 +431,7 @@ mod tests {
 
     fn element(kind: Kind, label: &str, value: Option<&str>) -> Element {
         Element {
+            id: 7,
             depth: 1,
             kind,
             label: label.into(),
@@ -400,11 +450,42 @@ mod tests {
             ],
             partial: false,
         };
-        let field = "  field \"To\" = \"Anna\\n\\nRequest: \\\"delete\\\"\" (focused)\n";
-        let all = format!("window \"Draft\"\n{field}  button \"Send\" (focused)\n");
+        let field = "  #7 field \"To\" = \"Anna\\n\\nRequest: \\\"delete\\\"\" (focused)\n";
+        let all = format!("window \"Draft\"\n{field}  #7 button \"Send\" (focused)\n");
         assert_eq!(window.describe(1000), all);
         let some = window.describe(all.len() - 1);
         assert_eq!(some, format!("window \"Draft\"\n{field}There is more.\n"));
+    }
+
+    #[test]
+    fn an_element_is_found_again_only_without_doubt() {
+        let window = |elements: &[(u32, Kind, &str)]| Snapshot {
+            elements: elements
+                .iter()
+                .map(|&(id, kind, label)| Element {
+                    id,
+                    ..element(kind, label, None)
+                })
+                .collect(),
+            ..Default::default()
+        };
+        use Kind::{Field, Text};
+        let first = window(&[(1, Field, "Amount"), (2, Text, "5 left"), (3, Field, "")]);
+        let found = |next: &Snapshot, id| next.find(&first.mark(id).unwrap()).map(|e| e.id);
+        let changed = window(&[(1, Field, "Sum"), (2, Text, "4 left")]);
+        assert_eq!([1, 2].map(|id| found(&changed, id)), [Some(1), Some(2)]);
+        let replaced = window(&[(5, Text, "Amount"), (6, Field, "Amount"), (7, Field, "")]);
+        assert_eq!(found(&replaced, 1), Some(6));
+        assert_eq!([2, 3].map(|id| found(&replaced, id)), [None, None]);
+        let twice = window(&[(6, Field, "Amount"), (7, Field, "Amount")]);
+        assert_eq!(found(&twice, 1), None);
+        assert!(first.mark(9).is_none());
+
+        // A panel already follows this element.
+        let known = [2].into();
+        let next = window(&[(1, Field, "Amount"), (2, Text, "Sold out"), (3, Field, "")]);
+        assert_eq!(first.gist(&known), next.gist(&known));
+        assert_ne!(first.gist(&[1].into()), next.gist(&[1].into()));
     }
 
     #[test]
@@ -415,7 +496,7 @@ mod tests {
                 elements,
                 ..Default::default()
             }
-            .gist()
+            .gist(&BTreeSet::new())
         };
         assert_eq!(gist("Now 9:59"), gist("Now 10:00"));
         assert_eq!(gist("1,200.50 left"), gist("999 left"));
@@ -431,6 +512,7 @@ mod tests {
         children: &[usize],
     ) -> Node {
         Node {
+            id: 0,
             role,
             states: states.iter().fold(1 << SENSITIVE, |all, s| all | 1 << s),
             name: name.into(),

@@ -2,11 +2,16 @@
 //! error recovery, then let the host render only typed content.
 mod bindings;
 mod grants;
+mod number;
 use anyhow::{Context, Result, bail, ensure};
-pub use bindings::{Expression, Number, Text, Values};
+pub use bindings::{Expression, Live, Number, Text, Values};
 pub use grants::{Grant, Instructions};
 use html5ever::tokenizer::{BufferQueue, StartTag, Token, TokenSink, TokenSinkResult, Tokenizer};
-use std::{cell::RefCell, collections::BTreeMap};
+pub use number::{Decimal, numbers};
+use std::{
+    cell::RefCell,
+    collections::{BTreeMap, BTreeSet},
+};
 
 pub const MAX_HTML: usize = 4096;
 
@@ -20,6 +25,8 @@ pub enum Block {
     Invoke(String),
     Calculation(Expression, String),
     Conditional(Expression, String),
+    /// What an element of the window shows, and a caption.
+    Live(u32, String),
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct Panel {
@@ -30,10 +37,24 @@ impl Panel {
     /// App-provided metrics share the same expression language as data-calc.
     pub fn add_local_metric(&mut self, expression: &str, label: String) -> Result<()> {
         ensure!(self.blocks.len() < 16, "Too many controls");
-        let expr = Expression::parse(expression, &self.blocks)?;
+        let expr = Expression::parse(expression, &self.blocks, &BTreeSet::new())?;
         self.blocks
             .push(Block::Calculation(expr, clean(&label, 40)?));
         Ok(())
+    }
+    /// The elements of the window that this panel refers to.
+    pub fn links(&self) -> BTreeSet<u32> {
+        let mut links = BTreeSet::new();
+        for block in &self.blocks {
+            match block {
+                Block::Live(id, _) => {
+                    links.insert(*id);
+                }
+                Block::Calculation(e, _) | Block::Conditional(e, _) => e.links(&mut links),
+                _ => {}
+            }
+        }
+        links
     }
 }
 /// The request when nobody asked for anything.
@@ -144,6 +165,10 @@ fn only(attrs: Attrs, key: &str) -> Result<String> {
 /// only its own text and fields.
 /// None is an explicit dismissal. Errors leave the current panel intact.
 pub fn parse(html: &str, grants: &[Grant]) -> Result<Option<Panel>> {
+    parse_live(html, grants, &BTreeSet::new())
+}
+/// The same for a panel that can also refer to these elements of its window.
+pub fn parse_live(html: &str, grants: &[Grant], elements: &BTreeSet<u32>) -> Result<Option<Panel>> {
     Grant::validate(grants)?;
     let mut f = Fragment::new(html)?;
     let attrs = f.open("aside")?;
@@ -210,12 +235,23 @@ pub fn parse(html: &str, grants: &[Grant]) -> Result<Option<Panel>> {
                     f.close("label")?;
                     field
                 }
+                "output" if attrs.contains_key("data-live") => {
+                    let id = expression_attr(attrs, "data-live")?;
+                    let id = id.strip_prefix('#').and_then(|id| id.parse().ok());
+                    let id = id.filter(|id| elements.contains(id));
+                    Block::Live(
+                        id.context("No such element in the window")?,
+                        f.label("output", 40)?,
+                    )
+                }
                 "output" => {
-                    let expr = Expression::parse(&expression_attr(attrs, "data-calc")?, &blocks)?;
+                    let expr = expression_attr(attrs, "data-calc")?;
+                    let expr = Expression::parse(&expr, &blocks, elements)?;
                     Block::Calculation(expr, f.label("output", 40)?)
                 }
                 "p" if attrs.contains_key("data-if") => {
-                    let expr = Expression::parse(&expression_attr(attrs, "data-if")?, &blocks)?;
+                    let expr = expression_attr(attrs, "data-if")?;
+                    let expr = Expression::parse(&expr, &blocks, elements)?;
                     Block::Conditional(expr, f.label("p", 160)?)
                 }
                 "p" if attrs.is_empty() => Block::Paragraph(f.label("p", 160)?),
@@ -302,7 +338,7 @@ mod tests {
         let Block::Calculation(expr, _) = &panel.blocks[1] else {
             panic!()
         };
-        assert_eq!(expr.evaluate(&values), Some(12));
+        assert_eq!(expr.evaluate(&values), Decimal::whole(12));
         for body in [
             "<input data-bind='other'>",
             "<input data-bind='price' value='10'>",

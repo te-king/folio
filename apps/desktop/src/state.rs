@@ -10,14 +10,14 @@ use crate::{
     assistant::{self, Assistant, Suggestion, Ticket},
     context::Watching,
     files::{FilesDialog, FilesWindow, FilesWindows, Response},
-    panels::Panels,
+    panels::{Layer, Panels},
     programs::{Catalog, Launcher, Program},
     windows::{Content, WindowBindings},
 };
 use actions::Action;
 use anyhow::{Context, Result, bail, ensure};
 use folio_assistant::Model;
-use folio_context::Seen;
+use folio_context::{Seen, Snapshot};
 use folio_files::{reads, storage::Source};
 use folio_html::Panel;
 use futures_util::task::AtomicWaker;
@@ -98,6 +98,8 @@ pub struct Desktop {
     pub keyboard: folio_wayland::Keyboard,
     /// Whether glass blurs what is behind it.
     pub blur: bool,
+    /// Whether the user's language writes decimals after a comma.
+    pub comma: bool,
     pub assistant: Assistant,
     pub dialog: Option<Modal>,
     pub error: Option<String>,
@@ -129,6 +131,7 @@ impl Desktop {
             programs: Catalog::from_env(),
             keyboard: Default::default(),
             blur: true,
+            comma: false,
             assistant: model.map(Assistant::new).unwrap_or_default(),
             dialog: None,
             error: None,
@@ -169,9 +172,10 @@ impl Desktop {
             self.watching.start(id.client, open, &self.outbox)?;
         } else {
             self.watching.stop(id.client);
-            for &window in self.windows.names.keys() {
+            for window in self.windows.names.keys().copied().collect::<Vec<_>>() {
                 if window.client == id.client {
                     self.assistant.forget(App::Guest(window));
+                    self.refresh(App::Guest(window));
                 }
             }
         }
@@ -267,32 +271,44 @@ impl Desktop {
             !prompt.trim().is_empty() && prompt.len() <= 1024,
             "Enter a short request"
         );
+        let window = self.seen(app).cloned();
         let request = self.describe(app, prompt);
-        self.assistant.ask(app, request, &self.outbox)?;
+        self.assistant.ask(app, request, window, &self.outbox)?;
         self.dialog = None;
         Ok(())
     }
     /// Look for a suggestion if a watched window has changed.
     fn consider(&mut self, id: folio_wayland::WindowId) -> Result<()> {
         let app = App::Guest(id);
-        if let Some(Seen::Window(window)) = self.watching.seen(id)
-            && self.assistant.consider(app, window)
+        self.refresh(app);
+        let shown = self.panels.get(app).map(Layer::elements);
+        if let Some(window) = self.seen(app).cloned()
+            && self
+                .assistant
+                .consider(app, &window, &shown.unwrap_or_default())
         {
             let request = self.describe(app, folio_html::SUGGEST);
             self.assistant.suggest(app, request, &self.outbox)?;
         }
         Ok(())
     }
+    /// What a watched window shows.
+    fn seen(&self, app: App) -> Option<&Arc<Snapshot>> {
+        match self.watching.seen(app.guest()?)? {
+            Seen::Window(window) => Some(window),
+            _ => None,
+        }
+    }
+    /// Bring the panel up to date with its window.
+    fn refresh(&mut self, app: App) {
+        let window = self.seen(app).cloned();
+        if let Some(layer) = self.panels.get_mut(app) {
+            layer.refresh(window.as_deref(), self.comma);
+        }
+    }
     fn describe(&self, app: App, prompt: &str) -> folio_assistant::Request {
-        let seen = match app {
-            App::Guest(id) => self.watching.seen(id),
-            _ => None,
-        };
-        let seen = match seen {
-            Some(Seen::Window(window)) => Some(&**window),
-            _ => None,
-        };
         let panel = self.panels.get(app).map(|l| l.source.as_str());
+        let seen = self.seen(app).map(|w| &**w);
         assistant::request(prompt, &self.grants(app), panel, seen)
     }
     fn answered(&mut self, ticket: Ticket, result: Result<String>) -> Result<()> {
@@ -306,9 +322,15 @@ impl Desktop {
             if refused {
                 return Ok(None);
             }
-            let panel = folio_html::parse(&source, &self.grants(app))
+            // The window may have changed since the model was asked.
+            let windows = [self.assistant.sent(app), self.seen(app).map(|w| &**w)];
+            let windows = || windows.iter().flatten();
+            let elements = windows().flat_map(|w| &w.elements).map(|e| e.id).collect();
+            let panel = folio_html::parse_live(&source, &self.grants(app), &elements)
                 .context("The model did not write a usable panel")?;
+            let mark = |id| windows().find_map(|w| w.mark(id));
             Ok(panel.map(|panel| Suggestion {
+                marks: panel.links().into_iter().filter_map(mark).collect(),
                 title: panel.title,
                 source,
                 asked,
@@ -331,9 +353,14 @@ impl Desktop {
     /// The app may have changed its controls since the model wrote the panel.
     fn open_suggestion(&mut self, app: App) -> Result<()> {
         let suggestion = self.assistant.take_suggestion(app);
-        let source = suggestion.context("This suggestion is gone")?.source;
-        let panel = folio_html::parse(&source, &self.grants(app))?.context("Missing panel")?;
-        self.replace_panel(app, source, panel);
+        let Suggestion { source, marks, .. } = suggestion.context("This suggestion is gone")?;
+        let elements = marks.iter().map(|a| a.id).collect();
+        let panel = folio_html::parse_live(&source, &self.grants(app), &elements)?;
+        self.replace_panel(app, source, panel.context("Missing panel")?);
+        if let Some(layer) = self.panels.get_mut(app) {
+            layer.marks = marks;
+        }
+        self.refresh(app);
         Ok(())
     }
 

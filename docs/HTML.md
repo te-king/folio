@@ -30,16 +30,41 @@ The maximum size is 4,096 UTF-8 bytes. An aside needs a nonempty accessible name
 | `<label>Seats<input type="number" …></label>` | A whole number with a stepper |
 | `<output data-calc="seats * 55">Total</output>` | A calculation and a short caption |
 | `<p data-if="seats > 6">Group rate</p>` | Text that shows while the calculation is not zero |
+| `<output data-live="#12">Total</output>` | What an element of a watched window shows now, and a caption |
 
 A name starts with a lowercase ASCII letter, followed by lowercase letters, digits or underscores, up to 24 characters. Names are unique. What the user entered survives replacement of the panel when the new one has a field of the same name and the value still fits.
 
 A number needs `min`, `max`, `step` and `value`. The minimum and maximum are inclusive integers within ±1,000,000. The positive step must divide the range and the initial value must align.
 
-Calculations accept integer literals, numbers declared earlier, parentheses, unary minus, arithmetic with + - * / and comparisons with == != &lt; &gt; &lt;= &gt;=. They cannot read text fields. Division truncates toward zero. Expressions use checked 64-bit arithmetic and at most 96 ASCII bytes with bounded nesting. Division by zero and overflow render a dash and suppress conditional text. All updates run in the host without model calls.
-
-The model may also see [what a watched window shows](Architecture.md#asking-a-model). A panel keeps the text it was written with when the window changes.
+Calculations accept numbers such as 12 or 2.5, number fields declared earlier, [elements of the window](#values-from-the-window), parentheses, unary minus, arithmetic with + - * / and comparisons with == != &lt; &gt; &lt;= &gt;=. They cannot read text fields. Results are exact to six decimals and show two, or up to four below one. Expressions use at most 96 ASCII bytes with bounded nesting. Division by zero and results beyond 10<sup>15</sup> render a dash and suppress conditional text. All updates run in the host without model calls.
 
 See [the validator](../crates/html/src/lib.rs).
+
+## Values from the window
+
+When Folio watches a window, the model gets [a list of its elements](Architecture.md#watching-programs). Each starts with a number that it keeps.
+
+```text
+window "Order chairs"
+  #12 text "34.50 each, free delivery from 500"
+  #15 field "Number of chairs" = "12" (focused)
+```
+
+A panel refers to an element by that number. The host looks up the current value each time the window changes.
+
+```html
+<aside aria-label="Chairs">
+  <output data-calc="#15 * #12">Price</output>
+  <p data-if="#15 * #12 &lt; #12.2">Order more for free delivery</p>
+</aside>
+```
+
+- `data-live` shows the value of a field or control, or the text of anything else, up to 200 characters.
+- In a calculation, `#12` is the first number in that text and `#12.2` the second. A checkbox is 1 or 0. An element without that number renders a dash.
+- Folio reads numbers as people write them, such as 1,200.50, 1.200,50 or −5. It skips dates, versions and codes such as A4. Where the text alone does not tell, as in 1,234, the language of the system decides.
+- Only elements that the model was told about are accepted. A `--panel` file has none.
+
+If the program replaces an element, Folio follows the new one only if a single element has the same kind and label. While an element is out of view or gone, its last value stays and the panel says so. When Folio stops watching, the values disappear.
 
 ## Presentation
 
@@ -69,6 +94,6 @@ The host supplies the labels, bounds, steps and starting values. A binding takes
 
 ### Typed bindings and actions
 
-`<input data-bind="job">` can render a text, boolean, choice or integer property. The property schema decides which widget appears. `<ol data-bind="sections"></ol>` displays a collection and its optional selection. `<button data-invoke="proof"></button>` places the provider's reviewed action. Each referenced grant must belong to the current snapshot. Declare all the action's inputs earlier in the fragment. The host resolves opaque IDs, labels, values and constraints. Only writable integer inputs can feed arithmetic.
+`<input data-bind="job">` can render a text, boolean, choice or integer property. The property schema decides which widget appears. `<ol data-bind="sections"></ol>` displays a collection and its optional selection. `<button data-invoke="proof"></button>` places the provider's reviewed action. Each referenced grant must belong to the current snapshot. Declare all the action's inputs earlier in the fragment. The host resolves opaque IDs, labels, values and constraints. Of these, only writable integer inputs can feed arithmetic.
 
 See the [typed interaction contract](Interactions.md#typed-interaction-api) and [complete proof panel](../examples/proof.html). Open **App controls** on Print Studio before asking for a bound panel. A `--panel` file has no provider authorization.

@@ -173,6 +173,7 @@ Clicks over a guest reach Smithay only when Blitz hits the actual native surface
 
 - **Finding the window.** The compositor reports the process of every client and the title of every window. A program is matched by process, and a window by title. If a script started the program, the title has to match, so that another program from the same script is never read by mistake. Two windows with the same title are not guessed.
 - **Secrets.** Password fields are listed without their contents, which are never requested. GTK 4 before 4.18 reports a hidden entry as an ordinary one with its real text, so single-line fields of those versions are not read at all.
+- **Identity.** Each object gets a number the first time it is read. No other object gets the same one while Folio runs, so a panel cannot end up showing the wrong element. `Snapshot::mark` and `Snapshot::find` recover an element whose object was replaced.
 - **Limits.** A snapshot has up to 300 elements and 16 KiB of text, and says so if there was more. Lists are read around the rows in view.
 
 `apps/desktop/src/context.rs` holds the user's choice for each program and the latest snapshot of each window. Both go when the program ends. Programs get two environment variables that make Qt and Firefox describe their windows. Folio does not change the accessibility settings of the desktop outside. `cargo run -p folio-context --example look -- PID TITLE` prints what Folio would see of a program.
@@ -202,6 +203,8 @@ Files uses the protocol's rule for unsafe characters in displayed names, and `fo
 
 After a suggestion, its window rests for 15 seconds or three times as long as the answer took.
 
-`apps/desktop/src/assistant.rs` keeps the state of each window. It asks for a suggestion only if `Snapshot::gist` changed, which leaves out numbers and the selection. Every answer carries a serial, so one for a closed window or an earlier question is dropped. Suggestions are also dropped while a question or its answer waits, and their problems appear only in **What Folio sees**. The panel is parsed when it arrives and again when the user opens it, because the program may have changed its controls.
+`apps/desktop/src/assistant.rs` keeps the state of each window. It asks for a suggestion only if `Snapshot::gist` changed, which leaves out numbers, the selection and the elements that the panel already follows. Every answer carries a serial, so one for a closed window or an earlier question is dropped. Suggestions are also dropped while a question or its answer waits, and their problems appear only in **What Folio sees**. The panel is parsed when it arrives and again when the user opens it, because the program may have changed its controls.
+
+Each new snapshot updates the values of the open panel through `Layer::refresh`. The view then replaces only the lines that changed. The model has no part in this.
 
 Text from a window is untrusted. Each element is quoted on its own line of the request, and the model is told to treat it as data. That does not stop every trick, so the real limit is the panel language, which has no links, scripts or actions beyond the granted ones.

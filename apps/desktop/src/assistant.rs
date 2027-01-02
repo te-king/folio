@@ -5,8 +5,11 @@ use crate::{
 };
 use anyhow::{Context as _, Result};
 use folio_assistant::{Model, Pace, Provider, Queue, Request};
-use folio_context::Snapshot;
-use std::collections::BTreeMap;
+use folio_context::{Mark, Snapshot};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 /// Leaves room for the rest of a request in a small model.
 const MAX_WINDOW: usize = 8 * 1024;
@@ -15,6 +18,8 @@ const MAX_WINDOW: usize = 8 * 1024;
 pub struct Suggestion {
     pub title: String,
     pub source: String,
+    /// The elements of the window that it shows.
+    pub marks: Vec<Mark>,
     /// The user asked for it, so nothing else may take its place.
     pub asked: bool,
 }
@@ -23,8 +28,8 @@ struct Work {
     /// Tells its answers from those for an earlier window or question.
     serial: u64,
     asking: bool,
-    /// What the window was like when a suggestion was last requested.
-    gist: Option<String>,
+    /// What the window showed when the model was last asked.
+    sent: Option<Arc<Snapshot>>,
     suggestion: Option<Suggestion>,
     /// Why there was no suggestion the last time.
     problem: Option<String>,
@@ -110,13 +115,17 @@ impl Assistant {
         self.windows.get_mut(&app)?.suggestion.take()
     }
 
-    /// Answer the user. This replaces everything else for the window, and only
-    /// the gist of it stays: the answer already considers what it shows.
-    pub fn ask(&mut self, app: App, request: Request, outbox: &Outbox) -> Result<()> {
-        let gist = self.windows.get_mut(&app).and_then(|w| w.gist.take());
+    /// Answer the user. This replaces everything else for the window.
+    pub fn ask(
+        &mut self,
+        app: App,
+        request: Request,
+        window: Option<Arc<Snapshot>>,
+        outbox: &Outbox,
+    ) -> Result<()> {
         self.forget(app);
         let ticket = self.expect(app);
-        self.work(app).gist = gist;
+        self.work(app).sent = window;
         let chosen = self.chosen.as_mut().context("Choose a model first")?;
         let sent = chosen.queue.ask(app, request, deliver(ticket, outbox));
         if sent.is_err() {
@@ -136,19 +145,26 @@ impl Assistant {
     }
 
     /// Whether the window changed enough to think about it again.
-    pub fn consider(&mut self, app: App, window: &Snapshot) -> bool {
+    /// What an open panel already shows of it does not count.
+    pub fn consider(&mut self, app: App, window: &Arc<Snapshot>, panel: &BTreeSet<u32>) -> bool {
         if self.chosen.is_none() || window.elements.is_empty() {
             return false;
         }
-        let gist = Some(window.gist());
         let work = self.work(app);
         // Nothing would come of it until the user has seen the answer.
         if !work.open_to_suggestions() {
             return false;
         }
-        let changed = work.gist != gist;
-        work.gist = gist;
-        changed
+        let mut known = panel.clone();
+        if let Some(suggestion) = &work.suggestion {
+            known.extend(suggestion.marks.iter().map(|a| a.id));
+        }
+        let same = |sent: &Arc<Snapshot>| sent.gist(&known) == window.gist(&known);
+        if work.sent.as_ref().is_some_and(same) {
+            return false;
+        }
+        work.sent = Some(window.clone());
+        true
     }
     pub fn suggest(&mut self, app: App, request: Request, outbox: &Outbox) -> Result<()> {
         let ticket = Ticket {
@@ -158,6 +174,11 @@ impl Assistant {
         };
         let chosen = self.chosen.as_mut().context("Choose a model first")?;
         chosen.queue.suggest(app, request, deliver(ticket, outbox))
+    }
+
+    /// What the window showed when the model was last asked.
+    pub fn sent(&self, app: App) -> Option<&Snapshot> {
+        self.windows.get(&app)?.sent.as_deref()
     }
 
     /// Whether this answer is still wanted.

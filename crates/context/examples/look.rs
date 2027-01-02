@@ -17,17 +17,7 @@ fn main() -> anyhow::Result<()> {
             println!("{seen:?}");
             continue;
         };
-        println!("{} (partial: {})", window.title, window.partial);
-        for e in &window.elements {
-            let states: Vec<_> = e.states.iter().map(|s| s.name()).collect();
-            let indent = "  ".repeat(e.depth + 1);
-            let value = e.value.as_deref().unwrap_or_default();
-            println!(
-                "{indent}{}: {} {value:?} {states:?}",
-                e.kind.name(),
-                e.label
-            );
-        }
+        print!("{}", window.describe(usize::MAX));
     }
     Ok(())
 }

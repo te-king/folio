@@ -5,7 +5,11 @@ use crate::{
 };
 use anyhow::{Context, Result, bail};
 use futures_util::future::{join, join_all};
-use std::{collections::HashSet, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::atomic::{AtomicU32, Ordering},
+    time::Duration,
+};
 use zbus::{
     Connection, MatchRule, MessageStream,
     message::Type,
@@ -23,6 +27,7 @@ const IN_WINDOW: u32 = 1;
 const REPLY: Duration = Duration::from_secs(1);
 const MAX_NODES: usize = 3000;
 const MAX_CHILDREN: i32 = 300;
+const MAX_IDS: usize = 50_000;
 /// How many objects to ask about at once.
 const BATCH: usize = 64;
 /// The events that programs should send, by the start of their name.
@@ -48,6 +53,26 @@ pub struct Window {
     object: Object,
     /// Its toolkit does not say which fields hide what is typed.
     leaks: bool,
+}
+
+/// The numbers of objects, so that each keeps its own from one reading to the
+/// next. Another watch never uses the same ones.
+#[derive(Default)]
+pub struct Ids(HashMap<Object, u32>);
+impl Ids {
+    fn get(&mut self, object: &Object) -> u32 {
+        static NEXT: AtomicU32 = AtomicU32::new(1);
+        if let Some(&id) = self.0.get(object) {
+            return id;
+        }
+        // Long lists make new objects as they scroll.
+        if self.0.len() >= MAX_IDS {
+            self.0.clear();
+        }
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        self.0.insert(object.clone(), id);
+        id
+    }
 }
 
 /// Why there is no window to read.
@@ -206,7 +231,7 @@ impl Bus {
         Ok(events)
     }
 
-    pub async fn read(&self, window: &Window) -> Result<Snapshot> {
+    pub async fn read(&self, window: &Window, ids: &mut Ids) -> Result<Snapshot> {
         let Window {
             object: root,
             leaks,
@@ -228,7 +253,7 @@ impl Bus {
                 )
                 .await;
                 for ((object, parent), found) in batch.iter().zip(found) {
-                    let Some((node, children, all)) = found else {
+                    let Some((mut node, children, all)) = found else {
                         // It can go away while the rest is read.
                         if parent.is_none() {
                             bail!("The window has gone");
@@ -242,6 +267,7 @@ impl Bus {
                         return Ok(Snapshot::new(&nodes, true));
                     }
                     partial |= !all;
+                    node.id = ids.get(object);
                     let index = nodes.len();
                     nodes.push(node);
                     if let Some(parent) = *parent {

@@ -22,6 +22,12 @@ impl App {
     pub fn owner(self) -> Content {
         Content::Window(self)
     }
+    pub fn guest(self) -> Option<WindowId> {
+        match self {
+            Self::Guest(id) => Some(id),
+            _ => None,
+        }
+    }
     pub fn key(self) -> String {
         match self {
             Self::FILES => "files".into(),

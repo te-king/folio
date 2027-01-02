@@ -1,7 +1,8 @@
 mod interaction;
 use super::*;
+use crate::panels::Link;
 use crate::state::interaction::ChangeMode;
-use folio_html::Block;
+use folio_html::{Block, Decimal};
 
 #[derive(PartialEq)]
 pub struct PanelView {
@@ -29,7 +30,9 @@ pub enum PanelBlock {
         name: String,
         value: i64,
     },
-    Calculated(Option<i64>, String),
+    /// A value that changes by itself, and its caption.
+    Output(String, String),
+    Link(Link),
     Text {
         app: App,
         name: String,
@@ -81,9 +84,15 @@ impl PanelBlock {
                     }
                 }
             },
-            Self::Calculated(value, label) => {
-                html! {output aria-live="polite"{(value.map_or_else(||"—".into(),|v|v.to_string()))"  "(label)}}
+            Self::Output(value, label) => {
+                html! {output aria-live="polite"{span{(label)} strong{(value)}}}
             }
+            Self::Link(link) => html! {small.link{(match link{
+                Link::None=>"",
+                Link::Live=>"Follows this window",
+                Link::Partly=>"Part of the window is out of view. Its last values are shown.",
+                Link::Off=>"No longer follows this window.",
+            })}},
             Self::Text {
                 app,
                 name,
@@ -158,10 +167,18 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::panels::Layer) -> Pane
                 value: layer.values.get(&n.name).unwrap(),
             },
             Block::Calculation(expr, label) => {
-                PanelBlock::Calculated(expr.evaluate(&layer.values), label.clone())
+                let value = expr.evaluate(&layer.values).map(|v| v.show(s.comma));
+                PanelBlock::Output(value.unwrap_or_else(|| "—".into()), label.clone())
+            }
+            Block::Live(id, label) => {
+                let text = layer.values.live.get(id).map_or("", |l| l.text.trim());
+                PanelBlock::Output(excerpt(text), label.clone())
             }
             Block::Conditional(expr, text) => {
-                if expr.evaluate(&layer.values).is_none_or(|v| v == 0) {
+                if expr
+                    .evaluate(&layer.values)
+                    .is_none_or(|v| v == Decimal::ZERO)
+                {
                     continue;
                 }
                 PanelBlock::Paragraph(text.clone())
@@ -169,6 +186,9 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::panels::Layer) -> Pane
             Block::Paragraph(text) => PanelBlock::Paragraph(text.clone()),
         };
         blocks.push(rendered);
+    }
+    if layer.link != Link::None {
+        blocks.push(PanelBlock::Link(layer.link));
     }
     if let Some(binding) = &layer.binding {
         blocks.push(PanelBlock::Interaction {
@@ -183,6 +203,16 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::panels::Layer) -> Pane
         anchor: layer.anchor,
         title: p.title.clone(),
         blocks,
+    }
+}
+
+/// The start of a text that could be a whole letter.
+fn excerpt(text: &str) -> String {
+    const MAX: usize = 200;
+    match text.char_indices().nth(MAX) {
+        Some((end, _)) => format!("{}…", text[..end].trim_end()),
+        None if text.is_empty() => "—".into(),
+        None => text.into(),
     }
 }
 

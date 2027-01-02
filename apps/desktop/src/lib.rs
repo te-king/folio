@@ -8,6 +8,7 @@ mod document;
 mod files;
 mod glass;
 mod host;
+mod locale;
 mod panels;
 mod plugins;
 mod programs;
@@ -140,6 +141,7 @@ pub fn run() -> Result<()> {
     }
     state.error = problem;
     state.keyboard = keyboard;
+    state.comma = locale::decimal_comma();
     state.blur = config.blur.unwrap_or(true);
     if let Some(terminal) = config.terminal {
         state.programs.set_terminal(terminal);

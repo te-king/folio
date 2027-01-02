@@ -127,7 +127,9 @@ time {font-size:14px;font-weight:bold;white-space:nowrap}
 .panel {width:236px;overflow:auto;background:#f6f7fd;padding:14px 13px;flex-shrink:0}
 .heading {justify-content:space-between;margin-bottom:12px;font-size:17px}
 .heading button {width:30px;height:30px;flex-shrink:0}
-output {display:block;background:#dff2ea;color:#29685c;padding:7px 12px;border-radius:8px;font-weight:bold;font-size:14px}
+output {display:flex;justify-content:space-between;gap:14px;background:#dff2ea;color:#29685c;padding:7px 12px;border-radius:8px;font-size:14px}
+output strong {min-width:0;text-align:right;overflow-wrap:anywhere}
+.link {color:var(--muted);font-size:12px}
 ol {list-style:none}
 .panel small {color:var(--muted)}
 .panel p {margin:8px 0}

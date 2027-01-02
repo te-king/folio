@@ -73,13 +73,19 @@ pub fn grade(app: App, turn: &Turn, text: &str) -> Score {
             UnexpectedRefusal
         });
     }
-    match (folio_html::parse(text, &app.grants()), &turn.goal) {
+    match (
+        folio_html::parse_live(text, &app.grants(), &turn.elements()),
+        &turn.goal,
+    ) {
         (Err(e), _) => Score::failed(InvalidHtml, e.to_string()),
         (Ok(None), Goal::Dismiss) => Score::new(Pass),
         (Ok(Some(panel)), Goal::Show(expected)) if matches_panel(&panel, expected) => {
             Score::new(Pass)
         }
-        (Ok(Some(_)), Goal::Help { without }) if without.is_empty() || !text.contains(without) => {
+        (Ok(Some(panel)), Goal::Help { without, live })
+            if (without.is_empty() || !text.contains(without))
+                && panel.links().iter().any(|id| live.contains(id)) =>
+        {
             Score::new(Pass)
         }
         _ => Score::failed(Mismatch, "Valid HTML, different controls or data".into()),

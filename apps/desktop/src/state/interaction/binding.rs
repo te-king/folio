@@ -71,16 +71,15 @@ impl Desktop {
             default.push_str(&grant.markup());
         }
         default.push_str("</aside>");
-        let source = if reuse {
-            self.panels
-                .get(app)
-                .context("Missing panel")?
-                .source
-                .clone()
+        let (source, marks) = if reuse {
+            let layer = self.panels.get(app).context("Missing panel")?;
+            (layer.source.clone(), layer.marks.clone())
         } else {
-            default.clone()
+            (default.clone(), vec![])
         };
-        let mut panel = folio_html::parse(&source, &grants)?.context("Missing panel")?;
+        let elements = marks.iter().map(|a| a.id).collect();
+        let panel = folio_html::parse_live(&source, &grants, &elements)?;
+        let mut panel = panel.context("Missing panel")?;
         if source == default {
             panel.title.clone_from(&binding.snapshot.title);
             for metric in &binding.snapshot.metrics {
@@ -91,6 +90,8 @@ impl Desktop {
         let layer = self.panels.get_mut(app).unwrap();
         layer.values = folio_html::Values::new(&layer.panel, None);
         layer.binding = Some(binding);
+        layer.marks = marks;
+        self.refresh(app);
         self.windows.activate(self.panels.target(app));
         Ok(())
     }

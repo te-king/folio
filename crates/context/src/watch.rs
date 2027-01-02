@@ -1,7 +1,7 @@
 //! Keep reading one window until the watch is dropped.
 use crate::{
     Snapshot,
-    bus::{Bus, Missing, Window},
+    bus::{Bus, Ids, Missing, Window},
 };
 use anyhow::Result;
 use async_io::Timer;
@@ -63,6 +63,7 @@ impl Watch {
                     target: shared,
                     deliver,
                     last: None,
+                    ids: Ids::default(),
                 };
                 // A dropped watch cancels whatever is being read.
                 let failed = async_io::block_on(async {
@@ -90,6 +91,7 @@ struct Reader<F> {
     target: Arc<Mutex<Target>>,
     deliver: F,
     last: Option<Seen>,
+    ids: Ids,
 }
 impl<F: Fn(Seen)> Reader<F> {
     fn show(&mut self, seen: Seen) {
@@ -128,7 +130,8 @@ impl<F: Fn(Seen)> Reader<F> {
         let mut read = false;
         loop {
             let start = Instant::now();
-            let (snapshot, mut changed) = collect(bus.read(window), &mut events).await;
+            let (snapshot, mut changed) =
+                collect(bus.read(window, &mut self.ids), &mut events).await;
             match snapshot {
                 Ok(snapshot) => self.show(Seen::Window(snapshot.into())),
                 Err(_) if read => return Ok(()),

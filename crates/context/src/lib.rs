@@ -7,5 +7,5 @@ mod bus;
 mod element;
 mod watch;
 
-pub use element::{Element, Kind, Snapshot, State};
+pub use element::{Element, Kind, Mark, Snapshot, State};
 pub use watch::{Seen, Target, Watch};

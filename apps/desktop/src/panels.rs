@@ -2,9 +2,10 @@
 use crate::{App, windows::Content};
 use anyhow::{Context, Result, bail, ensure};
 use clap::ValueEnum;
-use folio_html::{Grant, Number, Panel};
+use folio_context::{Mark, Snapshot as Seen};
+use folio_html::{Grant, Live, Number, Panel};
 use folio_interaction::{Kind, Request, SelectionMode, Snapshot, Value, Values};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default, ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presentation {
@@ -66,6 +67,8 @@ impl Panels {
         };
         let layer = Layer {
             binding: None,
+            marks: vec![],
+            link: Link::None,
             presentation,
             anchor: previous.as_ref().map_or(self.anchor, |l| l.anchor),
             values: folio_html::Values::new(&panel, previous.as_ref().map(|l| &l.values)),
@@ -100,13 +103,62 @@ impl Panels {
             .is_some_and(|l| l.presentation == Presentation::Popup)
     }
 }
+/// How current the values from the window are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Link {
+    /// The panel uses none, or nobody looked yet.
+    #[default]
+    None,
+    Live,
+    /// Some elements are out of view or gone, so their last values are shown.
+    Partly,
+    /// Folio does not watch the window.
+    Off,
+}
 pub struct Layer {
     pub binding: Option<Binding>,
+    /// The elements of the window that the panel shows.
+    pub marks: Vec<Mark>,
+    pub link: Link,
     pub presentation: Presentation,
     pub anchor: Anchor,
     pub panel: Panel,
     pub source: String,
     pub values: folio_html::Values,
+}
+impl Layer {
+    pub fn elements(&self) -> BTreeSet<u32> {
+        self.marks.iter().map(|a| a.id).collect()
+    }
+    /// Take the values from what the window shows now. Nothing if Folio does not
+    /// watch it, and then none are kept either.
+    pub fn refresh(&mut self, seen: Option<&Seen>, comma: bool) {
+        let live = &mut self.values.live;
+        self.link = match seen {
+            _ if self.marks.is_empty() => Link::None,
+            None => {
+                live.clear();
+                Link::Off
+            }
+            Some(window) => {
+                let mut all = true;
+                for mark in &self.marks {
+                    let element = window.find(mark);
+                    let value = element.and_then(|e| {
+                        let switch = e.on().map(Live::switch);
+                        switch.or_else(|| Some(Live::text(e.text()?, comma)))
+                    });
+                    match value {
+                        Some(value) => {
+                            live.insert(mark.id, value);
+                        }
+                        None => all = false,
+                    }
+                }
+                if all { Link::Live } else { Link::Partly }
+            }
+        };
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChangeMode {
@@ -268,4 +320,87 @@ pub enum Edit {
     Toggle,
     Pick(usize),
     Text(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{state::Desktop, view};
+    use folio_context::{Element, Kind, State};
+
+    fn window(elements: &[(u32, Kind, &str, &[State])]) -> Seen {
+        let element = |&(id, kind, label, states): &(u32, Kind, &str, &[State])| Element {
+            id,
+            depth: 0,
+            kind,
+            label: label.into(),
+            value: None,
+            states: states.iter().copied().collect(),
+        };
+        Seen {
+            elements: elements.iter().map(element).collect(),
+            ..Seen::default()
+        }
+    }
+
+    #[test]
+    fn a_panel_says_how_current_it_is() -> Result<()> {
+        use Kind::{Checkbox, Text};
+        let mut d = Desktop::new(crate::state::sample(), None, false)?;
+        let source = r##"<aside aria-label="Cart"><output data-live="#1">Total</output><output data-calc="#1 * 2">Twice</output><p data-if="#2">A gift</p></aside>"##;
+        let first = window(&[
+            (1, Text, "1,50 €", &[]),
+            (2, Checkbox, "Gift", &[State::On]),
+        ]);
+        let elements = [1, 2].into();
+        let panel = folio_html::parse_live(source, &[], &elements)?.unwrap();
+        d.comma = true;
+        d.panels.insert(App::FILES, source.into(), panel);
+        let layer = d.panels.get_mut(App::FILES).unwrap();
+        layer.marks = elements.iter().filter_map(|&id| first.mark(id)).collect();
+
+        let mut check = |seen: Option<&Seen>, link, shown: &[&str], hidden: &[&str]| {
+            let layer = d.panels.get_mut(App::FILES).unwrap();
+            layer.refresh(seen, true);
+            assert_eq!(layer.link, link);
+            let page = view::page(&d);
+            for text in shown {
+                assert!(page.contains(text), "{text}");
+            }
+            for text in hidden {
+                assert!(!page.contains(text), "{text}");
+            }
+        };
+        let live = "Follows this window";
+        check(
+            Some(&first),
+            Link::Live,
+            &[">1,50 €<", ">3<", "A gift", live],
+            &[],
+        );
+        let next = window(&[
+            (1, Text, "<b>2,25", &[]),
+            (2, Checkbox, "Gift", &[State::Off]),
+        ]);
+        check(
+            Some(&next),
+            Link::Live,
+            &["&lt;b&gt;2,25", ">4,50<"],
+            &["A gift"],
+        );
+        let scrolled = window(&[(2, Checkbox, "Gift", &[State::On])]);
+        check(
+            Some(&scrolled),
+            Link::Partly,
+            &[";2,25", "last values", "A gift"],
+            &[live],
+        );
+        check(
+            None,
+            Link::Off,
+            &["No longer follows"],
+            &[";2,25", ">4,50", "A gift"],
+        );
+        Ok(())
+    }
 }
