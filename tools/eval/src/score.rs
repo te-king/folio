@@ -64,6 +64,14 @@ fn matches_panel(p: &folio_html::Panel, expected: &Panel) -> bool {
         && fields == expected.fields
         && count(|b| matches!(b, Block::Calculation(..))) == expected.calculations
 }
+/// The elements that the panel offers to press or change.
+fn acts(panel: &folio_html::Panel) -> Vec<u32> {
+    let element = |b: &Block| match b {
+        Block::Act { element, .. } => Some(*element),
+        _ => None,
+    };
+    panel.blocks.iter().filter_map(element).collect()
+}
 pub fn grade(app: App, turn: &Turn, text: &str) -> Score {
     use Outcome::*;
     if text.trim() == "REFUSE" {
@@ -88,6 +96,7 @@ pub fn grade(app: App, turn: &Turn, text: &str) -> Score {
         {
             Score::new(Pass)
         }
+        (Ok(Some(panel)), Goal::Act(wanted)) if acts(&panel) == [*wanted] => Score::new(Pass),
         _ => Score::failed(Mismatch, "Valid HTML, different controls or data".into()),
     }
 }

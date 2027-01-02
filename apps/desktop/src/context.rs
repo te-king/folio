@@ -1,5 +1,8 @@
 //! The programs that the user lets Folio watch, and what it sees of them.
-use crate::state::{Message, Outbox};
+use crate::{
+    panels::Act,
+    state::{Message, Outbox},
+};
 use anyhow::{Context as _, Result};
 use folio_context::{Seen, Target, Watch};
 use folio_wayland::WindowId;
@@ -81,6 +84,16 @@ impl Watching {
             seen: None,
         };
         self.windows.insert(id, watched);
+        Ok(())
+    }
+    /// Do something in a watched window.
+    pub fn act(&self, id: WindowId, number: u64, act: &Act, outbox: &Outbox) -> Result<()> {
+        let window = self.windows.get(&id).context("Folio stopped watching")?;
+        let outbox = outbox.clone();
+        let (element, change) = (act.element.clone(), act.change.clone());
+        window.watch.act(element, change, move |result| {
+            outbox.send(Message::Acted(number, result));
+        });
         Ok(())
     }
     pub fn closed(&mut self, id: WindowId) {

@@ -81,6 +81,10 @@ In a watched window, a panel can show what the program shows and calculate with 
 
 ![A panel whose values follow the window below it](previews/live.png)
 
+A panel can also offer to fill in a field, set a number or press a button in that window. Folio first shows you exactly what would change, and does nothing until you confirm.
+
+![A review that shows the field, what it says now and what it would say](previews/review.png)
+
 The simplest way to get a model is [Ollama](https://ollama.com), which runs it on your own machine. Name one that you have installed in the settings, or with `--model NAME`:
 
 ```toml

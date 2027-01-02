@@ -112,6 +112,10 @@ impl Kind {
     pub(crate) fn has_number(self) -> bool {
         matches!(self, Self::Number | Self::Progress | Self::Slider)
     }
+    pub(crate) fn can_be_pressed(self) -> bool {
+        use Kind::{Button, Checkbox, Link, Radio, Tab, Toggle};
+        matches!(self, Button | Checkbox | Link | Radio | Tab | Toggle)
+    }
     fn can_be_on(self) -> bool {
         matches!(self, Self::Checkbox | Self::Radio | Self::Toggle)
     }
@@ -124,6 +128,8 @@ pub enum State {
     On,
     Off,
     Disabled,
+    /// The program lets nobody else press or change it.
+    Fixed,
     /// It has contents that Folio left out, such as a password.
     Withheld,
 }
@@ -135,6 +141,7 @@ impl State {
             Self::On => "on",
             Self::Off => "off",
             Self::Disabled => "disabled",
+            Self::Fixed => "read-only",
             Self::Withheld => "not read",
         }
     }
@@ -160,6 +167,23 @@ impl Element {
         let on = self.states.contains(&State::On);
         (on || self.states.contains(&State::Off)).then_some(on)
     }
+    /// What can be done with it while it is enabled. None if a person could not
+    /// tell from its description what that would do.
+    pub fn ability(&self) -> Option<Ability> {
+        let named = !self.label.is_empty();
+        let value = self.value.as_deref().unwrap_or_default();
+        if self.states.contains(&State::Withheld) || self.states.contains(&State::Fixed) {
+            return None;
+        }
+        match self.kind {
+            kind if kind.can_be_pressed() && named => Some(Ability::Press),
+            // All of a text has to be known before it is replaced.
+            Kind::Field if value.chars().nth(MAX_VALUE).is_some() => None,
+            Kind::Field if named || !value.is_empty() => Some(Ability::Write),
+            Kind::Number | Kind::Slider if named || !value.is_empty() => Some(Ability::Set),
+            _ => None,
+        }
+    }
     /// What it shows, unless that was not read.
     pub fn text(&self) -> Option<&str> {
         let text = self.value.as_deref().unwrap_or(&self.label);
@@ -167,10 +191,20 @@ impl Element {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ability {
+    Press,
+    /// Replace its text.
+    Write,
+    /// Set its number.
+    Set,
+}
+
 /// Finds an element again after the window has changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Mark {
     pub id: u32,
+    pub ability: Option<Ability>,
     kind: Kind,
     label: String,
 }
@@ -189,6 +223,7 @@ impl Snapshot {
         let element = self.elements.iter().find(|e| e.id == id)?;
         Some(Mark {
             id,
+            ability: element.ability(),
             kind: element.kind,
             label: element.label.clone(),
         })
@@ -277,6 +312,8 @@ pub(crate) struct Node {
     pub value: Option<String>,
     /// The value may be secret and was not asked for.
     pub withheld: bool,
+    /// The program lets nobody else press or change it.
+    pub fixed: bool,
     /// Positions in the list that holds all nodes.
     pub children: Vec<usize>,
 }
@@ -320,7 +357,7 @@ impl Node {
 
 /// Keep line breaks, but nothing that could reorder or hide text. Toolkits put
 /// an object replacement character where another object is.
-fn clean(text: &str, max: usize) -> String {
+pub(crate) fn clean(text: &str, max: usize) -> String {
     let text = text.replace('\u{fffc}', " ");
     let text = text.trim();
     let mut out: String = text
@@ -378,7 +415,7 @@ impl Snapshot {
     }
 }
 impl Node {
-    fn element(&self, parent: Option<&Element>) -> Option<Element> {
+    pub(crate) fn element(&self, parent: Option<&Element>) -> Option<Element> {
         let label = clean(&self.name, MAX_LABEL);
         let value = self.value.as_deref().map(|text| clean(text, MAX_VALUE));
         let mut value = value.filter(|text| !text.is_empty());
@@ -413,6 +450,8 @@ impl Node {
         let mut states = self.states(kind);
         if self.withheld || kind == Kind::Password {
             states.insert(State::Withheld);
+        } else if self.fixed && (kind == Kind::Field || kind.can_be_pressed()) {
+            states.insert(State::Fixed);
         }
         Some(Element {
             id: self.id,
@@ -512,6 +551,7 @@ mod tests {
         children: &[usize],
     ) -> Node {
         Node {
+            fixed: false,
             id: 0,
             role,
             states: states.iter().fold(1 << SENSITIVE, |all, s| all | 1 << s),

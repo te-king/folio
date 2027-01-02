@@ -86,54 +86,47 @@ fn interaction_direct_gtk_app() -> Result<()> {
 }
 
 #[test]
-#[ignore = "requires GTK3, PyGObject and an AT-SPI session bus"]
-fn interaction_accessible_gtk_app() -> Result<()> {
-    let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/atspi.json");
-    exercise(
-        "examples/print-studio",
-        &format!("manifest:{}", adapter.display()),
-        "value1",
-        12,
-    )
+#[ignore = "requires GTK3 and PyGObject"]
+fn interaction_separate_provider() -> Result<()> {
+    let plugins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    let folder = tempfile::tempdir()?;
+    let script = format!(
+        r#"#!/usr/bin/python3
+import sys
+sys.path.insert(0, {:?})
+from folio_plugin import Reading, serve
+class Provider:
+    zoom = 5
+    def read(self, pid):
+        zoom = dict(type="integer", name="zoom", label="Zoom", min=1, max=9, step=1, value=self.zoom)
+        return Reading(pid, "View", "Settings", [zoom], reversible=True)
+    def preview(self, reading, values):
+        return "Update zoom"
+    def commit(self, reading, values):
+        self.zoom = values["zoom"]
+serve(Provider())
+"#,
+        plugins.canonicalize()?
+    );
+    let program = folder.path().join("zoom");
+    std::fs::write(&program, script)?;
+    std::fs::set_permissions(
+        &program,
+        std::os::unix::fs::PermissionsExt::from_mode(0o700),
+    )?;
+    let manifest = folder.path().join("zoom.json");
+    std::fs::write(
+        &manifest,
+        r#"{"id":"test.zoom","protocol":1,"command":"zoom"}"#,
+    )?;
+    let plugin = format!("manifest:{}", manifest.display());
+    exercise("examples/print-studio", &plugin, "zoom", 5)
 }
 
 #[test]
 #[ignore = "requires LibreOffice Calc, GTK3 backend and python3-uno"]
 fn interaction_calc_selection() -> Result<()> {
     exercise("plugins/folio-calc", "app", "b3", 55)
-}
-
-#[test]
-#[ignore = "requires GTK3, PyGObject and an AT-SPI session bus"]
-fn interaction_accessibility_refuses_ambiguous_windows() -> Result<()> {
-    let adapter = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/folio-atspi");
-    let mut c = client(1280, 800);
-    c.state.windows.launch(["Two windows".into()], false);
-    c.state.plugins.registrations =
-        Registrations::parse(vec![format!("1={}", adapter.display())], None, 1)?;
-    c.update();
-    let script = r#"import gi
-gi.require_version("Gtk","3.0")
-from gi.repository import Gtk
-windows = [Gtk.Window(title=str(i)) for i in range(2)]
-for window in windows:
-    window.set_default_size(400, 300)
-    window.show_all()
-Gtk.main()"#;
-    c.embed(&[&["/usr/bin/python3".into(), "-c".into(), script.into()]])?;
-    let display = &c.session.as_ref().unwrap().display;
-    for number in 0..2 {
-        display.wait_for_frame(WindowId { client: 0, number }, Duration::from_secs(6))?;
-    }
-    let owner = App::Guest(FIRST);
-    let error = c.state.inspect_for_export(owner).unwrap_err().to_string();
-    assert!(error.contains("Multiple accessible windows"), "{error}");
-    assert!(c.state.binding(owner).is_none());
-    assert!(!c.state.plugins.connected(App::Guest(WindowId {
-        client: 0,
-        number: 1
-    })));
-    Ok(())
 }
 
 #[test]

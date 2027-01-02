@@ -58,9 +58,16 @@ mod tests {
     use super::*;
     #[test]
     fn manifest_is_local_and_versioned() -> Result<()> {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/atspi.json");
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("calc.json");
+        std::fs::write(&path, r#"{"id":"test.calc","protocol":1,"command":"calc"}"#)?;
+        let program = folder.path().join("calc");
+        std::fs::copy(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../plugins/folio-calc"),
+            &program,
+        )?;
         let (mut spec, target) = Manifest::read(&path)?;
-        assert_eq!(target, path.with_file_name("folio-atspi").canonicalize()?);
+        assert_eq!(target, program.canonicalize()?);
         for name in ["../bin", "/bin/sh", "a/b", "..", ""] {
             spec.command = name.into();
             assert!(spec.validate().is_err());

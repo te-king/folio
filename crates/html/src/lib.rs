@@ -27,7 +27,32 @@ pub enum Block {
     Conditional(Expression, String),
     /// What an element of the window shows, and a caption.
     Live(u32, String),
+    /// Offer to do something with an element of the window.
+    Act {
+        element: u32,
+        /// What to put into it. Otherwise it is pressed.
+        with: Option<Source>,
+        caption: String,
+    },
 }
+/// Where a value for the window comes from.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Source {
+    /// A text field of the panel.
+    Field(String),
+    Calculation(Expression),
+}
+/// What a panel can do with an element, besides showing it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Use {
+    Show,
+    Press,
+    /// Replace its text.
+    Write,
+    /// Set its number.
+    Set,
+}
+pub type Elements = BTreeMap<u32, Use>;
 #[derive(Debug, PartialEq, Eq)]
 pub struct Panel {
     pub title: String,
@@ -37,7 +62,7 @@ impl Panel {
     /// App-provided metrics share the same expression language as data-calc.
     pub fn add_local_metric(&mut self, expression: &str, label: String) -> Result<()> {
         ensure!(self.blocks.len() < 16, "Too many controls");
-        let expr = Expression::parse(expression, &self.blocks, &BTreeSet::new())?;
+        let expr = Expression::parse(expression, &self.blocks, &Elements::new())?;
         self.blocks
             .push(Block::Calculation(expr, clean(&label, 40)?));
         Ok(())
@@ -49,6 +74,12 @@ impl Panel {
             match block {
                 Block::Live(id, _) => {
                     links.insert(*id);
+                }
+                Block::Act { element, with, .. } => {
+                    links.insert(*element);
+                    if let Some(Source::Calculation(e)) = with {
+                        e.links(&mut links);
+                    }
                 }
                 Block::Calculation(e, _) | Block::Conditional(e, _) => e.links(&mut links),
                 _ => {}
@@ -155,6 +186,12 @@ fn expression_attr(mut attrs: Attrs, key: &str) -> Result<String> {
     ensure!(attrs.len() == 1, "Expected only {key}");
     attrs.remove(key).context("Missing expression")
 }
+/// From its number, such as #12.
+fn element(text: &str, elements: &Elements) -> Result<(u32, Use)> {
+    let id = text.strip_prefix('#').and_then(|id| id.parse().ok());
+    let found = id.and_then(|id| Some((id, *elements.get(&id)?)));
+    found.context("No such element in the window")
+}
 fn only(attrs: Attrs, key: &str) -> Result<String> {
     ensure!(attrs.len() == 1, "Expected only {key}");
     clean(attrs.get(key).context("Missing attribute")?, 48)
@@ -165,10 +202,10 @@ fn only(attrs: Attrs, key: &str) -> Result<String> {
 /// only its own text and fields.
 /// None is an explicit dismissal. Errors leave the current panel intact.
 pub fn parse(html: &str, grants: &[Grant]) -> Result<Option<Panel>> {
-    parse_live(html, grants, &BTreeSet::new())
+    parse_live(html, grants, &Elements::new())
 }
 /// The same for a panel that can also refer to these elements of its window.
-pub fn parse_live(html: &str, grants: &[Grant], elements: &BTreeSet<u32>) -> Result<Option<Panel>> {
+pub fn parse_live(html: &str, grants: &[Grant], elements: &Elements) -> Result<Option<Panel>> {
     Grant::validate(grants)?;
     let mut f = Fragment::new(html)?;
     let attrs = f.open("aside")?;
@@ -236,13 +273,38 @@ pub fn parse_live(html: &str, grants: &[Grant], elements: &BTreeSet<u32>) -> Res
                     field
                 }
                 "output" if attrs.contains_key("data-live") => {
-                    let id = expression_attr(attrs, "data-live")?;
-                    let id = id.strip_prefix('#').and_then(|id| id.parse().ok());
-                    let id = id.filter(|id| elements.contains(id));
-                    Block::Live(
-                        id.context("No such element in the window")?,
-                        f.label("output", 40)?,
-                    )
+                    let (id, _) = element(&expression_attr(attrs, "data-live")?, elements)?;
+                    Block::Live(id, f.label("output", 40)?)
+                }
+                "button" if attrs.contains_key("data-press") => {
+                    let (id, can) = element(&expression_attr(attrs, "data-press")?, elements)?;
+                    ensure!(can == Use::Press, "This element cannot be pressed");
+                    Block::Act {
+                        element: id,
+                        with: None,
+                        caption: f.label("button", 40)?,
+                    }
+                }
+                "button" if attrs.contains_key("data-fill") => {
+                    let mut attrs = attrs;
+                    let target = attrs.remove("data-fill").expect("checked above");
+                    let (id, can) = element(&target, elements)?;
+                    let with = expression_attr(attrs, "data-with")?;
+                    let text = blocks
+                        .iter()
+                        .any(|b| matches!(b, Block::Text(t) if t.name == with));
+                    let with = match can {
+                        Use::Write if text => Source::Field(with),
+                        Use::Write | Use::Set => {
+                            Source::Calculation(Expression::parse(&with, &blocks, elements)?)
+                        }
+                        Use::Show | Use::Press => bail!("This element cannot be filled"),
+                    };
+                    Block::Act {
+                        element: id,
+                        with: Some(with),
+                        caption: f.label("button", 40)?,
+                    }
                 }
                 "output" => {
                     let expr = expression_attr(attrs, "data-calc")?;

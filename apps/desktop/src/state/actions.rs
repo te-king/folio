@@ -12,6 +12,8 @@ pub enum Action {
     Pick(String, usize),
     OpenProperty(String),
     SaveProperty,
+    /// Review what a button in the panel would do in the window.
+    Act(usize),
     Confirm,
     Cancel,
     Show(App),
@@ -65,6 +67,7 @@ impl Action {
             ["pick", name, index] => Pick((*name).into(), index.parse()?),
             ["edit-property", name] => OpenProperty((*name).into()),
             ["save-property"] => SaveProperty,
+            ["act", block] if matches!(app, App::Guest(_)) => Act(block.parse()?),
             ["confirm-change"] => Confirm,
             ["inline"] => Place(Presentation::Inline),
             ["popup"] => Place(Presentation::Popup),
@@ -115,6 +118,7 @@ impl fmt::Display for Action {
             Pick(name, index) => return write!(f, "pick:{name}:{index}"),
             OpenProperty(name) => return write!(f, "edit-property:{name}"),
             SaveProperty => "save-property",
+            Act(block) => return write!(f, "act:{block}"),
             Confirm => "confirm-change",
             Place(Presentation::Inline) => "inline",
             Place(Presentation::Popup) => "popup",
@@ -137,9 +141,13 @@ impl fmt::Display for Action {
     }
 }
 impl Dialog {
+    /// Something has been confirmed, and can no longer be stopped.
+    pub fn working(&self) -> bool {
+        matches!(self, Self::Waiting(_, Job::Apply(_)) | Self::Acting(..))
+    }
     pub fn allows(&self, command: &Action) -> bool {
         use Action::*;
-        (matches!(command, Cancel) && !matches!(self, Self::Waiting(_, Job::Apply(_))))
+        (matches!(command, Cancel) && !self.working())
             || match self {
                 Self::Property { .. } => matches!(command, SaveProperty),
                 Self::Files(FilesDialog::Search) => {
@@ -148,8 +156,8 @@ impl Dialog {
                 Self::Context => matches!(command, Watch(_)),
                 Self::Programs(_) => matches!(command, Launch(_)),
                 Self::Ask => matches!(command, Generate | Inspect),
-                Self::Waiting(..) => false,
-                Self::Proposal(_) => matches!(command, Confirm),
+                Self::Waiting(..) | Self::Acting(..) => false,
+                Self::Proposal(_) | Self::Act(_) => matches!(command, Confirm),
                 Self::Files(..) | Self::Closed | Self::OutcomeUnknown => false,
                 Self::Quit(_) => matches!(command, QuitNow),
             }
@@ -215,10 +223,13 @@ mod tests {
                 ],
             );
         }
-        check(guest, vec![Inspect, Context, Watch(true), Watch(false)]);
+        check(
+            guest,
+            vec![Act(3), Inspect, Context, Watch(true), Watch(false)],
+        );
         check(App::FILES, vec![Files(FilesAction::Parent)]);
         assert!(Action::decode(guest, "parent").is_err());
-        for command in ["inspect", "context", "watch"] {
+        for command in ["act:3", "inspect", "context", "watch"] {
             assert!(Action::decode(App::FILES, command).is_err());
         }
     }

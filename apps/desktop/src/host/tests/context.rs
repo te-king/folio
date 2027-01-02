@@ -246,6 +246,125 @@ Gtk.main()"#,
     Ok(())
 }
 
+/// Writes the same panel whenever it can find these elements.
+struct Booking;
+impl folio_assistant::Provider for Booking {
+    fn answer(&self, r: &folio_assistant::Request, _: &dyn Fn() -> bool) -> Result<String> {
+        let id = |what: &str| {
+            let line = r.prompt.lines().find(|line| line.contains(what)).unwrap();
+            line.split_whitespace().next().unwrap()
+        };
+        Ok(format!(
+            r#"<aside aria-label="Booking help">
+  <label>Guest<input type="text" name="guest" value="Anna &amp; Bo"></label>
+  <button data-fill="{}" data-with="guest">Use this name</button>
+  <button data-fill="{}" data-with="{} / 2">Two to a table</button>
+  <button data-press="{}">Book now</button>
+</aside>"#,
+            id("field \"Name\""),
+            id("number \"Tables\""),
+            id("text \"Guests 8"),
+            id("button \"Book\""),
+        ))
+    }
+}
+
+#[test]
+#[ignore = "requires GTK3, PyGObject and an AT-SPI session bus"]
+fn interaction_watch_acts_only_after_review() -> Result<()> {
+    use crate::state::Dialog;
+    let mut c = start(
+        r#"import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk
+window = Gtk.Window(title="Table")
+window.set_default_size(400, 300)
+box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+name = Gtk.Entry(text="Nobody")
+name.get_accessible().set_name("Name")
+tables = Gtk.SpinButton.new_with_range(0, 9, 1)
+tables.get_accessible().set_name("Tables")
+book = Gtk.Button(label="Book")
+status = Gtk.Label(label="Open")
+for child in [Gtk.Label(label="Guests 8"), name, tables, book, status]:
+    box.add(child)
+window.add(box)
+window.show_all()
+book.connect("clicked", lambda _: status.set_text("Booked %s %d" % (name.get_text(), tables.get_value())))
+Gtk.main()"#,
+    )?;
+    let app = App::Guest(FIRST);
+    let pace = folio_assistant::Pace {
+        settle: Duration::from_millis(50),
+        patience: Duration::from_millis(200),
+        rest: Duration::from_millis(50),
+    };
+    c.state.assistant = crate::assistant::Assistant::with(Booking, "small".into(), None, pace);
+    c.state.command(app, "watch", "")?;
+    wait(&mut c, "a suggestion", |c| {
+        c.state.assistant.suggestion(app).is_some()
+    });
+    c.update();
+    c.dom.resolve_at_time_origin();
+    c.click("[data-action=open-suggestion]");
+    let value = |c: &Client, label: &str| {
+        let element = look(c, FIRST)?.elements.iter().find(|e| e.label == label)?;
+        element.value.clone()
+    };
+    let idle = |c: &Client| c.state.dialog.is_none();
+
+    // Nothing happens before the user agrees, or if they do not.
+    c.click("[data-action='act:1']");
+    let text = |c: &Client| {
+        let modal = c.dom.query_selector(".modal").unwrap().unwrap();
+        c.dom.get_node(modal).unwrap().text_content()
+    };
+    for part in ["Fill in the field “Name”", "“Nobody”", "“Anna & Bo”"] {
+        assert!(text(&c).contains(part), "{}", text(&c));
+    }
+    if let Ok(path) = std::env::var("FOLIO_ACT_PREVIEW") {
+        let pixels = render(&mut c.dom, 1280, 800);
+        image::save_buffer(path, &pixels, 1280, 800, image::ColorType::Rgba8)?;
+    }
+    c.click("[data-action=cancel]");
+    assert!(c.state.command(app, "confirm-change", "").is_err());
+    let quiet = Instant::now();
+    wait(&mut c, "a pause", |_| {
+        quiet.elapsed() > Duration::from_millis(500)
+    });
+    assert_eq!(value(&c, "Name").as_deref(), Some("Nobody"));
+
+    // The program has to be as it was in the review.
+    c.click("[data-action='act:1']");
+    let Some(Dialog::Act(act)) = c.state.dialog.as_mut().map(|d| &mut d.kind) else {
+        panic!("Expected a review")
+    };
+    act.element.value = Some("Someone".into());
+    c.click("[data-action=confirm-change]");
+    wait(&mut c, "a refusal", idle);
+    let error = c.state.error.take().unwrap();
+    assert!(error.contains("Nothing was done"), "{error}");
+
+    c.click("[data-action='act:1']");
+    c.click("[data-action=confirm-change]");
+    wait(&mut c, "the name", |c| {
+        idle(c) && value(c, "Name").as_deref() == Some("Anna & Bo")
+    });
+    c.click("[data-action='act:2']");
+    c.click("[data-action=confirm-change]");
+    wait(&mut c, "the tables", |c| {
+        idle(c) && value(c, "Tables").as_deref() == Some("4")
+    });
+    c.click("[data-action='act:3']");
+    assert!(text(&c).contains("Press the button “Book”"));
+    c.click("[data-action=confirm-change]");
+    wait(&mut c, "the booking", |c| {
+        idle(c) && look(c, FIRST).is_some_and(|w| labels(w).contains(&"Booked Anna & Bo 4"))
+    });
+    assert!(c.state.error.is_none());
+    Ok(())
+}
+
 /// Older versions of GTK 4 give away what such a field hides.
 #[test]
 #[ignore = "requires GTK4, PyGObject and an AT-SPI session bus"]

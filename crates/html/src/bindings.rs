@@ -1,6 +1,6 @@
 //! Bounded, side-effect-free calculations. Identifiers resolve at validation
 //! time to existing fields, or to elements of the window. There are no dynamic lookups.
-use super::{Attrs, Block, Decimal, Panel, clean, numbers};
+use super::{Attrs, Block, Decimal, Elements, Panel, clean, numbers};
 use anyhow::{Context, Result, bail, ensure};
 use folio_interaction::{Range, valid_name};
 use std::collections::{BTreeMap, BTreeSet};
@@ -173,7 +173,7 @@ pub enum Expression {
     Binary(Box<Self>, &'static str, Box<Self>),
 }
 impl Expression {
-    pub(super) fn parse(text: &str, blocks: &[Block], elements: &BTreeSet<u32>) -> Result<Self> {
+    pub(super) fn parse(text: &str, blocks: &[Block], elements: &Elements) -> Result<Self> {
         ensure!(text.len() <= 96 && text.is_ascii(), "Invalid calculation");
         let mut parser = Parser {
             rest: text,
@@ -229,7 +229,7 @@ impl Expression {
 struct Parser<'a> {
     rest: &'a str,
     blocks: &'a [Block],
-    elements: &'a BTreeSet<u32>,
+    elements: &'a Elements,
 }
 impl Parser<'_> {
     fn expression(&mut self, minimum: u8, depth: u8) -> Result<Expression> {
@@ -259,7 +259,7 @@ impl Parser<'_> {
             let id = id.parse()?;
             let nth: usize = nth.parse()?;
             ensure!(
-                self.elements.contains(&id) && (1..=20).contains(&nth),
+                self.elements.contains_key(&id) && (1..=20).contains(&nth),
                 "No such element in the window"
             );
             Live(id, nth - 1)
@@ -336,13 +336,13 @@ mod tests {
             "999999999999999 + 2",
             "999999999999999 * -999999999999999",
         ] {
-            let e = Expression::parse(source, &panel.blocks, &BTreeSet::new())?;
+            let e = Expression::parse(source, &panel.blocks, &Elements::new())?;
             assert_eq!(e.evaluate(&state), None);
         }
         let expr = Expression::parse(
             "guests * 3 - (price + 1.5)",
             &panel.blocks,
-            &BTreeSet::new(),
+            &Elements::new(),
         )?;
         assert_eq!(
             expr.evaluate(&state),
@@ -369,11 +369,13 @@ mod tests {
     #[test]
     fn a_panel_follows_the_elements_it_was_given() -> Result<()> {
         let src = r##"<aside aria-label="Order"><output data-live="#7">Chairs</output><output data-calc="#7 * #9 / #9.2">Price</output><p data-if="#12">Gift</p></aside>"##;
-        let elements = [7, 9, 12].into();
+        let shown =
+            |ids: &[u32]| -> Elements { ids.iter().map(|&id| (id, crate::Use::Show)).collect() };
+        let elements = shown(&[7, 9, 12]);
         assert!(parse(src, &[]).is_err());
-        assert!(crate::parse_live(src, &[], &[7, 12].into()).is_err());
+        assert!(crate::parse_live(src, &[], &shown(&[7, 12])).is_err());
         let panel = crate::parse_live(src, &[], &elements)?.unwrap();
-        assert_eq!(panel.links(), elements);
+        assert_eq!(panel.links(), [7, 9, 12].into());
         let mut values = Values::new(&panel, None);
         let Block::Calculation(price, _) = &panel.blocks[1] else {
             panic!()
@@ -400,6 +402,47 @@ mod tests {
         ] {
             let src = format!("<aside aria-label='A'>{bad}</aside>");
             assert!(crate::parse_live(&src, &[], &elements).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_panel_can_only_offer_what_an_element_can_do() -> Result<()> {
+        use crate::{Source, Use, parse_live};
+        let elements = [
+            (1, Use::Show),
+            (2, Use::Press),
+            (3, Use::Write),
+            (4, Use::Set),
+        ]
+        .into();
+        let wrap = |body: &str| {
+            format!(
+                "<aside aria-label='Reply'><label>Text<input type='text' name='reply' value='Yes'></label>{body}</aside>"
+            )
+        };
+        let src = wrap(
+            "<button data-fill='#3' data-with='reply'>Use</button><button data-fill='#3' data-with='#1 * 2'>Double</button><button data-fill='#4' data-with='5'>Five</button><button data-press='#2'>Send</button>",
+        );
+        let panel = parse_live(&src, &[], &elements)?.unwrap();
+        assert_eq!(panel.links(), [1, 2, 3, 4].into());
+        let Block::Act { element, with, .. } = &panel.blocks[1] else {
+            panic!()
+        };
+        assert_eq!((*element, with), (3, &Some(Source::Field("reply".into()))));
+        for bad in [
+            "<button data-press='#1'>A</button>",
+            "<button data-press='#3'>A</button>",
+            "<button data-press='#5'>A</button>",
+            "<button data-press='#2'></button>",
+            "<button data-press='#2' data-with='1'>A</button>",
+            "<button data-fill='#2' data-with='1'>A</button>",
+            "<button data-fill='#3'>A</button>",
+            "<button data-fill='#3' data-with='Hello there'>A</button>",
+            "<button data-fill='#4' data-with='reply'>A</button>",
+            "<button data-fill='#3' data-with='reply' data-press='#2'>A</button>",
+        ] {
+            assert!(parse_live(&wrap(bad), &[], &elements).is_err(), "{bad}");
         }
         Ok(())
     }

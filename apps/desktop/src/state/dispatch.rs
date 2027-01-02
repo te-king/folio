@@ -61,7 +61,8 @@ impl Desktop {
             }
             A::Inspect => self.inspect(app)?,
             A::Preview(mode) => self.prepare_change(app, mode)?,
-            A::Confirm => self.apply_change(app)?,
+            A::Act(block) => self.review_act(app, block)?,
+            A::Confirm => self.confirm(app)?,
             A::Toggle(name) => self.edit_property(app, &name, interaction::Edit::Toggle)?,
             A::Pick(name, index) => {
                 self.edit_property(app, &name, interaction::Edit::Pick(index))?

@@ -1,6 +1,6 @@
 mod interaction;
 use super::*;
-use crate::panels::Link;
+use crate::panels::{Act, Link};
 use crate::state::interaction::ChangeMode;
 use folio_html::{Block, Decimal};
 
@@ -33,6 +33,9 @@ pub enum PanelBlock {
     /// A value that changes by itself, and its caption.
     Output(String, String),
     Link(Link),
+    /// A button for something in the window, its place in the panel, and
+    /// whether the window allows it now.
+    Act(String, usize, bool),
     Text {
         app: App,
         name: String,
@@ -93,6 +96,12 @@ impl PanelBlock {
                 Link::Partly=>"Part of the window is out of view. Its last values are shown.",
                 Link::Off=>"No longer follows this window.",
             })}},
+            Self::Act(caption, block, true) => html! {
+                button.invoke data-action=(Action::Act(*block)){(caption) (dark("next"))}
+            },
+            Self::Act(caption, _, false) => html! {
+                button.invoke disabled title="Not possible in the window now"{(caption)}
+            },
             Self::Text {
                 app,
                 name,
@@ -143,7 +152,7 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::panels::Layer) -> Pane
             snapshot.facts.clone(),
         ));
     }
-    for block in &p.blocks {
+    for (index, block) in p.blocks.iter().enumerate() {
         let rendered = match block {
             Block::Property(key) | Block::Collection(key) | Block::Invoke(key) => {
                 let Some(widget) = layer
@@ -174,6 +183,9 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::panels::Layer) -> Pane
                 let text = layer.values.live.get(id).map_or("", |l| l.text.trim());
                 PanelBlock::Output(excerpt(text), label.clone())
             }
+            Block::Act {
+                element, caption, ..
+            } => PanelBlock::Act(caption.clone(), index, layer.usable(*element)),
             Block::Conditional(expr, text) => {
                 if expr
                     .evaluate(&layer.values)
@@ -203,6 +215,44 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::panels::Layer) -> Pane
         anchor: layer.anchor,
         title: p.title.clone(),
         blocks,
+    }
+}
+
+/// Says what will happen in the program's own words. The caption that the model
+/// wrote does not count.
+fn review(act: &Act, comma: bool) -> Markup {
+    use folio_context::Change;
+    let Act { element, change } = act;
+    let kind = element.kind.name();
+    let (verb, confirm) = match change {
+        Change::Press => ("Press", "Press it"),
+        Change::Write(_) => ("Fill in", "Fill it in"),
+        Change::Set(_) => ("Set", "Set it"),
+    };
+    let quoted = |text: &str| {
+        if text.is_empty() {
+            "nothing".into()
+        } else {
+            format!("“{text}”")
+        }
+    };
+    let new = match change {
+        Change::Press => None,
+        Change::Write(text) => Some(quoted(text)),
+        // As the window shows it.
+        Change::Set(number) if comma => Some(number.to_string().replace('.', ",")),
+        Change::Set(number) => Some(number.to_string()),
+    };
+    html! {
+        strong{(verb)" the "(kind) @if !element.label.is_empty(){" “"(element.label)"”"}}
+        @if let Some(on)=element.on(){p{"It is now "(if on{"on"}else{"off"})"."}}
+        @if let Some(new)=new{
+            @let old=element.value.as_deref().unwrap_or_default();
+            p.before{"Now: "(if old.is_empty(){"nothing".into()}else{quoted(&excerpt(old))})}
+            p.after{"Then: " strong{(new)}}
+        }
+        p{"The program may act on this at once. Folio cannot undo it."}
+        button.primary data-action=(Action::Confirm){(confirm)}
     }
 }
 
@@ -258,6 +308,8 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     @match kind{
                         Dialog::Waiting(..)=>{"App controls"}
                         Dialog::Proposal(p)=>{(match p.change.mode{ChangeMode::Undo=>"Review undo",ChangeMode::Action(_)=>"Review action",ChangeMode::Edit=>"Review changes"})}
+                        Dialog::Act(_)=>{"Review action"}
+                        Dialog::Acting(..)=>{"Working"}
                         Dialog::Property{label,..}=>{(label)}
                         Dialog::Closed=>{"Window closed"}
                         Dialog::OutcomeUnknown=>{"Change unconfirmed"}
@@ -268,7 +320,7 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                         Dialog::Quit(_)=>{}
                     }
                 }
-                @if !matches!(kind,Dialog::Waiting(_,crate::state::interaction::Job::Apply(_))){
+                @if !kind.working(){
                     button data-action=(Action::Cancel) aria-label="Cancel"{(dark("close"))}
                 }
             }
@@ -284,6 +336,11 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                     }
                     (interaction::review(&binding.snapshot,proposal))
                 }
+                Dialog::Act(act)=>{
+                    small{"Application · "(s.windows.title(owner))}
+                    (review(act,s.comma))
+                }
+                Dialog::Acting(..)=>p{"Waiting for the program…"}
                 Dialog::Property{value,max_length,..}=>{
                     p{"Up to "(max_length)" characters. This changes the draft."}
                     (editor(value,"Enter text",Action::SaveProperty,"Update draft"))

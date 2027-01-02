@@ -2,10 +2,11 @@
 //!
 //! Programs describe their windows to screen readers over AT-SPI. A `Watch`
 //! reads one window that way, and again whenever the program reports a change.
-//! It only reads. Passwords are never asked for.
+//! Passwords are never asked for. It only acts when told to, on one element.
 mod bus;
 mod element;
 mod watch;
 
-pub use element::{Element, Kind, Mark, Snapshot, State};
+pub use bus::Change;
+pub use element::{Ability, Element, Kind, Mark, Snapshot, State};
 pub use watch::{Seen, Target, Watch};

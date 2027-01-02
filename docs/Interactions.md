@@ -1,33 +1,33 @@
 # Native interaction plugins
 
+A panel can already [read, fill in and press](HTML.md#actions-in-the-window) what Folio sees in any program it watches. A program that wants to offer more can say so itself. This guide is for its developers.
+
 Folio can ask a native application for a small set of controls over its current content. The application decides which inputs to offer, what a change means and whether it is safe to apply. Folio builds the popup, evaluates the preview locally and owns the final confirmation. The feature works offline without a model.
 
 See [Package a provider](#package-a-provider) for manifests and the Rust and Python SDKs.
 
-## Try the same app two ways
+## Try it
 
-On Debian or Ubuntu, install `python3-gi gir1.2-gtk-3.0` for [Print Studio](../examples/print-studio). The accessibility adapter also needs `gir1.2-atspi-2.0 at-spi2-core` and an active accessibility bus. The Python examples use the system Python 3.10 or newer. Run these from the repository, with an [installed](../README.md#install) Folio or `target/debug/folio`.
+On Debian or Ubuntu, install `python3-gi gir1.2-gtk-3.0` for [Print Studio](../examples/print-studio). The Python examples use the system Python 3.10 or newer. Run these from the repository, with an [installed](../README.md#install) Folio or `target/debug/folio`.
 
 ```sh
 folio --plugin 1=app --inspect 1 --embed ./examples/print-studio
-folio --plugin 1=./plugins/folio-atspi --inspect 1 --embed ./examples/print-studio
 ```
 
-| App-provided API | AT-SPI adapter |
-| --- | --- |
-| ![Typed Print Studio panel](../previews/print-interaction.png) | ![The same Copies slider through AT-SPI](../previews/atspi-interaction.png) |
-| The app supplies typed settings, selectable sections, the latest proof and a proof action. | The adapter discovers a labelled slider and exposes it as `value1`. |
+![Typed Print Studio panel](../previews/print-interaction.png)
+
+The app supplies typed settings, selectable sections, the latest proof and a proof action.
 
 Increase Copies. The native slider stays at 12 until you select **Review changes** and then **Apply in app**. Try **Review undo** to put it back. This example never prints anything.
 
-With the app API, change the project, paper, double-sided setting and sections. Try **Create proof** with a draft of 13 copies. Review the proposed 104 sheets and choose **Run in app** to make a local proof, or cancel to leave the app untouched. The latest proof appears as a read-only collection. This action leaves the print settings alone.
+Change the project, paper, double-sided setting and sections. Try **Create proof** with a draft of 13 copies. Review the proposed 104 sheets and choose **Run in app** to make a local proof, or cancel to leave the app untouched. The latest proof appears as a read-only collection. This action leaves the print settings alone.
 
 ![Review of a proof with all five typed arguments](../previews/proof-review.png)
 
 All Folio options precede the first `--embed`. Each `--plugin N=...` is a separate grant to the first toplevel of the Nth launch, counting from 1. Pair different programs with different providers in one session.
 
 ```sh
-folio --plugin 1=app --plugin 2=./plugins/folio-atspi \
+folio --plugin 1=app --plugin 2=app \
   --embed ./plugins/folio-calc --embed ./examples/print-studio
 ```
 
@@ -47,8 +47,6 @@ folio --plugin 1=app --embed ./plugins/folio-calc ./budget.ods
 The demo selects `Launch.B2:B3`. B4 contains the real spreadsheet formula `=B2*B3`. Change a number to see a local revenue projection. Confirm to write the reviewed rectangle to the open sheet and let Calc recalculate. **Save in Calc** if you want to keep changes. Save before exiting Folio, which closes the nested display.
 
 With your own file, choose a single rectangle of up to eight unprotected, unmerged whole-number inputs in number or currency format. Then open **App controls**. Unsupported selections are read-only or return a selection error. The launcher disables macro execution and external updates when opening a file. Use documents you trust. It never requests a save. The bridge checks the document, controller, selection, input formats and values again before one range write. Controller locking suppresses redraws and does not guarantee isolation from concurrent writers.
-
-The [AT-SPI adapter](../plugins/folio-atspi) targets the exact launched PID. Programs that fork into a separate GUI process, share an existing instance or expose several visible windows need a dedicated integration. It checks a bounded tree for enabled, visible, named integer sliders and spin buttons. Missing or ambiguous targets fail closed. Only one value can change per review. There is no reading of text fields, password values, clipboard or pixels, and no synthetic input. Applications can have side effects when a value changes. Restoring a value cannot undo those effects.
 
 ## Implement a plugin
 
@@ -169,16 +167,14 @@ The host accepts `N=app`, an explicit executable path, or `N=manifest:PATH`. Eac
 
 Inspect the manifest **and** the executable before opting in. Both are trusted local files. A sidecar runs with your user privileges. An optional sidecar spawn failure is reported and leaves the native app running. With an explicit startup inspection, a spawn failure is fatal. A disconnected channel is never retried automatically.
 
-From the repository root, try the [AT-SPI manifest](../plugins/atspi.json) or the read-only [Rust example](../crates/interaction/examples/threads.rs).
+From the repository root, try the read-only [Rust example](../crates/interaction/examples/threads.rs).
 
 ```sh
 cargo build --locked -p folio-desktop --bin folio
-target/debug/folio --plugin 1=manifest:./plugins/atspi.json --inspect 1 --embed ./examples/print-studio
-
 cargo build --locked -p folio-interaction --example threads
 target/debug/folio --plugin 1=./target/debug/examples/threads --inspect 1 --embed ./examples/print-studio
 ```
 
 The Rust helper `folio_interaction::provider::serve` handles bounded stdin/stdout framing, request correlation and reply validation. Reserve stdout for the protocol. The provider must check target identity and implement any write authorization, review tokens and readback. The example only reads the thread count of the selected launch.
 
-Python projects can install the local module with `python3 -m pip install ./plugins` inside a virtual environment. Import `Reading`, `Rejected`, `Session` and `serve` from `folio_plugin`. The checked-in Python adapters still load it from the same directory without installation.
+Python projects can install the local module with `python3 -m pip install ./plugins` inside a virtual environment. Import `Reading`, `Rejected`, `Session` and `serve` from `folio_plugin`. The checked-in Python programs still load it from the same directory without installation.

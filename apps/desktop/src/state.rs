@@ -10,7 +10,7 @@ use crate::{
     assistant::{self, Assistant, Suggestion, Ticket},
     context::Watching,
     files::{FilesDialog, FilesWindow, FilesWindows, Response},
-    panels::{Layer, Panels},
+    panels::{Act, Layer, Panels, purpose, purposes},
     programs::{Catalog, Launcher, Program},
     windows::{Content, WindowBindings},
 };
@@ -36,6 +36,10 @@ pub enum Dialog {
     },
     Waiting(u64, Job),
     Proposal(Proposal),
+    /// Something to do in a watched window.
+    Act(Act),
+    /// It is being done. The number tells which one it is.
+    Acting(u64, Act),
     Closed,
     OutcomeUnknown,
     Ask,
@@ -58,6 +62,8 @@ pub enum Message {
     Minute,
     /// What the model wrote.
     Model(Ticket, Result<String>),
+    /// Which action, and whether it was done.
+    Acted(u64, Result<()>),
     /// A window, which watch on it, and the reading.
     Seen(folio_wayland::WindowId, u64, Seen),
 }
@@ -262,6 +268,14 @@ impl Desktop {
                 self.watching.receive(id, serial, seen);
                 self.consider(id)?;
             }
+            Message::Acted(id, result) => {
+                // The window may have closed.
+                if matches!(&self.dialog, Some(Modal { kind: Dialog::Acting(n, _), .. }) if *n == id)
+                {
+                    self.dialog = None;
+                    result?;
+                }
+            }
             Message::Thumbnail => {}
         }
         Ok(())
@@ -306,6 +320,33 @@ impl Desktop {
             layer.refresh(window.as_deref(), self.comma);
         }
     }
+    /// Ask the user about what a button in the panel would do.
+    fn review_act(&mut self, app: App, block: usize) -> Result<()> {
+        let layer = self.panels.get(app).context("The panel has closed")?;
+        let act = layer.act(block, self.seen(app).map(|w| &**w), self.comma)?;
+        self.open_dialog(app, Dialog::Act(act));
+        Ok(())
+    }
+    /// Do what the user has just reviewed.
+    fn confirm(&mut self, app: App) -> Result<()> {
+        if !matches!(
+            &self.dialog,
+            Some(Modal {
+                kind: Dialog::Act(_),
+                ..
+            })
+        ) {
+            return self.apply_change(app);
+        }
+        let Some(Dialog::Act(act)) = self.take_dialog() else {
+            unreachable!("checked above")
+        };
+        let id = self.next_request();
+        let window = app.guest().context("Not a program")?;
+        self.watching.act(window, id, &act, &self.outbox)?;
+        self.open_dialog(app, Dialog::Acting(id, act));
+        Ok(())
+    }
     fn describe(&self, app: App, prompt: &str) -> folio_assistant::Request {
         let panel = self.panels.get(app).map(|l| l.source.as_str());
         let seen = self.seen(app).map(|w| &**w);
@@ -325,10 +366,14 @@ impl Desktop {
             // The window may have changed since the model was asked.
             let windows = [self.assistant.sent(app), self.seen(app).map(|w| &**w)];
             let windows = || windows.iter().flatten();
-            let elements = windows().flat_map(|w| &w.elements).map(|e| e.id).collect();
+            // The latest state of an element counts.
+            let elements = windows()
+                .flat_map(|w| &w.elements)
+                .map(|e| (e.id, purpose(e.ability())))
+                .collect();
             let panel = folio_html::parse_live(&source, &self.grants(app), &elements)
                 .context("The model did not write a usable panel")?;
-            let mark = |id| windows().find_map(|w| w.mark(id));
+            let mark = |id| windows().rev().find_map(|w| w.mark(id));
             Ok(panel.map(|panel| Suggestion {
                 marks: panel.links().into_iter().filter_map(mark).collect(),
                 title: panel.title,
@@ -354,7 +399,7 @@ impl Desktop {
     fn open_suggestion(&mut self, app: App) -> Result<()> {
         let suggestion = self.assistant.take_suggestion(app);
         let Suggestion { source, marks, .. } = suggestion.context("This suggestion is gone")?;
-        let elements = marks.iter().map(|a| a.id).collect();
+        let elements = purposes(&marks);
         let panel = folio_html::parse_live(&source, &self.grants(app), &elements)?;
         self.replace_panel(app, source, panel.context("Missing panel")?);
         if let Some(layer) = self.panels.get_mut(app) {

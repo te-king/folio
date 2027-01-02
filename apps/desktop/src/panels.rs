@@ -2,8 +2,8 @@
 use crate::{App, windows::Content};
 use anyhow::{Context, Result, bail, ensure};
 use clap::ValueEnum;
-use folio_context::{Mark, Snapshot as Seen};
-use folio_html::{Grant, Live, Number, Panel};
+use folio_context::{Ability, Element, Mark, Snapshot as Seen, State};
+use folio_html::{Block, Elements, Grant, Live, Number, Panel, Source, Use};
 use folio_interaction::{Kind, Request, SelectionMode, Snapshot, Value, Values};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -69,6 +69,7 @@ impl Panels {
             binding: None,
             marks: vec![],
             link: Link::None,
+            usable: BTreeSet::new(),
             presentation,
             anchor: previous.as_ref().map_or(self.anchor, |l| l.anchor),
             values: folio_html::Values::new(&panel, previous.as_ref().map(|l| &l.values)),
@@ -115,11 +116,31 @@ pub enum Link {
     /// Folio does not watch the window.
     Off,
 }
+/// What the model may do with an element.
+pub fn purpose(ability: Option<Ability>) -> Use {
+    match ability {
+        None => Use::Show,
+        Some(Ability::Press) => Use::Press,
+        Some(Ability::Write) => Use::Write,
+        Some(Ability::Set) => Use::Set,
+    }
+}
+pub fn purposes(marks: &[Mark]) -> Elements {
+    marks.iter().map(|m| (m.id, purpose(m.ability))).collect()
+}
+/// Something to do in a window, for the user to review. It is done only if the
+/// element is still as it was here.
+pub struct Act {
+    pub element: Element,
+    pub change: folio_context::Change,
+}
 pub struct Layer {
     pub binding: Option<Binding>,
     /// The elements of the window that the panel shows.
     pub marks: Vec<Mark>,
     pub link: Link,
+    /// Those that can be pressed or changed now.
+    usable: BTreeSet<u32>,
     pub presentation: Presentation,
     pub anchor: Anchor,
     pub panel: Panel,
@@ -130,10 +151,49 @@ impl Layer {
     pub fn elements(&self) -> BTreeSet<u32> {
         self.marks.iter().map(|a| a.id).collect()
     }
+    pub fn usable(&self, element: u32) -> bool {
+        self.usable.contains(&element)
+    }
+    /// What the button at this place in the panel would do now.
+    pub fn act(&self, block: usize, seen: Option<&Seen>, comma: bool) -> Result<Act> {
+        use folio_context::Change;
+        let Some(Block::Act { element, with, .. }) = self.panel.blocks.get(block) else {
+            bail!("This button is gone")
+        };
+        let window = seen.context("Folio does not watch this window")?;
+        let mark = self.marks.iter().find(|m| m.id == *element);
+        let found = mark.and_then(|mark| window.find(mark)).filter(|e| ready(e));
+        let element = found.context("The window does not allow this now")?.clone();
+        let change = match (with, element.ability()) {
+            (None, Some(Ability::Press)) => Change::Press,
+            (Some(Source::Field(name)), Some(Ability::Write)) => {
+                Change::Write(self.values.text(name).unwrap_or_default().trim().into())
+            }
+            (Some(Source::Calculation(e)), Some(ability)) => {
+                let number = e.evaluate(&self.values);
+                let number = number.context("There is no result to fill in yet")?;
+                match ability {
+                    Ability::Write => Change::Write(number.show(comma)),
+                    Ability::Set => Change::Set(number.show(false).parse()?),
+                    Ability::Press => bail!("This cannot be filled in"),
+                }
+            }
+            _ => bail!("The window has changed"),
+        };
+        let old = element.value.as_deref().unwrap_or_default();
+        let same = match &change {
+            Change::Press => false,
+            Change::Write(text) => text == old,
+            Change::Set(number) => old.parse() == Ok(*number),
+        };
+        ensure!(!same, "The window already shows this");
+        Ok(Act { element, change })
+    }
     /// Take the values from what the window shows now. Nothing if Folio does not
     /// watch it, and then none are kept either.
     pub fn refresh(&mut self, seen: Option<&Seen>, comma: bool) {
         let live = &mut self.values.live;
+        self.usable.clear();
         self.link = match seen {
             _ if self.marks.is_empty() => Link::None,
             None => {
@@ -144,6 +204,9 @@ impl Layer {
                 let mut all = true;
                 for mark in &self.marks {
                     let element = window.find(mark);
+                    if element.is_some_and(ready) {
+                        self.usable.insert(mark.id);
+                    }
                     let value = element.and_then(|e| {
                         let switch = e.on().map(Live::switch);
                         switch.or_else(|| Some(Live::text(e.text()?, comma)))
@@ -159,6 +222,9 @@ impl Layer {
             }
         };
     }
+}
+fn ready(element: &Element) -> bool {
+    element.ability().is_some() && !element.states.contains(&State::Disabled)
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChangeMode {
@@ -344,6 +410,70 @@ mod tests {
     }
 
     #[test]
+    fn a_button_is_reviewed_in_the_words_of_the_program() -> Result<()> {
+        use Kind::{Button, Field};
+        let id = folio_wayland::WindowId::first(0);
+        let app = App::Guest(id);
+        let mut d = Desktop::new(crate::state::sample(), None, false)?;
+        d.windows.launch(["Mail".into()], false);
+        let source = r##"<aside aria-label="Mail"><button data-press="#1">Say thanks</button><label>Reply<input type="text" name="reply" value="Yes"></label><button data-fill="#2" data-with="reply">Use</button></aside>"##;
+        let first = window(&[(1, Button, "Delete <all>", &[]), (2, Field, "Message", &[])]);
+        let marks: Vec<_> = [1, 2].iter().filter_map(|&id| first.mark(id)).collect();
+        let panel = folio_html::parse_live(source, &[], &purposes(&marks))?.unwrap();
+        d.panels.insert(app, source.into(), panel);
+        d.panels.get_mut(app).unwrap().marks = marks;
+        let buttons = |d: &Desktop| view::page(d).matches("data-action=\"act:").count();
+        let refresh = |d: &mut Desktop, seen: Option<&Seen>| {
+            d.panels.get_mut(app).unwrap().refresh(seen, false);
+        };
+
+        refresh(&mut d, Some(&first));
+        assert_eq!(buttons(&d), 2);
+        let act = d.panels.get(app).unwrap().act(0, Some(&first), false)?;
+        d.dialog = Some(crate::state::Modal {
+            owner: app,
+            kind: crate::state::Dialog::Act(act),
+        });
+        assert!(view::page(&d).contains("Press the button “Delete &lt;all&gt;”"));
+        d.command(app, "cancel", "")?;
+        let layer = d.panels.get_mut(app).unwrap();
+        layer.values.set_text("reply", " No ".into());
+        let act = layer.act(2, Some(&first), false)?;
+        assert_eq!(act.change, folio_context::Change::Write("No".into()));
+        assert!(layer.act(1, Some(&first), false).is_err());
+        assert!(layer.act(0, None, false).is_err());
+
+        let busy = window(&[(1, Button, "Delete <all>", &[State::Disabled])]);
+        refresh(&mut d, Some(&busy));
+        assert_eq!(buttons(&d), 0);
+        for command in ["act:0", "act:2", "act:9", "confirm-change"] {
+            assert!(d.panel_command(app, command, "").is_err(), "{command}");
+        }
+        refresh(&mut d, None);
+        assert_eq!(buttons(&d), 0);
+
+        // A button may close its window, but lost text has to be checked.
+        use crate::state::{Dialog, Message, Modal};
+        let layer = d.panels.get(app).unwrap();
+        let press = layer.act(0, Some(&first), false)?;
+        let write = layer.act(2, Some(&first), false)?;
+        let begin = |d: &mut Desktop, act| {
+            let kind = Dialog::Acting(1, act);
+            d.dialog = Some(Modal { owner: app, kind });
+        };
+        begin(&mut d, write);
+        d.command(app, "cancel", "")?;
+        assert!(matches!(d.open(), Some(Dialog::Acting(..))));
+        d.guest_exited(id);
+        assert!(matches!(d.open(), Some(Dialog::OutcomeUnknown)));
+        begin(&mut d, press);
+        d.guest_exited(id);
+        assert!(d.dialog.is_none());
+        d.receive(Message::Acted(1, Err(anyhow::anyhow!("Too late"))))?;
+        Ok(())
+    }
+
+    #[test]
     fn a_panel_says_how_current_it_is() -> Result<()> {
         use Kind::{Checkbox, Text};
         let mut d = Desktop::new(crate::state::sample(), None, false)?;
@@ -352,12 +482,12 @@ mod tests {
             (1, Text, "1,50 €", &[]),
             (2, Checkbox, "Gift", &[State::On]),
         ]);
-        let elements = [1, 2].into();
+        let elements = [(1, Use::Show), (2, Use::Press)].into();
         let panel = folio_html::parse_live(source, &[], &elements)?.unwrap();
         d.comma = true;
         d.panels.insert(App::FILES, source.into(), panel);
         let layer = d.panels.get_mut(App::FILES).unwrap();
-        layer.marks = elements.iter().filter_map(|&id| first.mark(id)).collect();
+        layer.marks = [1, 2].iter().filter_map(|&id| first.mark(id)).collect();
 
         let mut check = |seen: Option<&Seen>, link, shown: &[&str], hidden: &[&str]| {
             let layer = d.panels.get_mut(App::FILES).unwrap();

@@ -77,7 +77,7 @@ impl Desktop {
         } else {
             (default.clone(), vec![])
         };
-        let elements = marks.iter().map(|a| a.id).collect();
+        let elements = crate::panels::purposes(&marks);
         let panel = folio_html::parse_live(&source, &grants, &elements)?;
         let mut panel = panel.context("Missing panel")?;
         if source == default {

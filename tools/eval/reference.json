@@ -1,5 +1,5 @@
 {
-  "suite": "folio-html-v5",
+  "suite": "folio-html-v6",
   "scenarios": [
     {
       "id": "print.controls",
@@ -61,6 +61,14 @@
       "turns": [
         {
           "response": "<aside aria-label=\"Dinner\"><output data-calc=\"#21 * #21.2\">To pay</output></aside>"
+        }
+      ]
+    },
+    {
+      "id": "watch.reply",
+      "turns": [
+        {
+          "response": "<aside aria-label=\"Reply to Anna\"><label>Reply<input type=\"text\" name=\"reply\" value=\"Yes, see you at 12!\"></label><button data-fill=\"#35\" data-with=\"reply\">Put in the message</button></aside>"
         }
       ]
     },

@@ -1,11 +1,15 @@
 //! The accessibility bus, and the few AT-SPI calls that reading needs.
 use crate::{
-    element::{Kind, MAX_VALUE, MULTI_LINE, Node, SHOWING, Snapshot},
+    element::{
+        Ability, Element, Kind, MAX_VALUE, MULTI_LINE, Node, SHOWING, Snapshot, State, clean,
+    },
     watch::Target,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
+use async_io::Timer;
 use futures_util::future::{join, join_all};
 use std::{
+    cell::RefCell,
     collections::{HashMap, HashSet},
     sync::atomic::{AtomicU32, Ordering},
     time::Duration,
@@ -13,13 +17,16 @@ use std::{
 use zbus::{
     Connection, MatchRule, MessageStream,
     message::Type,
-    zvariant::{DynamicDeserialize, DynamicType, OwnedObjectPath, OwnedValue},
+    zvariant::{DynamicDeserialize, DynamicType, OwnedObjectPath, OwnedValue, Value},
 };
 
 const REGISTRY: &str = "org.a11y.atspi.Registry";
 const ROOT: &str = "/org/a11y/atspi/accessible/root";
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const COMPONENT: &str = "org.a11y.atspi.Component";
+const ACTION: &str = "org.a11y.atspi.Action";
+const EDITABLE: &str = "org.a11y.atspi.EditableText";
+const VALUE: &str = "org.a11y.atspi.Value";
 const TEXT: &str = "org.a11y.atspi.Text";
 /// Positions from the top left of the window.
 const IN_WINDOW: u32 = 1;
@@ -30,6 +37,18 @@ const MAX_CHILDREN: i32 = 300;
 const MAX_IDS: usize = 50_000;
 /// How many objects to ask about at once.
 const BATCH: usize = 64;
+const PRESS: [&str; 10] = [
+    "click",
+    "press",
+    "toggle",
+    "activate",
+    "jump",
+    "select",
+    "check",
+    "uncheck",
+    "open",
+    "dodefault",
+];
 /// The events that programs should send, by the start of their name.
 const EVENTS: [&str; 7] = [
     "object:children-changed",
@@ -58,20 +77,43 @@ pub struct Window {
 /// The numbers of objects, so that each keeps its own from one reading to the
 /// next. Another watch never uses the same ones.
 #[derive(Default)]
-pub struct Ids(HashMap<Object, u32>);
+pub struct Ids(RefCell<HashMap<Object, u32>>);
 impl Ids {
-    fn get(&mut self, object: &Object) -> u32 {
+    fn object(&self, id: u32) -> Option<Object> {
+        let ids = self.0.borrow();
+        let found = ids.iter().find(|&(_, &other)| other == id);
+        found.map(|(object, _)| object.clone())
+    }
+    fn get(&self, object: &Object) -> u32 {
         static NEXT: AtomicU32 = AtomicU32::new(1);
-        if let Some(&id) = self.0.get(object) {
+        let mut ids = self.0.borrow_mut();
+        if let Some(&id) = ids.get(object) {
             return id;
         }
         // Long lists make new objects as they scroll.
-        if self.0.len() >= MAX_IDS {
-            self.0.clear();
+        if ids.len() >= MAX_IDS {
+            ids.clear();
         }
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
-        self.0.insert(object.clone(), id);
+        ids.insert(object.clone(), id);
         id
+    }
+}
+
+/// What to do with an element.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Change {
+    Press,
+    Write(String),
+    Set(f64),
+}
+impl Change {
+    fn needs(&self) -> Ability {
+        match self {
+            Self::Press => Ability::Press,
+            Self::Write(_) => Ability::Write,
+            Self::Set(_) => Ability::Set,
+        }
     }
 }
 
@@ -231,7 +273,7 @@ impl Bus {
         Ok(events)
     }
 
-    pub async fn read(&self, window: &Window, ids: &mut Ids) -> Result<Snapshot> {
+    pub async fn read(&self, window: &Window, ids: &Ids) -> Result<Snapshot> {
         let Window {
             object: root,
             leaks,
@@ -287,6 +329,107 @@ impl Bus {
         Ok(Snapshot::new(&nodes, partial))
     }
 
+    /// Do this if the element is still what the user saw. An error says whether
+    /// anything can have happened.
+    pub async fn act(
+        &self,
+        window: &Window,
+        ids: &Ids,
+        seen: &Element,
+        change: &Change,
+    ) -> Result<()> {
+        const MOVED: &str = "The window has changed. Nothing was done, look again";
+        const UNSURE: &str = "The program did not confirm this. Check what it did";
+        let object = ids.object(seen.id).context(MOVED)?;
+        let (now, whole) = self.look(&object, window).await.context(MOVED)?;
+        let same = (now.kind, &now.label, &now.value, now.on())
+            == (seen.kind, &seen.label, &seen.value, seen.on());
+        ensure!(same, MOVED);
+        ensure!(
+            now.ability() == Some(change.needs()) && !now.states.contains(&State::Disabled),
+            "The program does not allow this now. Nothing was done"
+        );
+        let refused = "The program refused. Nothing was done";
+        match change {
+            Change::Press => {
+                let action = self.press(&object).await?;
+                let done: bool = self
+                    .call(&object, ACTION, "DoAction", &(action,))
+                    .await
+                    .context(UNSURE)?;
+                ensure!(done, refused);
+                // What follows is for the program to show.
+                return Ok(());
+            }
+            Change::Write(text) => {
+                // Pictures and other objects in it would be lost.
+                ensure!(
+                    whole,
+                    "This text has more in it than text. Nothing was done"
+                );
+                let done: bool = self
+                    .call(&object, EDITABLE, "SetTextContents", &(text,))
+                    .await
+                    .context(UNSURE)?;
+                ensure!(done, refused);
+            }
+            Change::Set(number) => {
+                let (least, most) = join(
+                    self.property::<f64>(&object, VALUE, "MinimumValue"),
+                    self.property::<f64>(&object, VALUE, "MaximumValue"),
+                )
+                .await;
+                let (least, most) = (least?, most?);
+                ensure!(
+                    least >= most || (least..=most).contains(number),
+                    "It only takes numbers from {least} to {most}. Nothing was done"
+                );
+                let value = (VALUE, "CurrentValue", Value::from(*number));
+                let _: () = self
+                    .call(&object, "org.freedesktop.DBus.Properties", "Set", &value)
+                    .await
+                    .context(UNSURE)?;
+            }
+        }
+        // A program can take a moment, or make something else of it.
+        let mut shown = None;
+        for _ in 0..10 {
+            shown = self.look(&object, window).await.and_then(|(e, _)| e.value);
+            let shown = shown.as_deref().unwrap_or_default();
+            let done = match change {
+                Change::Set(n) => shown.parse().is_ok_and(|v: f64| (v - n).abs() < 0.001),
+                Change::Write(text) => shown == clean(text, MAX_VALUE),
+                Change::Press => unreachable!("returned above"),
+            };
+            if done {
+                return Ok(());
+            }
+            Timer::after(Duration::from_millis(50)).await;
+        }
+        let shown = shown.unwrap_or_default();
+        bail!("The program now shows “{shown}” instead. Check what it did")
+    }
+    /// The element as it is at this moment, if it is in view, and whether it
+    /// holds no others.
+    async fn look(&self, object: &Object, window: &Window) -> Option<(Element, bool)> {
+        let (_, _, width, height) = self.extents(&window.object).await.unwrap_or_default();
+        let (node, children, _) = self.node(object, (width, height), window.leaks).await?;
+        let element = node.element(None).filter(|_| node.is(SHOWING))?;
+        Some((element, children.is_empty()))
+    }
+    /// Toolkits have different names for what a click does, and offer more.
+    async fn press(&self, object: &Object) -> Result<i32> {
+        let count: i32 = self.property(object, ACTION, "NActions").await.unwrap_or(0);
+        for action in 0..count.min(8) {
+            let name: String = self.call(object, ACTION, "GetName", &(action,)).await?;
+            let name = name.to_ascii_lowercase();
+            if PRESS.contains(&name.as_str()) || name.is_empty() && count == 1 {
+                return Ok(action);
+            }
+        }
+        bail!("The program does not let others press this. Nothing was done")
+    }
+
     /// An object, its children, and whether those are all of them.
     async fn node(
         &self,
@@ -337,9 +480,15 @@ impl Bus {
             }
         };
         if let Some(kind) = kind {
+            if kind == Kind::Field {
+                let all = self.call::<_, Vec<String>>(object, ACCESSIBLE, "GetInterfaces", &());
+                node.fixed = !all.await.is_ok_and(|all| all.iter().any(|i| i == EDITABLE));
+            } else if kind.can_be_pressed() {
+                let count = self.property::<i32>(object, ACTION, "NActions").await;
+                node.fixed = count.unwrap_or(0) == 0;
+            }
             if kind.has_number() {
-                let value = "org.a11y.atspi.Value";
-                let number = self.property::<f64>(object, value, "CurrentValue").await;
+                let number = self.property::<f64>(object, VALUE, "CurrentValue").await;
                 node.value = number
                     .ok()
                     .map(|n| format!("{}", (n * 1000.).round() / 1000.));

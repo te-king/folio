@@ -43,16 +43,20 @@ impl Desktop {
             && dialog.owner == app
         {
             // Closing a window cannot retract an apply already sent to a provider.
-            let applying = matches!(dialog.kind, Dialog::Waiting(_, Job::Apply(_)));
+            let applying = dialog.kind.working();
+            // A button can be there to close the window.
+            let pressed = matches!(&dialog.kind, Dialog::Acting(_, act) if act.change == folio_context::Change::Press);
             self.cancel();
-            self.open_dialog(
-                app,
-                if applying {
-                    Dialog::OutcomeUnknown
-                } else {
-                    Dialog::Closed
-                },
-            );
+            if !pressed {
+                self.open_dialog(
+                    app,
+                    if applying {
+                        Dialog::OutcomeUnknown
+                    } else {
+                        Dialog::Closed
+                    },
+                );
+            }
         }
         if let Some(Modal {
             kind: Dialog::Quit(quit),

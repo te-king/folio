@@ -169,7 +169,7 @@ Clicks over a guest reach Smithay only when Blitz hits the actual native surface
 
 ## Watching programs
 
-`crates/context` turns a program's window into a `Snapshot`: its visible elements in reading order, each with a kind, a label, a value and states. It reads the AT-SPI accessibility bus and has no part in drawing or input. A `Watch` has a thread of its own. It reads the tree one level at a time with many calls in flight, then waits for an event from the program before it reads again. It rests for at least three times as long as the reading took. Dropping the watch cancels a read that is under way.
+`crates/context` turns a program's window into a `Snapshot`: its visible elements in reading order, each with a kind, a label, a value and states. It uses the AT-SPI accessibility bus and has no part in drawing or input. A `Watch` has a thread of its own. It reads the tree one level at a time with many calls in flight, then waits for an event from the program before it reads again. It rests for at least three times as long as the reading took. Dropping the watch cancels a read that is under way.
 
 - **Finding the window.** The compositor reports the process of every client and the title of every window. A program is matched by process, and a window by title. If a script started the program, the title has to match, so that another program from the same script is never read by mistake. Two windows with the same title are not guessed.
 - **Secrets.** Password fields are listed without their contents, which are never requested. GTK 4 before 4.18 reports a hidden entry as an ordinary one with its real text, so single-line fields of those versions are not read at all.
@@ -178,13 +178,15 @@ Clicks over a guest reach Smithay only when Blitz hits the actual native surface
 
 `apps/desktop/src/context.rs` holds the user's choice for each program and the latest snapshot of each window. Both go when the program ends. Programs get two environment variables that make Qt and Firefox describe their windows. Folio does not change the accessibility settings of the desktop outside. `cargo run -p folio-context --example look -- PID TITLE` prints what Folio would see of a program.
 
+**Acting.** `Watch::act` does one thing with one element, on the same thread, while the reading goes on. It looks at the element again first, and refuses if its kind, label, value or switch differ from the `Element` that it was given. That is the one the user saw in the review, so a window that changed meanwhile is left alone. After writing it waits up to half a second for the new value. An error says whether nothing was done or the outcome is unknown. The panel only holds the number of an element; `panels.rs` turns that into an `Act`, the dialog shows it, and only `confirm` in `state.rs` passes it on. `cargo run -p folio-context --example act -- PID TITLE press LABEL` does the same without Folio.
+
 ## Optional native interactions
 
 `crates/interaction` defines a versioned request/reply protocol. `plugins.rs` in the desktop runs a bounded worker per channel. `crates/wayland` transfers an optional file descriptor when spawning a client, reports its PID and handles Wayland independently of the interaction protocol. It reports client move and resize requests with the shell's `Drag` type. The host can alternatively start an adapter executable connected over stdin and stdout. A launch has at most one provider. Only the first native window receives its grant.
 
 `apps/desktop/src/state/interaction.rs` binds the provider to that window. Its snapshot supplies data for validated `data-bind` fields. Opening a panel from a model never changes the app. That takes a separate review. Inspection and preparation are cancellable. Late responses are ignored. Once the user confirms, the host waits for readback or reports an uncertain outcome. The app must revalidate its private target identity and values before writing. Undo uses the same path with the prior values.
 
-The protocol carries typed data and constrained arithmetic. The shell renders the diff, confirmation controls and errors. Optional adapters run with the user's privileges. See [Native interaction plugins](Interactions.md) for the trust model, GTK example, Calc integration and AT-SPI limits.
+The protocol carries typed data and constrained arithmetic. The shell renders the diff, confirmation controls and errors. Optional adapters run with the user's privileges. See [Native interaction plugins](Interactions.md) for the trust model, GTK example and Calc integration.
 
 A snapshot grants typed properties. It can also grant read-only or selectable collections and named actions. The desktop adapter maps these to `folio_html::Grant` descriptors. The parser validates references and input order before building typed blocks. The model receives names and widget kinds. The view resolves the private values and rows from the active binding. Review uses the snapshot's labels and exact arguments. A single-use action receipt carries the app's updated state. Ordinary writes additionally require matching values and stable selectable rows before undo becomes available.
 

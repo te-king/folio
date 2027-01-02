@@ -66,6 +66,26 @@ A panel refers to an element by that number. The host looks up the current value
 
 If the program replaces an element, Folio follows the new one only if a single element has the same kind and label. While an element is out of view or gone, its last value stays and the panel says so. When Folio stops watching, the values disappear.
 
+## Actions in the window
+
+A panel can offer to press something, or to fill something in.
+
+```html
+<aside aria-label="Reply">
+  <label>Reply<input type="text" name="reply" value="Yes, see you at 12!"></label>
+  <button data-fill="#35" data-with="reply">Put in the message</button>
+  <button data-press="#36">Send</button>
+</aside>
+```
+
+- `data-press` is for a button, link, checkbox, radio button, toggle or tab.
+- `data-fill` replaces the text of a field, or sets a slider or number. `data-with` names an earlier text field of the panel or holds a calculation. It is never a text, so the user can see and change what the model wrote.
+- Each button does one thing, and nothing happens until the user confirms it. The review names the element as the program does, and shows its old and new value. The caption from the model is not part of it.
+- Folio acts only if the element is still as it was in the review. Afterwards it checks that the new value has arrived.
+- Elements without a name, passwords, and texts that Folio can only see part of cannot be used. Nor can what the program lets nobody else change, which the list marks as `read-only`. The button is grey while the element is out of view or disabled.
+
+Programs differ in what they allow. Buttons, checkboxes, fields and numbers all worked in GTK 3 and Qt 6. GTK 4 lets nobody else switch a checkbox, and Folio does not read the single-line fields of its versions before 4.18. Chromium lets nobody else fill in a text field on a page.
+
 ## Presentation
 
 The host supplies the target and placement independently of the fragment. Every panel belongs to a window and closes with it.
