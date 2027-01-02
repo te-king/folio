@@ -89,15 +89,15 @@ impl WindowBindings {
     pub fn active(&self) -> Option<Content> {
         self.shell.active().map(|id| self.content(id))
     }
-    /// The app in front, or local tools when the desktop is empty.
+    /// The app in front, or the desktop when nothing is open.
     pub fn target(&self) -> App {
-        self.active().map_or(App::Local, Content::app)
+        self.active().map_or(App::Desktop, Content::app)
     }
     pub fn title(&self, app: App) -> &str {
         match app {
             App::Files(_) => "Files",
             App::Guest(id) => &self.names[&id],
-            App::Local => "Folio",
+            App::Desktop => "Folio",
         }
     }
     pub fn recent(&self) -> impl Iterator<Item = Content> + '_ {
@@ -220,6 +220,6 @@ mod tests {
         assert_eq!(w.target(), App::Guest(id));
         w.closed(id);
         assert!(w.shown().is_empty());
-        assert_eq!(w.target(), App::Local);
+        assert_eq!(w.target(), App::Desktop);
     }
 }

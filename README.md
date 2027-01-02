@@ -56,7 +56,7 @@ folio --files --embed foot --embed gedit notes.txt
 
 ## Ask Folio
 
-**Ask Folio** adds a small panel to a window, such as a search box, a list of images or a calculation. The built-in ones work offline. With [Ollama](https://ollama.com) and `--model NAME`, you can describe your own. Folio checks the model's answer against [a short list of allowed HTML](docs/HTML.md) and shows it to you before using it. Your files and their names are never sent to the model.
+**Ask Folio** adds a small panel to a window, with notes, fields and calculations that you describe. It needs [Ollama](https://ollama.com) and a model on your machine, chosen with `--model NAME` or in the settings. Folio checks the model's answer against [a short list of allowed HTML](docs/HTML.md) and shows it to you before using it. Your files and their names are never sent to the model.
 
 Programs can also [offer their own controls](docs/Interactions.md) to these panels.
 

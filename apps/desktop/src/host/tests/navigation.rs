@@ -301,12 +301,12 @@ fn snapped_frames_match_a_fresh_render_of_the_saved_workspace() -> Result<()> {
 fn alt_tab_routes_text_to_the_current_window_only() {
     let mut c = pair(1600, 880);
     c.state
-        .install(App::Files(2), crate::state::SEARCH.into())
+        .install(App::Files(2), crate::state::PANEL.into())
         .unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
     c.click("#window-files-2 h1");
-    c.click("#files-2-query");
+    c.click("#files-2-note");
     c.send(UiEventData::Paste("before".into()));
     c.tab(false);
     c.alt_up();
@@ -324,11 +324,9 @@ fn alt_tab_routes_text_to_the_current_window_only() {
     c.send(UiEventData::KeyDown(key));
     c.send(UiEventData::Paste("AFTER".into()));
     c.enter();
-    assert!(c.state.browser(App::Files(2)).files.query().is_empty());
     assert_eq!(c.state.windows.active(), Some(Content::Window(App::FILES)));
-    let draft = c.state.panels.get(App::Files(2)).unwrap().draft.as_deref();
     assert_eq!(
-        draft,
+        note(&c, App::Files(2)),
         Some("before"),
         "The first window is active but the second received the input"
     );
@@ -378,11 +376,11 @@ fn both_snapped_windows_are_visible_when_they_fit() {
 fn editor_ownership_survives_blur_modal_and_switcher_cancellation() {
     let mut c = pair(1600, 880);
     c.state
-        .install(App::Files(2), crate::state::SEARCH.into())
+        .install(App::Files(2), crate::state::PANEL.into())
         .unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
-    c.click("#files-2-query");
+    c.click("#files-2-note");
     c.send(UiEventData::Paste("Coast".into()));
     c.send(UiEventData::WindowBlur);
     assert_eq!(c.keyboard(), folio_shell::Keyboard::Unfocused);
@@ -391,7 +389,7 @@ fn editor_ownership_survives_blur_modal_and_switcher_cancellation() {
     c.send(UiEventData::WindowFocus);
     assert_eq!(
         c.dom.get_focussed_node_id(),
-        c.dom.get_element_by_id("files-2-query")
+        c.dom.get_element_by_id("files-2-note")
     );
     c.tab(false);
     c.send(UiEventData::Paste("ignored".into()));
@@ -403,15 +401,11 @@ fn editor_ownership_survives_blur_modal_and_switcher_cancellation() {
     c.click("[data-action=cancel]");
     assert_eq!(
         c.dom.get_focussed_node_id(),
-        c.dom.get_element_by_id("files-2-query")
+        c.dom.get_element_by_id("files-2-note")
     );
-    assert_eq!(
-        c.state.panels.get(App::Files(2)).unwrap().draft.as_deref(),
-        Some("Coast")
-    );
-    assert!(c.state.browser(App::Files(2)).files.query().is_empty());
-    c.enter();
-    assert_eq!(c.state.browser(App::Files(2)).files.query(), "Coast");
+    assert_eq!(note(&c, App::Files(2)), Some("Coast"));
+    c.send(UiEventData::Paste("al".into()));
+    assert_eq!(note(&c, App::Files(2)), Some("Coastal"));
 }
 
 #[test]
@@ -577,10 +571,10 @@ fn embedded_terminals_reopen_where_they_were() -> Result<()> {
 #[test]
 fn popup_tracks_its_owner_and_detached_controls_return_intact() -> Result<()> {
     let mut c = client(1440, 880);
-    c.state.install(App::FILES, crate::state::SEARCH.into())?;
+    c.state.install(App::FILES, crate::state::PANEL.into())?;
     c.update();
     c.dom.resolve_at_time_origin();
-    c.click("#files-query");
+    c.click("#files-note");
     c.send(UiEventData::Paste("Fern".into()));
     c.click("[data-action=popup]");
     let popup = c.rect(".popup");
@@ -590,26 +584,26 @@ fn popup_tracks_its_owner_and_detached_controls_return_intact() -> Result<()> {
     assert!(c.rect(".popup").y > popup.y);
     c.click("[data-action=detach]");
     assert_eq!(c.state.windows.active(), Some(Content::Tool(App::FILES)));
-    c.click("#tool-files [data-action=filter]");
-    assert_eq!(c.state.browser(App::FILES).files.query(), "Fern");
+    c.click("#tool-files #files-note");
+    assert_eq!(note(&c, App::FILES), Some("Fern"));
     c.click("#window-files [data-action=list]");
     assert_eq!(c.state.windows.active(), Some(Content::Window(App::FILES)));
     c.click("[data-panel][data-action='show:files']");
     c.click("#tool-files [data-action=minimize]");
     c.click("[data-panel][data-action='show:files']");
     c.click("#tool-files [data-action=popup]");
+    assert_eq!(note(&c, App::FILES), Some("Fern"));
     assert!(c.dom.get_element_by_id("tool-files").is_none());
     assert!(c.state.panels.popup(App::FILES));
     c.key_event(Code::Escape, Modifiers::empty(), true);
     assert!(c.state.panels.get(App::FILES).is_none());
-    assert_eq!(c.state.browser(App::FILES).files.query(), "Fern");
     Ok(())
 }
 
 #[test]
 fn popup_moves_and_resizes_with_its_own_frame() -> Result<()> {
     let mut c = client(1440, 880);
-    c.state.install(App::FILES, crate::state::TICKETS.into())?;
+    c.state.install(App::FILES, crate::state::PANEL.into())?;
     c.state
         .place_panel(App::FILES, crate::state::Presentation::Popup)?;
     c.update();
@@ -649,9 +643,11 @@ fn embedded_popup_uses_blitz_then_returns_keyboard_to_the_same_guest() -> Result
     let owner = App::Guest(FIRST);
     let node = c.dom.get_element_by_id("wayland-0-0").unwrap();
     let before = c.rect("#wayland-0-0");
-    assert!(c.state.install(owner, crate::state::SEARCH.into()).is_err());
-    c.click(".ask");
-    c.click("[data-action=tickets]");
+    let bound = "<aside aria-label='x'><input data-bind='price'></aside>";
+    assert!(c.state.install(owner, bound.into()).is_err());
+    c.state.install(owner, crate::state::PANEL.into())?;
+    c.update();
+    c.dom.resolve_at_time_origin();
     assert!(c.state.panels.popup(owner));
     assert_eq!(c.session.as_ref().unwrap().focused, None);
     let after = c.rect("#wayland-0-0");
@@ -679,31 +675,6 @@ fn embedded_popup_uses_blitz_then_returns_keyboard_to_the_same_guest() -> Result
 }
 
 #[test]
-fn standalone_calculator_has_no_implicit_provider_or_parent() -> Result<()> {
-    let mut c = client(1280, 800);
-    c.state.windows.launch([], false);
-    c.state.install(App::Local, crate::state::TICKETS.into())?;
-    c.update();
-    c.dom.resolve_at_time_origin();
-    assert_eq!(c.state.windows.shown(), [Content::Tool(App::Local)]);
-    c.click("[data-action='increase:guests']");
-    assert_eq!(
-        c.state.panels.get(App::Local).unwrap().values.get("guests"),
-        Some(390)
-    );
-    assert!(
-        c.state
-            .install(App::Local, crate::state::IMAGES.into())
-            .is_err()
-    );
-    c.click("[data-action=dismiss]");
-    assert!(c.state.windows.shown().is_empty());
-    c.click("[data-action='show:files']");
-    assert_eq!(c.state.windows.shown(), [Content::Window(App::FILES)]);
-    Ok(())
-}
-
-#[test]
 fn waiting_guest_keeps_the_dock_and_its_local_popup_keyboard_accessible() -> Result<()> {
     let mut c = client(390, 844);
     c.state.windows.launch(["Editor".into()], false);
@@ -716,7 +687,7 @@ fn waiting_guest_keeps_the_dock_and_its_local_popup_keyboard_accessible() -> Res
     assert!(c.within(c.dom.get_focussed_node_id().unwrap(), "dock"));
 
     c.state
-        .install(App::Guest(FIRST), crate::state::TICKETS.into())?;
+        .install(App::Guest(FIRST), crate::state::PANEL.into())?;
     c.update();
     c.dom.resolve_at_time_origin();
     assert_eq!(c.keyboard(), folio_shell::Keyboard::Window(key));

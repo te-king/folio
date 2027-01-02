@@ -1,138 +1,44 @@
 //! The untrusted part of a Folio document. Validate tokens before any browser
-//! error recovery, then let the host render only typed, app-scoped content.
+//! error recovery, then let the host render only typed content.
 mod bindings;
 mod grants;
 use anyhow::{Context, Result, bail, ensure};
-pub use bindings::{Expression, Number, Values};
-pub use grants::Grant;
+pub use bindings::{Expression, Number, Text, Values};
+pub use grants::{Grant, Instructions};
 use html5ever::tokenizer::{BufferQueue, StartTag, Token, TokenSink, TokenSinkResult, Tokenizer};
 use std::{cell::RefCell, collections::BTreeMap};
 
-pub const MAX_ROWS: usize = 10;
 pub const MAX_HTML: usize = 4096;
-
-#[derive(Debug, PartialEq, Eq, Copy, Clone)]
-/// A closed set of provider grants issued by the host, never by the fragment.
-/// Each profile defines readable collections and approved form intents.
-pub enum Capabilities {
-    Local,
-    Files,
-}
-
-#[derive(Debug, PartialEq, Eq, Copy, Clone)]
-pub enum Feed {
-    Images,
-    Folders,
-    Entries,
-    Largest,
-}
-impl Capabilities {
-    pub fn feeds(self) -> &'static [(&'static str, Feed)] {
-        match self {
-            Self::Local => &[],
-            Self::Files => &[
-                ("images", Feed::Images),
-                ("entries", Feed::Entries),
-                ("folders", Feed::Folders),
-                ("largest", Feed::Largest),
-            ],
-        }
-    }
-    fn feed(self, name: &str) -> Result<Feed> {
-        self.feeds()
-            .iter()
-            .find(|(key, _)| *key == name)
-            .map(|(_, v)| *v)
-            .context("Unknown collection for this app")
-    }
-}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Block {
     Paragraph(String),
     Number(Number),
+    Text(Text),
     Property(String),
     Collection(String),
     Invoke(String),
     Calculation(Expression, String),
     Conditional(Expression, String),
-    BoundList(Feed, String),
-    Rename {
-        start: String,
-        initial: String,
-        placeholder: String,
-        submit: String,
-    },
-    Count(Feed, String),
-    List(Feed, usize),
-    Filter {
-        placeholder: String,
-        submit: String,
-    },
 }
 #[derive(Debug, PartialEq, Eq)]
 pub struct Panel {
     pub title: String,
-    pub highlight: Option<Feed>,
     pub blocks: Vec<Block>,
 }
 impl Panel {
     /// App-provided metrics share the same expression language as data-calc.
     pub fn add_local_metric(&mut self, expression: &str, label: String) -> Result<()> {
         ensure!(self.blocks.len() < 16, "Too many controls");
-        let expr = Expression::parse(expression, Capabilities::Local, &self.blocks)?;
+        let expr = Expression::parse(expression, &self.blocks)?;
         self.blocks
             .push(Block::Calculation(expr, clean(&label, 40)?));
         Ok(())
     }
-    pub fn field(&self) -> Option<&'static str> {
-        self.blocks.iter().find_map(|b| match b {
-            Block::Rename { .. } => Some("prefix"),
-            Block::Filter { .. } => Some("query"),
-            _ => None,
-        })
-    }
-}
-pub struct Instructions {
-    pub system: String,
 }
 pub fn prompt(request: &str, current: Option<&str>) -> String {
     let current = current.unwrap_or("none");
     format!("Current panel definition: {current}\nRequest: {request}")
-}
-impl Capabilities {
-    pub fn instructions(self) -> Instructions {
-        let names = self
-            .feeds()
-            .iter()
-            .map(|(name, _)| *name)
-            .collect::<Vec<_>>()
-            .join(", ");
-        let Some(&(example, _)) = self.feeds().first() else {
-            return Instructions{system:r#"Return a single <aside aria-label="Forecast"> with up to 16 children, or <aside hidden></aside> to dismiss. Local calculator only. No access to app data, files, actions, scripts or styles. REFUSE unsupported requests. Use a short <p>Note</p>, numbers such as <label>Seats<input type="number" name="seats" min="1" max="100" step="1" value="10"></label>, <output data-calc="seats * 50">Cost</output> and <p data-if="seats > 50">Large group</p>. Use earlier numbers and integer arithmetic + - * / and comparisons only. Keep existing controls on edits unless asked to remove them."#.into()};
-        };
-        let extras = match self {
-            Self::Local => "",
-            Self::Files => {
-                r#"Optional attribute on aside: data-highlight="images" (or "folders"). To preview numbering up to ten images declare a positive number field called start, then <form data-action="rename" data-start="start"><input name="prefix" placeholder="Prefix" value="Photo"><button>Review names</button></form>. Disk files are read-only."#
-            }
-        };
-        Instructions {
-            system: format!(
-                r#"Return only a complete HTML aside for {self:?}. Available collections: {names}.
-Example: <aside aria-label="Results"><output data-count="{example}">Total</output><ol data-feed="{example}" data-limit="3"></ol></aside>
-Use only requested controls. One list, form, plain paragraph and count per panel. Up to 16 children.
-<p>Short description</p>
-<output data-count="{example}">Label</output>
-<ol data-feed="{example}" data-limit="3"></ol>
-<form data-action="filter"><input name="query" placeholder="Search"><button>Filter</button></form>
-{extras}
-For local calculations declare numbers first: <label>Seats<input type="number" name="seats" min="1" max="10" step="1" value="3"></label>
-Use earlier numbers or collection counts by name in <output data-calc="seats * 50">Cost</output> or <p data-if="seats > 5">Large group</p>. Integer + - * / and comparisons only. A list limit can also use an earlier number bounded to 1–10.
-Use a limit from 1 to {MAX_ROWS}. The app fills the list and count. Never make up records. Keep existing controls on edits unless asked to remove them. No other attributes, links, scripts, styles or markdown. To dismiss return <aside hidden></aside>. For unsupported requests return REFUSE."#
-            ),
-        }
-    }
 }
 
 type Attrs = BTreeMap<String, String>;
@@ -225,38 +131,24 @@ fn only(attrs: Attrs, key: &str) -> Result<String> {
     clean(attrs.get(key).context("Missing attribute")?, 48)
 }
 
+/// Names bind only against the grants of one app snapshot, and the host alone
+/// supplies labels, defaults and constraints. Without grants a panel can hold
+/// only its own text and fields.
 /// None is an explicit dismissal. Errors leave the current panel intact.
-pub fn parse(app: Capabilities, html: &str) -> Result<Option<Panel>> {
-    parse_fragment(app, html, &[])
-}
-/// Bind names only against the capabilities of this specific app snapshot.
-/// Labels, defaults and constraints are exclusively supplied by the host.
-pub fn parse_granted(html: &str, grants: &[Grant]) -> Result<Option<Panel>> {
+pub fn parse(html: &str, grants: &[Grant]) -> Result<Option<Panel>> {
     Grant::validate(grants)?;
-    parse_fragment(Capabilities::Local, html, grants)
-}
-fn parse_fragment(app: Capabilities, html: &str, grants: &[Grant]) -> Result<Option<Panel>> {
     let mut f = Fragment::new(html)?;
-    let mut attrs = f.open("aside")?;
+    let attrs = f.open("aside")?;
     let panel = if attrs.len() == 1 && attrs.get("hidden").is_some_and(String::is_empty) {
         None
     } else {
-        let highlight = attrs
-            .remove("data-highlight")
-            .map(|name| app.feed(&name))
-            .transpose()?;
-        ensure!(
-            matches!(highlight, None | Some(Feed::Images | Feed::Folders)),
-            "Unsupported highlight"
-        );
         let title = only(attrs, "aria-label")?;
         let mut blocks = Vec::new();
-        let mut seen = std::collections::HashSet::new();
         let mut bound = std::collections::HashSet::new();
         while let Some(Part::Open(tag, _)) = f.0.peek() {
             let tag = tag.clone();
             ensure!(blocks.len() < 16, "Too many controls");
-            let mut attrs = f.open(&tag)?;
+            let attrs = f.open(&tag)?;
             if attrs.contains_key("data-bind") || attrs.contains_key("data-invoke") {
                 let key = only(
                     attrs,
@@ -292,115 +184,38 @@ fn parse_fragment(app: Capabilities, html: &str, grants: &[Grant]) -> Result<Opt
                 blocks.push(block);
                 continue;
             }
-            if tag != "label"
-                && tag != "input"
-                && !attrs.contains_key("data-calc")
-                && !attrs.contains_key("data-if")
-            {
-                ensure!(seen.insert(tag.clone()), "Repeated <{tag}>");
-            }
             blocks.push(match tag.as_str() {
                 "label" if attrs.is_empty() => {
                     let Some(Part::Text(text)) = f.0.next() else {
                         bail!("Expected a field label")
                     };
-                    let number = Number::parse(clean(&text, 40)?, f.open("input")?, app, &blocks)?;
+                    let field = bindings::parse_field(clean(&text, 40)?, f.open("input")?)?;
+                    let name = bindings::field_name(&field).expect("a field has a name");
                     ensure!(
-                        !grants.iter().any(|g| g.name() == number.name),
+                        !blocks.iter().any(|b| bindings::field_name(b) == Some(name)),
+                        "Duplicate name"
+                    );
+                    ensure!(
+                        !grants.iter().any(|g| g.name() == name),
                         "A local field cannot shadow a binding"
                     );
                     f.close("label")?;
-                    Block::Number(number)
+                    field
                 }
-                "output" if attrs.contains_key("data-calc") => {
-                    let expr =
-                        Expression::parse(&expression_attr(attrs, "data-calc")?, app, &blocks)?;
+                "output" => {
+                    let expr = Expression::parse(&expression_attr(attrs, "data-calc")?, &blocks)?;
                     Block::Calculation(expr, f.label("output", 40)?)
                 }
                 "p" if attrs.contains_key("data-if") => {
-                    let expr =
-                        Expression::parse(&expression_attr(attrs, "data-if")?, app, &blocks)?;
+                    let expr = Expression::parse(&expression_attr(attrs, "data-if")?, &blocks)?;
                     Block::Conditional(expr, f.label("p", 160)?)
                 }
                 "p" if attrs.is_empty() => Block::Paragraph(f.label("p", 160)?),
-                "output" => Block::Count(
-                    app.feed(&only(attrs, "data-count")?)?,
-                    f.label("output", 40)?,
-                ),
-                "ol" => {
-                    let limit = attrs.remove("data-limit").context("Missing list limit")?;
-                    let feed = app.feed(&only(attrs, "data-feed")?)?;
-                    f.close("ol")?;
-                    if let Some(n) = bindings::field(&blocks, &limit) {
-                        ensure!(
-                            n.min >= 1 && n.max <= MAX_ROWS as i64,
-                            "Limit field outside row budget"
-                        );
-                        Block::BoundList(feed, limit)
-                    } else {
-                        let n = limit.parse()?;
-                        ensure!((1..=MAX_ROWS).contains(&n), "Invalid list limit");
-                        Block::List(feed, n)
-                    }
-                }
-                "form" if attrs.get("data-action").is_some_and(|a| a == "rename") => {
-                    ensure!(app == Capabilities::Files, "Files only");
-                    attrs.remove("data-action");
-                    let start = only(attrs, "data-start")?;
-                    ensure!(
-                        bindings::field(&blocks, &start)
-                            .is_some_and(|n| n.min >= 1 && n.max <= 9999),
-                        "Expected a positive starting number"
-                    );
-                    let mut input = f.open("input")?;
-                    ensure!(
-                        input.remove("name").as_deref() == Some("prefix"),
-                        "Expected prefix"
-                    );
-                    let initial = clean(&input.remove("value").context("Missing prefix")?, 32)?;
-                    let placeholder = only(input, "placeholder")?;
-                    ensure!(f.open("button")?.is_empty(), "Unexpected button attributes");
-                    let submit = f.label("button", 24)?;
-                    f.close("form")?;
-                    Block::Rename {
-                        start,
-                        initial,
-                        placeholder,
-                        submit,
-                    }
-                }
-                "form" => {
-                    ensure!(
-                        app != Capabilities::Local && only(attrs, "data-action")? == "filter",
-                        "Unsupported form"
-                    );
-                    let mut input = f.open("input")?;
-                    ensure!(
-                        input.remove("name").as_deref() == Some("query"),
-                        "Wrong field for this form"
-                    );
-                    let placeholder = only(input, "placeholder")?;
-                    let button = f.open("button")?;
-                    ensure!(
-                        button.is_empty() || only(button, "type")? == "submit",
-                        "Expected a submit button"
-                    );
-                    let submit = f.label("button", 24)?;
-                    f.close("form")?;
-                    Block::Filter {
-                        placeholder,
-                        submit,
-                    }
-                }
                 _ => bail!("Unsupported panel element"),
             });
         }
         ensure!(!blocks.is_empty(), "Empty panel");
-        Some(Panel {
-            title,
-            highlight,
-            blocks,
-        })
+        Some(Panel { title, blocks })
     };
     f.close("aside")?;
     ensure!(f.0.next().is_none(), "Unexpected markup after panel");
@@ -410,84 +225,53 @@ fn parse_fragment(app: Capabilities, html: &str, grants: &[Grant]) -> Result<Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
-    fn scoped_fragments_and_dismissal() {
-        let src = r#"<aside aria-label="Focus &amp; plan"><ol data-limit="2" data-feed="images"></ol></aside>"#;
+    fn fragments_and_dismissal() {
+        let src = r#"<aside aria-label="Focus &amp; plan"><p>One</p><p>Two</p></aside>"#;
         assert_eq!(
-            parse(Capabilities::Files, src).unwrap().unwrap(),
+            parse(src, &[]).unwrap().unwrap(),
             Panel {
-                highlight: None,
                 title: "Focus & plan".into(),
-                blocks: vec![Block::List(Feed::Images, 2)]
+                blocks: vec![
+                    Block::Paragraph("One".into()),
+                    Block::Paragraph("Two".into())
+                ]
             }
         );
-        assert!(parse(Capabilities::Local, src).is_err());
-        assert_eq!(
-            parse(Capabilities::Files, "<aside hidden></aside>").unwrap(),
-            None
+        assert_eq!(parse("<aside hidden></aside>", &[]).unwrap(), None);
+        assert!(
+            Instructions::new(&[])
+                .system
+                .contains("No access to app data")
         );
     }
     #[test]
     fn rejects_recovery_and_privileged_markup() {
         for inner in [
-            r#"<ol data-feed="images" data-feed="entries" data-limit="2"></ol>"#,
+            "<p data-if='1' data-if='2'>a</p>",
             "<script>alert(1)</script>",
             "<img src=x>",
             "<folio-surface></folio-surface>",
             "<p style='display:none'>a</p>",
             "<p>hi",
-            "<p>a</p><p>b</p>",
-            "<ol data-feed=images data-limit=11></ol>",
+            "<ol></ol>",
             "<p>a</p></aside><aside hidden>",
-            "<form data-action=draft><input name=query placeholder=x><button>Go</button></form>",
-            "<form data-action=filter><input name=query placeholder=x><button data-action=delete>Go</button></form>",
+            "<form><input name=query><button>Go</button></form>",
+            "<button data-action=delete>Go</button>",
+            "<label>A<input type=text name=a onclick=x></label>",
+            "<label>A<input type=text name=Bad></label>",
+            "<label>A<input type=password name=a></label>",
+            "<label>A<input type=text name=a></label><label>B<input type=text name=a></label>",
+            "<label>A<input type=text name=a></label><output data-calc='a + 1'>B</output>",
         ] {
             assert!(
-                parse(
-                    Capabilities::Files,
-                    &format!("<aside aria-label='Hi'>{inner}</aside>")
-                )
-                .is_err(),
+                parse(&format!("<aside aria-label='Hi'>{inner}</aside>"), &[]).is_err(),
                 "{inner}"
             );
         }
-        assert!(parse(Capabilities::Files, &" ".repeat(MAX_HTML + 1)).is_err());
+        assert!(parse(&" ".repeat(MAX_HTML + 1), &[]).is_err());
     }
-}
-
-#[cfg(test)]
-mod local_tests {
-    use super::*;
-    #[test]
-    fn local_profile_never_acquires_app_data_or_forms() {
-        assert!(Capabilities::Local.feeds().is_empty());
-        assert!(
-            Capabilities::Local
-                .instructions()
-                .system
-                .contains("Local calculator")
-        );
-        assert!(
-            parse(
-                Capabilities::Local,
-                include_str!("../../../examples/tickets.html")
-            )
-            .is_ok()
-        );
-        for src in [
-            include_str!("../../../examples/images.html"),
-            include_str!("../../../examples/rename.html"),
-            "<aside aria-label='test'><form data-action='filter'><input name='query' placeholder='x'><button>OK</button></form></aside>",
-            "<aside aria-label='x'><output data-calc='images'>Photos</output></aside>",
-        ] {
-            assert!(parse(Capabilities::Local, src).is_err());
-        }
-    }
-}
-
-#[cfg(test)]
-mod binding_tests {
-    use super::*;
 
     #[test]
     fn bound_names_are_scoped_and_cannot_be_redeclared_or_reconfigured() -> Result<()> {
@@ -501,8 +285,8 @@ mod binding_tests {
         })];
         let wrap = |body: &str| format!("<aside aria-label='Cost'>{body}</aside>");
         let valid = wrap("<input data-bind='price'><output data-calc='price*2'>Pair</output>");
-        assert!(parse(Capabilities::Local, &valid).is_err());
-        let mut panel = parse_granted(&valid, &grants)?.unwrap();
+        assert!(parse(&valid, &[]).is_err());
+        let mut panel = parse(&valid, &grants)?.unwrap();
         assert!(panel.add_local_metric("images", "Files".into()).is_err());
         assert!(panel.add_local_metric("price + 1", "Each".into()).is_ok());
         let mut values = Values::new(&panel, None);
@@ -510,7 +294,7 @@ mod binding_tests {
         let Block::Calculation(expr, _) = &panel.blocks[1] else {
             panic!()
         };
-        assert_eq!(expr.evaluate(&values, &|_| 0), Some(12));
+        assert_eq!(expr.evaluate(&values), Some(12));
         for body in [
             "<input data-bind='other'>",
             "<input data-bind='price' value='10'>",
@@ -518,9 +302,10 @@ mod binding_tests {
             "<input data-bind='price' data-action='confirm-change'>",
             "<button data-action='confirm-change'>Apply</button>",
             "<label>Fake<input type='number' name='price' min='1' max='9' step='1' value='6'></label>",
+            "<label>Fake<input type='text' name='price'></label>",
             "<output data-calc='price'>Leak</output>",
         ] {
-            assert!(parse_granted(&wrap(body), &grants).is_err(), "{body}");
+            assert!(parse(&wrap(body), &grants).is_err(), "{body}");
         }
         Ok(())
     }

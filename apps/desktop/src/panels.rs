@@ -2,7 +2,6 @@
 use crate::{App, windows::Content};
 use anyhow::{Context, Result, bail, ensure};
 use clap::ValueEnum;
-use folio_files::model::EntryId;
 use folio_html::{Grant, Number, Panel};
 use folio_interaction::{Kind, Request, SelectionMode, Snapshot, Value, Values};
 use std::collections::BTreeMap;
@@ -57,12 +56,11 @@ impl Panels {
     pub fn get_mut(&mut self, app: App) -> Option<&mut Layer> {
         self.layers.get_mut(&app)
     }
-    /// Replace the app's panel. Values, place and a matching draft carry over.
+    /// Replace the app's panel. Values and place carry over.
     pub fn insert(&mut self, app: App, source: String, panel: Panel) -> Presentation {
         let previous = self.layers.remove(&app);
         let presentation = previous.as_ref().map_or(self.placement, |l| l.presentation);
         let presentation = match (app, presentation) {
-            (App::Local, _) => Presentation::Window,
             (App::Guest(_), Presentation::Inline) => Presentation::Popup,
             _ => presentation,
         };
@@ -71,12 +69,8 @@ impl Panels {
             presentation,
             anchor: previous.as_ref().map_or(self.anchor, |l| l.anchor),
             values: folio_html::Values::new(&panel, previous.as_ref().map(|l| &l.values)),
-            draft: previous
-                .filter(|old| old.panel.field() == panel.field())
-                .and_then(|old| old.draft),
             panel,
             source,
-            excluded: vec![],
         };
         self.layers.insert(app, layer);
         if presentation == Presentation::Popup {
@@ -112,10 +106,7 @@ pub struct Layer {
     pub anchor: Anchor,
     pub panel: Panel,
     pub source: String,
-    pub draft: Option<String>,
     pub values: folio_html::Values,
-    /// Photos left out of the numbering preview.
-    pub excluded: Vec<EntryId>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChangeMode {

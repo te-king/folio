@@ -12,7 +12,7 @@ use std::{fs, path::PathBuf, process::ExitCode, time::Instant};
 use suite::{App, Scenario, VERSION};
 
 #[derive(Parser)]
-#[command(version, about = "Evaluate model-generated Files panels")]
+#[command(version, about = "Evaluate the panels a model writes")]
 struct Cli {
     #[command(subcommand)]
     command: Mode,
@@ -27,8 +27,8 @@ struct Cli {
 enum Mode {
     /// Show the built-in conversations and prompts.
     List,
-    /// Inspect the app vocabulary and generated instructions without a model.
-    Capabilities {
+    /// Show what a model is told about a window, without using one.
+    Instructions {
         #[arg(value_enum)]
         app: App,
     },
@@ -47,7 +47,7 @@ enum Source {
 }
 
 fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
-    let app = folio_html::Capabilities::from(scenario.app);
+    let app = scenario.app;
     let mut current = None;
     let mut turns = vec![];
     let mut blocked = false;
@@ -73,7 +73,7 @@ fn evaluate(scenario: &Scenario, source: &Source) -> Result<Run> {
                         scenario.turns.len(),
                         turn.prompt
                     );
-                    let instructions = app.instructions();
+                    let instructions = folio_html::Instructions::new(&app.grants());
                     let start = Instant::now();
                     let result = folio_assistant::ollama::generate(
                         model,
@@ -133,16 +133,12 @@ fn main() -> Result<ExitCode> {
             }
             return Ok(ExitCode::SUCCESS);
         }
-        Mode::Capabilities { app } => {
-            ensure!(cli.case.is_none(), "--case does not apply to capabilities");
-            let app = folio_html::Capabilities::from(app);
-            let value = serde_json::json!({"collections":app.feeds().iter().map(|(name,_)|name).collect::<Vec<_>>(),"instructions":app.instructions().system});
-            let json = serde_json::to_string_pretty(&value)?;
-            if let Some(path) = cli.json.filter(|p| p.as_os_str() != "-") {
-                fs::write(path, json + "\n")?;
-            } else {
-                println!("{json}");
-            }
+        Mode::Instructions { app } => {
+            ensure!(
+                cli.case.is_none() && cli.json.is_none(),
+                "--case and --json do not apply to instructions"
+            );
+            println!("{}", folio_html::Instructions::new(&app.grants()).system);
             return Ok(ExitCode::SUCCESS);
         }
         Mode::Replay { file } => {

@@ -7,10 +7,6 @@ impl Desktop {
             mode != Presentation::Inline || !matches!(app, App::Guest(_)),
             "Native clients only support popup and window panels"
         );
-        ensure!(
-            app != App::Local || mode == Presentation::Window,
-            "This panel has no parent window"
-        );
         let layer = self.panels.get_mut(app).context("No panel")?;
         layer.presentation = mode;
         if mode != Presentation::Window {
@@ -75,7 +71,7 @@ mod tests {
         let owner = App::Guest(id);
         d.windows.activate(owner.owner());
         let request = d.wait_for_model(owner);
-        d.receive(Message::Model(request, owner, Ok(PRINT.into())))?;
+        d.receive(Message::Model(request, owner, Ok(PANEL.into())))?;
         assert!(d.panels.get(owner).is_none());
         d.command(owner, "accept", "")?;
         assert!(d.panels.popup(owner));
@@ -83,12 +79,12 @@ mod tests {
         assert_eq!(d.windows.active(), Some(Content::Tool(owner)));
         let request = d.wait_for_model(owner);
         d.guest_exited(id);
-        d.receive(Message::Model(request, owner, Ok(TICKETS.into())))?;
+        d.receive(Message::Model(request, owner, Ok(NOTE.into())))?;
         assert!(matches!(d.take_dialog(), Some(Dialog::Closed)));
         assert!(d.panels.get(owner).is_none());
         assert!(d.windows.lookup(Content::Tool(owner)).is_none());
         assert!(d.windows.guest().is_some_and(|g| g != id));
-        assert!(d.install(owner, TICKETS.into()).is_err());
+        assert!(d.install(owner, NOTE.into()).is_err());
         Ok(())
     }
 }

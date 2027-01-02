@@ -1,6 +1,6 @@
 //! Only provider keys enter model-facing HTML. The host keeps values, labels,
 //! row IDs and review tokens out of the source definition.
-use super::{Block, Instructions, Number};
+use super::{Block, Number};
 use anyhow::{Result, ensure};
 use folio_interaction::valid_name;
 use std::collections::HashSet;
@@ -49,8 +49,17 @@ impl Block {
         }
     }
 }
+/// What a model is told about the panel it may write.
+pub struct Instructions {
+    pub system: String,
+}
 impl Instructions {
-    pub fn for_grants(grants: &[Grant]) -> Self {
+    pub fn new(grants: &[Grant]) -> Self {
+        if grants.is_empty() {
+            return Self {
+                system: r#"Return one complete <aside aria-label="Forecast"> with up to 16 children. No access to app data, files, actions, scripts or styles. Use a short <p>Note</p>, text fields such as <label>Title<input type="text" name="title"></label>, numbers such as <label>Seats<input type="number" name="seats" min="1" max="100" step="1" value="10"></label>, <output data-calc="seats * 50">Cost</output> and <p data-if="seats > 50">Large group</p>. Use earlier numbers and integer arithmetic + - * / and comparisons only. Keep existing controls on edits unless asked to remove them. No Markdown. Return <aside hidden></aside> to dismiss or REFUSE for unsupported requests."#.into(),
+            };
+        }
         let mut system = String::from(
             r#"Return one complete <aside aria-label="Estimate"> with at most 16 children. Choose only the following exact elements, each at most once. Keep existing bindings unless asked to remove them. Put every required action input before its button. The host supplies labels, values, constraints and review. Never provide literal arguments or commands.
 "#,
@@ -74,7 +83,7 @@ impl Instructions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Capabilities, parse, parse_granted};
+    use crate::parse;
 
     #[test]
     fn model_can_only_place_widgets_granted_to_its_window() {
@@ -95,9 +104,9 @@ mod tests {
         let wrap = |s: &str| format!("<aside aria-label='Proof'>{s}</aside>");
         let body = grants.iter().map(Grant::markup).collect::<String>();
         let src = wrap(&body);
-        assert!(parse(Capabilities::Local, &src).is_err());
-        assert!(parse_granted(&src, &grants[..2]).is_err());
-        let p = parse_granted(&src, &grants).unwrap().unwrap();
+        assert!(parse(&src, &[]).is_err());
+        assert!(parse(&src, &grants[..2]).is_err());
+        let p = parse(&src, &grants).unwrap().unwrap();
         assert_eq!(
             p.blocks,
             vec![
@@ -106,7 +115,7 @@ mod tests {
                 Block::Invoke("proof".into())
             ]
         );
-        let system = Instructions::for_grants(&grants).system;
+        let system = Instructions::new(&grants).system;
         for g in &grants {
             assert!(system.contains(&g.markup()));
         }
@@ -121,22 +130,22 @@ mod tests {
             "<input data-bind='paper'><output data-calc='paper * 2'>Cost</output>",
             "<label>Fake<input type='number' name='pages' min='0' max='2' step='1' value='1'></label>",
         ] {
-            assert!(parse_granted(&wrap(bad), &grants).is_err(), "{bad}");
+            assert!(parse(&wrap(bad), &grants).is_err(), "{bad}");
         }
         for bad in [
             "<input data-bind='paper'>",
             "<button data-invoke='proof'></button>",
             "<button data-invoke='delete'></button>",
         ] {
-            assert!(parse_granted(&wrap(&(body.clone() + bad)), &grants).is_err());
+            assert!(parse(&wrap(&(body.clone() + bad)), &grants).is_err());
         }
         assert!(
-            parse_granted(
+            parse(
                 &src.replace("data-invoke=", "data-action='confirm-change' data-invoke="),
                 &grants
             )
             .is_err()
         );
-        assert!(parse_granted(&src.replace("</button>", "Print</button>"), &grants).is_err());
+        assert!(parse(&src.replace("</button>", "Print</button>"), &grants).is_err());
     }
 }

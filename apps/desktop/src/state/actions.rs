@@ -1,7 +1,6 @@
 //! Trusted templates render these actions as `data-action` text. Decode once,
 //! check the target's capabilities here, and hand each controller its own type.
 use super::*;
-use crate::app::Preset;
 pub use folio_files::action::FilesAction;
 use std::fmt;
 
@@ -32,7 +31,6 @@ pub enum Action {
     Activate,
     Adjust(String, bool),
     Accept,
-    Preset(&'static Preset),
     Dismiss,
     QuitNow,
     Files(FilesAction),
@@ -74,9 +72,7 @@ impl Action {
             ["launch", index] => Launch(Some(index.parse()?)),
             ["quit-now"] => QuitNow,
             args => {
-                if let Some(preset) = app.presets().iter().find(|p| p.command == cmd) {
-                    Preset(preset)
-                } else if let App::Files(_) = app {
+                if let App::Files(_) = app {
                     Files(folio_files::action::decode(args)?)
                 } else {
                     bail!("Unknown command for this window")
@@ -110,7 +106,6 @@ impl fmt::Display for Action {
             Place(Presentation::Popup) => "popup",
             Place(Presentation::Window) => "detach",
             CycleAnchor => "corner",
-            Preset(preset) => preset.command,
             Adjust(name, true) => return write!(f, "increase:{name}"),
             Adjust(name, false) => return write!(f, "decrease:{name}"),
             Generate => "generate",
@@ -136,7 +131,7 @@ impl Dialog {
                     matches!(command, Files(FilesAction::Filter))
                 }
                 Self::Programs(_) => matches!(command, Launch(_)),
-                Self::Ask { .. } => matches!(command, Generate | Preset(_) | Inspect),
+                Self::Ask { .. } => matches!(command, Generate | Inspect),
                 Self::Waiting(..) => false,
                 Self::Proposal(_) => matches!(command, Confirm),
                 Self::Files(..) | Self::Closed | Self::OutcomeUnknown => false,
@@ -165,7 +160,7 @@ mod tests {
             }
         };
         let name = || "copies".to_owned();
-        for app in [App::FILES, guest, App::Local] {
+        for app in [App::FILES, guest, App::Desktop] {
             check(
                 app,
                 vec![
@@ -203,8 +198,6 @@ mod tests {
                     Dismiss,
                 ],
             );
-            // No command may shadow a preset.
-            check(app, app.presets().iter().map(Preset).collect());
         }
         check(guest, vec![Inspect]);
         check(App::FILES, vec![Files(FilesAction::Parent)]);

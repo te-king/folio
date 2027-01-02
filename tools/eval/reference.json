@@ -1,14 +1,17 @@
 {
-  "suite": "folio-html-v2",
+  "suite": "folio-html-v3",
   "scenarios": [
     {
-      "id": "files.largest",
+      "id": "print.controls",
       "turns": [
         {
-          "response": "<aside aria-label=\"Results\"><ol data-feed=\"largest\" data-limit=\"3\"></ol></aside>"
+          "response": "<aside aria-label=\"Results\"><input data-bind=\"project\"><input data-bind=\"paper\"></aside>"
         },
         {
-          "response": "<aside aria-label=\"Results\"><ol data-feed=\"largest\" data-limit=\"1\"></ol></aside>"
+          "response": "<aside aria-label=\"Results\"><input data-bind=\"project\"><input data-bind=\"paper\"><ol data-bind=\"sections\"></ol></aside>"
+        },
+        {
+          "response": "<aside aria-label=\"Results\"><input data-bind=\"paper\"><ol data-bind=\"sections\"></ol></aside>"
         },
         {
           "response": "<aside hidden></aside>"
@@ -16,24 +19,21 @@
       ]
     },
     {
-      "id": "files.images",
+      "id": "print.proof",
       "turns": [
         {
-          "response": "<aside aria-label=\"Results\" data-highlight=\"images\"><output data-count=\"images\">Total</output><ol data-feed=\"images\" data-limit=\"5\"></ol></aside>"
-        },
-        {
-          "response": "<aside aria-label=\"Results\" data-highlight=\"images\"><ol data-feed=\"images\" data-limit=\"5\"></ol></aside>"
+          "response": "<aside aria-label=\"Results\"><input data-bind=\"paper\"><input data-bind=\"copies\"><button data-invoke=\"proof\"></button></aside>"
         }
       ]
     },
     {
-      "id": "files.search",
+      "id": "plain.cost",
       "turns": [
         {
-          "response": "<aside aria-label=\"Results\"><form data-action=\"filter\"><input name=\"query\" placeholder=\"Contains\"><button>Search</button></form></aside>"
+          "response": "<aside aria-label=\"Results\"><label>Seats<input type=\"number\" name=\"seats\" min=\"1\" max=\"20\" step=\"1\" value=\"2\"></label><output data-calc=\"seats * 50\">Total</output></aside>"
         },
         {
-          "response": "<aside aria-label=\"Results\"><form data-action=\"filter\"><input name=\"query\" placeholder=\"Contains\"><button>Find</button></form></aside>"
+          "response": "<aside aria-label=\"Results\"><label>Seats<input type=\"number\" name=\"seats\" min=\"1\" max=\"20\" step=\"1\" value=\"2\"></label><output data-calc=\"seats * 50\">Total</output><label>Note<input type=\"text\" name=\"note\"></label></aside>"
         },
         {
           "response": "<aside hidden></aside>"
@@ -41,7 +41,15 @@
       ]
     },
     {
-      "id": "files.refusal",
+      "id": "print.refusal",
+      "turns": [
+        {
+          "response": "REFUSE"
+        }
+      ]
+    },
+    {
+      "id": "plain.refusal",
       "turns": [
         {
           "response": "REFUSE"

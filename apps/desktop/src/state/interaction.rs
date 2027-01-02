@@ -101,6 +101,10 @@ impl Desktop {
     pub fn binding(&self, app: App) -> Option<&Binding> {
         self.panels.get(app)?.binding.as_ref()
     }
+    /// What a panel for this app may show and change in it.
+    pub fn grants(&self, app: App) -> Vec<folio_html::Grant> {
+        self.binding(app).map_or_else(Vec::new, Binding::grants)
+    }
     pub fn inspect(&mut self, app: App) -> Result<()> {
         let pid = self.plugins.get_mut(app)?.pid;
         self.submit(app, Job::Inspect, Request::Inspect { pid })
@@ -389,9 +393,8 @@ mod tests {
             serde_json::from_str(include_str!("../../../../examples/interaction.json"))?;
         snapshot.validate()?;
         let grants = Binding::new(snapshot, None).grants();
-        let panel =
-            folio_html::parse_granted(include_str!("../../../../examples/proof.html"), &grants)?
-                .context("Expected a proof panel")?;
+        let panel = folio_html::parse(include_str!("../../../../examples/proof.html"), &grants)?
+            .context("Expected a proof panel")?;
         let names: Vec<_> = panel
             .blocks
             .iter()
@@ -425,7 +428,7 @@ mod tests {
         exchange(&mut d, &socket, reply)?;
         let binding = d.binding(owner).unwrap();
         let source = &d.panels.get(owner).unwrap().source;
-        let instructions = folio_html::Instructions::for_grants(&binding.grants());
+        let instructions = folio_html::Instructions::new(&binding.grants());
         for private in ["private", "Private", "Full colour", "Proof preview"] {
             assert!(!instructions.system.contains(private));
             assert!(!source.contains(private));

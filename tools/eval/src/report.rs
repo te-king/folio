@@ -241,7 +241,7 @@ mod tests {
         let mut runs = [
             Run {
                 id: "test",
-                app: App::Files,
+                app: App::Plain,
                 turns: vec![
                     row(Outcome::Pass, 300, Some(9)),
                     row(Outcome::Mismatch, 10, Some(2)),
@@ -250,7 +250,7 @@ mod tests {
             },
             Run {
                 id: "offline",
-                app: App::Files,
+                app: App::Plain,
                 turns: vec![row(Outcome::Transport, 90_000, None)],
             },
         ];

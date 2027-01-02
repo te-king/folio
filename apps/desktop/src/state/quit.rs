@@ -76,7 +76,7 @@ impl Desktop {
             focus: owner,
             open: BTreeSet::from([owner]),
         };
-        self.open_dialog(App::Local, Dialog::Quit(quit));
+        self.open_dialog(App::Desktop, Dialog::Quit(quit));
         Effect::CloseClient(owner)
     }
 

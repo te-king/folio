@@ -1,8 +1,6 @@
 mod interaction;
 use super::*;
-use crate::files::view::{Row, rows};
 use crate::state::interaction::ChangeMode;
-use folio_files::action::FilesAction;
 use folio_html::Block;
 
 #[derive(PartialEq)]
@@ -32,24 +30,13 @@ pub enum PanelBlock {
         value: i64,
     },
     Calculated(Option<i64>, String),
-    Prefix {
+    Text {
         app: App,
+        name: String,
+        label: String,
         value: String,
-        placeholder: String,
-    },
-    Names {
-        plan: Result<folio_files::rename::RenamePlan, String>,
-        submit: String,
     },
     Paragraph(String),
-    Count(usize, String),
-    List(Vec<Row>),
-    Form {
-        app: App,
-        value: String,
-        placeholder: String,
-        submit: String,
-    },
 }
 
 impl PanelBlock {
@@ -97,53 +84,19 @@ impl PanelBlock {
             Self::Calculated(value, label) => {
                 html! {output aria-live="polite"{(value.map_or_else(||"—".into(),|v|v.to_string()))"  "(label)}}
             }
-            Self::Prefix {
+            Self::Text {
                 app,
+                name,
+                label,
                 value,
-                placeholder,
             } => {
-                let field = format!("{}-prefix", app.key());
-                html! {input value=(value) id=(field) data-field=(field) data-enter=(FilesAction::ReviewNames) aria-label=(placeholder) placeholder=(placeholder);}
-            }
-            Self::Names { plan, submit } => html! {div.names{
-                @match plan{
-                  Err(reason)=>p{(reason)},
-                  Ok(plan)=>{
-                    p{(plan.changes())" of "(plan.total())" photos" @if plan.total()>plan.rows().len(){" · first "(plan.rows().len())" shown"}}
-                    @for row in plan.rows(){
-                        button.name-row data-action=(FilesAction::ToggleName(row.id)) aria-pressed=(row.to.is_some().to_string()){
-                           span.tick aria-hidden="true"{@if row.to.is_some(){(dark("check"))}}
-                           span.names-text{
-                               small{(row.from)}
-                               strong{(row.to.as_deref().unwrap_or("Excluded"))}
-                           }
-                        }
-                    }
-                    small{"Preview only"}
-                    @if plan.changes()>0{button.primary data-action=(FilesAction::ReviewNames){(submit)}}
-                  }
-                }
-            }},
-            Self::Paragraph(text) => html! {p{(text)}},
-            Self::Count(count, label) => html! {output{(count)"  "(label)}},
-            Self::List(items) => html! {ol{
-                @if items.is_empty(){li{"No results"}}
-                @for (action,title,info) in items{
-                    li{button data-action=(action){strong{(title)} small{(info)}}}
-                }
-            }},
-            Self::Form {
-                app,
-                value,
-                placeholder,
-                submit,
-            } => {
-                let field = format!("{}-query", app.key());
-                html! {form{
-                    input value=(value) id=(field) name="query" data-field=(field) data-enter=(FilesAction::Filter) aria-label=(placeholder) placeholder=(placeholder);
-                    button.primary type="button" data-action=(FilesAction::Filter) data-field=(field){(submit)}
+                let field = format!("{}-{name}", app.key());
+                html! {label.field{
+                    span{(label)}
+                    input value=(value) id=(field) name=(name) data-field=(field) aria-label=(label);
                 }}
             }
+            Self::Paragraph(text) => html! {p{(text)}},
         }
     }
 }
@@ -181,7 +134,6 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::panels::Layer) -> Pane
             snapshot.facts.clone(),
         ));
     }
-    let count = |feed| rows(s.browser(app), feed, 0).0;
     for block in &p.blocks {
         let rendered = match block {
             Block::Property(key) | Block::Collection(key) | Block::Invoke(key) => {
@@ -194,62 +146,27 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::panels::Layer) -> Pane
                 };
                 PanelBlock::Widget(widget)
             }
+            Block::Text(t) => PanelBlock::Text {
+                app,
+                name: t.name.clone(),
+                label: t.label.clone(),
+                value: layer.values.text(&t.name).unwrap_or_default().to_owned(),
+            },
             Block::Number(n) => PanelBlock::Number {
                 label: n.label.clone(),
                 name: n.name.clone(),
                 value: layer.values.get(&n.name).unwrap(),
             },
             Block::Calculation(expr, label) => {
-                PanelBlock::Calculated(expr.evaluate(&layer.values, &count), label.clone())
+                PanelBlock::Calculated(expr.evaluate(&layer.values), label.clone())
             }
             Block::Conditional(expr, text) => {
-                if expr.evaluate(&layer.values, &count).is_none_or(|v| v == 0) {
+                if expr.evaluate(&layer.values).is_none_or(|v| v == 0) {
                     continue;
                 }
                 PanelBlock::Paragraph(text.clone())
             }
-            Block::BoundList(feed, name) => PanelBlock::List(
-                rows(
-                    s.browser(app),
-                    *feed,
-                    layer.values.get(name).unwrap() as usize,
-                )
-                .1,
-            ),
-            Block::Rename {
-                initial,
-                placeholder,
-                submit,
-                ..
-            } => {
-                blocks.push(PanelBlock::Prefix {
-                    app,
-                    value: layer.draft.as_ref().unwrap_or(initial).clone(),
-                    placeholder: placeholder.clone(),
-                });
-                PanelBlock::Names {
-                    plan: s.browser(app).plan_names(layer).map_err(|e| e.to_string()),
-                    submit: submit.clone(),
-                }
-            }
             Block::Paragraph(text) => PanelBlock::Paragraph(text.clone()),
-            Block::Count(feed, label) => {
-                PanelBlock::Count(rows(s.browser(app), *feed, 0).0, label.clone())
-            }
-            Block::List(feed, n) => PanelBlock::List(rows(s.browser(app), *feed, *n).1),
-            Block::Filter {
-                placeholder,
-                submit,
-            } => {
-                // The validator only accepts this form for a Files window.
-                let query = s.browser(app).files.query();
-                PanelBlock::Form {
-                    app,
-                    value: layer.draft.as_deref().unwrap_or(query).to_owned(),
-                    placeholder: placeholder.clone(),
-                    submit: submit.clone(),
-                }
-            }
         };
         blocks.push(rendered);
     }
@@ -272,13 +189,14 @@ pub(super) fn panel(s: &Desktop, app: App, layer: &crate::panels::Layer) -> Pane
 impl Scene {
     /// Blitz already applied this edit. Do not reparse the user's own input
     /// when the next model, frame or preview update arrives.
-    pub fn record_edit(&mut self, app: App, text: &str) {
+    pub fn record_edit(&mut self, app: App, field: &str, text: &str) {
         for window in &mut self.windows {
             if let Some(panel) = &mut window.panel
                 && panel.app == app
             {
                 for block in &mut panel.blocks {
-                    if let PanelBlock::Form { value, .. } | PanelBlock::Prefix { value, .. } = block
+                    if let PanelBlock::Text { name, value, .. } = block
+                        && name == field
                     {
                         text.clone_into(value);
                         return;
@@ -345,13 +263,13 @@ pub(super) fn dialog(s: &Desktop) -> Markup {
                 Dialog::Ask{pending}=>{
                     @if let App::Guest(_)=owner{
                         p{"For "(s.windows.title(owner)) (if s.plugins.connected(owner){" · integration enabled"}else{" · local controls only"})}
-                    }@else if owner==App::Local{p{"Standalone · local controls only"}}@else{p{"For " (s.windows.title(owner))}}
+                    }@else{p{"For " (s.windows.title(owner))}}
                     div.actions{
                         @if s.plugins.connected(owner){button data-action=(Action::Inspect){"App controls"}}
-                        @for preset in owner.presets(){button data-action=(Action::Preset(preset)){(preset.label)}}
                     }
                     @if pending.is_some(){p{"Waiting for local model…"}}
                     @else if s.assistant.model.is_some(){(editor("","Describe a panel…",Action::Generate,"Generate"))}
+                    @else{p{"Choose a local model with "code{"--model"}" or in the settings file to make panels."}}
                 }
                 Dialog::Files(dialog)=>{(dialog.html(s.browser(owner)))}
                 Dialog::Programs(_)=>{

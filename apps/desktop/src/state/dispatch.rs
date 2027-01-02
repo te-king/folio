@@ -29,10 +29,13 @@ impl Desktop {
             A::Show(_) | A::NewFiles | A::Tile | A::Maximize | A::Minimize | A::Close => {
                 return self.arrange(app, action, from_panel);
             }
-            A::Ask => self.open_dialog(app, Dialog::Ask { pending: None }),
+            A::Ask => {
+                ensure!(app != App::Desktop, "Open a window first");
+                self.open_dialog(app, Dialog::Ask { pending: None });
+            }
             A::Programs => {
                 let launcher = Launcher::open(&self.programs);
-                self.open_dialog(App::Local, Dialog::Programs(launcher));
+                self.open_dialog(App::Desktop, Dialog::Programs(launcher));
                 return Ok(Effect::None);
             }
             A::Launch(index) => {
@@ -75,10 +78,6 @@ impl Desktop {
                 self.accept_proposal(app, source, panel);
                 return Ok(self.focus(app, true));
             }
-            A::Preset(preset) => {
-                self.install(app, preset.source.into())?;
-                return Ok(self.focus(app, true));
-            }
             A::Dismiss => {
                 self.publish(app, String::new(), None);
                 return Ok(self.focus(app, from_panel));
@@ -88,7 +87,7 @@ impl Desktop {
                     bail!("This is not a Files window")
                 };
                 let window = self.files.get_mut(n).context("This window is closed")?;
-                match window.dispatch(action, value, self.panels.get_mut(app))? {
+                match window.dispatch(action, value)? {
                     Response::Done => {}
                     Response::Open(dialog) => self.open_dialog(app, Dialog::Files(dialog)),
                     Response::Finish => self.cancel(),
@@ -113,8 +112,14 @@ impl Desktop {
             }
         };
         let window = target(&self.panels, app);
+        ensure!(
+            app != App::Desktop
+                || matches!(action, Action::NewFiles | Action::Tile | Action::Show(_)),
+            "Open a window first"
+        );
         match action {
             Action::Show(app) => {
+                ensure!(app != App::Desktop, "The desktop is always shown");
                 self.ensure_open(app)?;
                 if let App::Files(n) = app {
                     self.files.open(n)?;
@@ -139,7 +144,7 @@ impl Desktop {
                 }
                 // The window goes away when the program agrees.
                 App::Guest(id) => return Ok(Effect::CloseClient(id)),
-                App::Local => bail!("Local tools close with their panel"),
+                App::Desktop => unreachable!("checked above"),
             },
             _ => unreachable!("not a window command"),
         }
@@ -148,7 +153,7 @@ impl Desktop {
 
     /// Bring forward the window that was used.
     fn focus(&mut self, app: App, panel: bool) -> Effect {
-        if app == App::Local && self.panels.get(app).is_none() {
+        if app == App::Desktop {
             return Effect::Commit;
         }
         let target = if panel {

@@ -1,13 +1,5 @@
-pub mod rename;
 use crate::storage::{Entry, Kind, Source, display};
 use anyhow::{Context, Result};
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Feed {
-    Images,
-    Folders,
-    Entries,
-    Largest,
-}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     Grid,
@@ -22,85 +14,8 @@ pub enum Place {
 }
 use std::{
     cell::OnceCell,
-    cmp::Reverse,
-    collections::BinaryHeap,
     path::{Path, PathBuf},
 };
-
-pub const MAX_ROWS: usize = 10;
-
-/// A panel needs a count and a bounded prefix. Only the main collection
-/// needs random access to the entire filtered set.
-pub struct FeedRows<'a> {
-    pub count: usize,
-    pub ids: &'a [usize],
-}
-
-#[derive(Default)]
-struct Prefix {
-    count: usize,
-    ids: Vec<usize>,
-}
-impl Prefix {
-    fn push(&mut self, id: usize) {
-        self.count += 1;
-        if self.ids.len() < MAX_ROWS {
-            self.ids.push(id);
-        }
-    }
-}
-
-#[derive(Default)]
-struct Matches {
-    ids: Vec<usize>,
-    images: Prefix,
-    folders: Prefix,
-    largest: OnceCell<Vec<usize>>,
-}
-impl Matches {
-    fn collect(entries: &[Entry], query: &str) -> Self {
-        let query = query.to_lowercase();
-        let mut out = Self::default();
-        for (id, entry) in entries.iter().enumerate() {
-            if !query.is_empty() && !entry.name.to_lowercase().contains(&query) {
-                continue;
-            }
-            out.ids.push(id);
-            match entry.kind {
-                Kind::Folder => out.folders.push(id),
-                Kind::Image => out.images.push(id),
-                _ => {}
-            }
-        }
-        out
-    }
-
-    fn largest(&self, entries: &[Entry]) -> &[usize] {
-        self.largest.get_or_init(|| {
-            // The worst retained row is at the root. Directory order
-            // breaks equal-size ties exactly as the original stable sort did.
-            let mut best = BinaryHeap::with_capacity(MAX_ROWS);
-            for &id in &self.ids {
-                let entry = &entries[id];
-                if entry.kind == Kind::Folder {
-                    continue;
-                }
-                let key = (Reverse(entry.bytes), id);
-                if best.len() < MAX_ROWS {
-                    best.push(key);
-                } else if let Some(mut worst) = best.peek_mut()
-                    && key < *worst
-                {
-                    *worst = key;
-                }
-            }
-            best.into_sorted_vec()
-                .into_iter()
-                .map(|(_, id)| id)
-                .collect()
-        })
-    }
-}
 
 #[derive(PartialEq, Eq, Clone, Debug)]
 pub enum Location {
@@ -156,7 +71,8 @@ pub struct Browser {
     pub source: Source,
     pub location: Location,
     entries: Vec<Entry>,
-    matches: OnceCell<Matches>,
+    /// Entries that match the search, filled in when first needed.
+    matches: OnceCell<Vec<usize>>,
     pub selection: Option<usize>,
     query: String,
     pub view: View,
@@ -300,43 +216,15 @@ impl Browser {
             self.matches.take();
         }
     }
-    fn matches(&self) -> &Matches {
-        self.matches
-            .get_or_init(|| Matches::collect(&self.entries, &self.query))
-    }
+    /// The entries that match the search, in listing order.
     pub fn visible(&self) -> &[usize] {
-        &self.matches().ids
-    }
-    pub fn feed(&self, feed: Feed, limit: usize) -> FeedRows<'_> {
-        let m = self.matches();
-        let (count, ids): (_, &[usize]) = match feed {
-            Feed::Entries => (m.ids.len(), &m.ids),
-            Feed::Images => (m.images.count, &m.images.ids),
-            Feed::Folders => (m.folders.count, &m.folders.ids),
-            Feed::Largest => {
-                let count = m.ids.len() - m.folders.count;
-                let ids = if limit == 0 {
-                    &[][..]
-                } else {
-                    m.largest(&self.entries)
-                };
-                (count, ids)
-            }
-        };
-        FeedRows {
-            count,
-            ids: &ids[..limit.min(ids.len())],
-        }
-    }
-}
-impl Entry {
-    pub fn matches_feed(&self, feed: Feed) -> bool {
-        match feed {
-            Feed::Entries => true,
-            Feed::Largest => self.kind != Kind::Folder,
-            Feed::Images => self.kind == Kind::Image,
-            Feed::Folders => self.kind == Kind::Folder,
-        }
+        self.matches.get_or_init(|| {
+            let query = self.query.to_lowercase();
+            let found = |e: &Entry| query.is_empty() || e.name.to_lowercase().contains(&query);
+            (0..self.entries.len())
+                .filter(|&i| found(&self.entries[i]))
+                .collect()
+        })
     }
 }
 

@@ -174,11 +174,11 @@ impl Window {
                 html! {h1{(icon(guest_icon(&title))) (title)} (controls(expanded))},
                 None,
             ),
-            Content::Window(App::Local) => unreachable!("local tools only open as panels"),
-            Content::Tool(app) => (
+            Content::Window(App::Desktop) => unreachable!("the desktop has no window"),
+            Content::Tool(_) => (
                 html! {
                     h1{(icon("spark"))(title)}
-                    @if app!=App::Local{(tool(Action::Place(Presentation::Popup),"Return to owner","split",false))}
+                    (tool(Action::Place(Presentation::Popup),"Return to owner","split",false))
                     (tool(Action::Minimize,"Minimize","minimize",false))
                     (tool(Action::Maximize,"Maximize or restore","maximize",expanded))
                     (tool(Action::Dismiss,"Close panel","close",false))

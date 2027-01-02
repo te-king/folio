@@ -18,8 +18,6 @@ pub enum FilesAction {
     Search,
     Filter,
     Clear,
-    ToggleName(EntryId),
-    ReviewNames,
 }
 
 impl std::fmt::Display for FilesAction {
@@ -41,10 +39,6 @@ impl std::fmt::Display for FilesAction {
             Self::Search => "search",
             Self::Filter => "filter",
             Self::Clear => "clear",
-            Self::ToggleName(id) => {
-                return write!(f, "toggle-name:{}:{}", id.snapshot, id.index);
-            }
-            Self::ReviewNames => "review-names",
         })
     }
 }
@@ -71,11 +65,6 @@ pub fn decode(args: &[&str]) -> Result<FilesAction> {
         ["search"] => F::Search,
         ["filter"] => F::Filter,
         ["clear"] => F::Clear,
-        ["toggle-name", s, i] => F::ToggleName(EntryId {
-            snapshot: s.parse()?,
-            index: i.parse()?,
-        }),
-        ["review-names"] => F::ReviewNames,
         _ => bail!("Unknown Files control"),
     })
 }
@@ -107,11 +96,6 @@ mod tests {
             F::Search,
             F::Filter,
             F::Clear,
-            F::ToggleName(EntryId {
-                snapshot: 4,
-                index: 5,
-            }),
-            F::ReviewNames,
         ] {
             let text = action.to_string();
             let args = text.split(':').collect::<Vec<_>>();

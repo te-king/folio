@@ -1,7 +1,7 @@
 use super::*;
 use blitz_traits::shell::{ColorScheme, Viewport};
 const FIRST: WindowId = WindowId::first(0);
-use crate::{files::FilesDialog, state::IMAGES};
+use crate::{files::FilesDialog, state::PANEL};
 use blitz_traits::events::*;
 use folio_files::model::View;
 use folio_files::storage::Source;
@@ -213,23 +213,19 @@ fn html_press_belongs_to_the_button_across_an_unrelated_update() {
 }
 
 #[test]
-fn panel_rows_open_quick_look_and_views_switch() {
+fn items_open_quick_look_and_views_switch() {
     let mut c = client(1280, 800);
     c.click("[data-action=list]");
     assert_eq!(c.state.browser(App::FILES).files.view, View::List);
     c.click("[data-action=grid]");
     assert_eq!(c.state.browser(App::FILES).files.view, View::Grid);
-    c.click(".ask");
-    c.click("[data-action=images]");
-    assert!(c.state.panels.get(App::FILES).is_some());
-    c.click(".panel li button");
+    c.click("[title='Hills.jpg']");
     assert!(matches!(
         c.state.open(),
         Some(crate::state::Dialog::Files(FilesDialog::File(_)))
     ));
     c.click("[data-action=cancel]");
-    c.click("[data-action=dismiss]");
-    assert!(c.state.panels.get(App::FILES).is_none());
+    assert!(c.state.open().is_none());
 }
 #[test]
 fn dock_files_and_keyboard() {
@@ -248,18 +244,13 @@ fn dock_files_and_keyboard() {
     ));
     c.click("[data-action=cancel]");
     c.click("[data-action=clear]");
-    c.click(".ask");
-    c.click("[data-action=refine]");
-    c.click("#files-query");
-    c.send(UiEventData::Paste("Brief".into()));
-    c.click(".panel .primary");
-    assert_eq!(c.state.browser(App::FILES).files.query(), "Brief");
+    assert_eq!(c.state.browser(App::FILES).files.query(), "");
 }
 #[test]
 fn surface_inset_and_responsive_dock() {
     for (w, h) in [(320, 600), (390, 844), (720, 780), (1024, 768), (1280, 800)] {
         let mut c = client(w, h);
-        c.state.install(App::FILES, IMAGES.into()).unwrap();
+        c.state.install(App::FILES, PANEL.into()).unwrap();
         c.update();
         c.dom.resolve_at_time_origin();
         let frame = c.rect("folio-window");
@@ -277,40 +268,45 @@ fn surface_inset_and_responsive_dock() {
         assert!(c.state.panels.get(App::FILES).is_none());
     }
 }
+/// The text in the panel's own text field.
+fn note(c: &Client, app: App) -> Option<&str> {
+    c.state.panels.get(app)?.values.text("note")
+}
 #[test]
 fn user_input_survives_html_replacement_and_window_switch() {
     let mut c = client(1280, 800);
-    c.state
-        .install(App::FILES, crate::state::SEARCH.into())
-        .unwrap();
+    c.state.install(App::FILES, PANEL.into()).unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
-    c.click("#files-query");
+    c.click("#files-note");
     c.send(UiEventData::Paste("Coast".into()));
     c.state
-        .install(
-            App::FILES,
-            crate::state::SEARCH.replace(">Search<", ">Find<"),
-        )
+        .install(App::FILES, PANEL.replace(">Note<", ">Reminder<"))
         .unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
     c.click("[data-action=minimize]");
     c.click("[data-action='show:files']");
-    c.click(".panel .primary");
-    assert_eq!(c.state.browser(App::FILES).files.query(), "Coast");
-    assert_eq!(c.state.browser(App::FILES).files.visible().len(), 1);
+    c.click("#files-note");
+    c.send(UiEventData::Paste("al".into()));
+    assert!(note(&c, App::FILES).unwrap().contains("Coast"));
+    assert!(note(&c, App::FILES).unwrap().contains("al"));
 }
 
 #[test]
 fn typed_text_is_never_parsed_as_markup() {
     let mut c = client(1280, 800);
-    c.state
-        .install(App::FILES, crate::state::SEARCH.into())
-        .unwrap();
+    c.state.install(App::FILES, PANEL.into()).unwrap();
     c.update();
     c.dom.resolve_at_time_origin();
-    c.click("#files-query");
+    c.click("#files-note");
+    c.send(UiEventData::Paste("A <script> & B".into()));
+    c.click("[data-action=popup]");
+    c.click("[data-action=detach]");
+    assert_eq!(note(&c, App::FILES), Some("A <script> & B"));
+    assert!(c.dom.query_selector("script").unwrap().is_none());
+    c.click("[data-action=dismiss]");
+    c.click("[data-action=search]");
     c.send(UiEventData::Paste("A <script> & B".into()));
     c.enter();
     assert_eq!(c.state.browser(App::FILES).files.query(), "A <script> & B");

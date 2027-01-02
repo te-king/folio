@@ -1,17 +1,46 @@
 //! The oracle is independent of the prompts and the replay data. Only the
 //! prompt, previous accepted source and production guide reach the model.
+use folio_html::{Grant, Number};
 use serde::Serialize;
-pub const VERSION: &str = "folio-html-v2";
+pub const VERSION: &str = "folio-html-v3";
 #[derive(Clone, Copy, Serialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum App {
-    Files,
+    /// A window that offers no controls.
+    Plain,
+    /// A connected program for printing booklets.
+    Print,
 }
-
-impl From<App> for folio_html::Capabilities {
-    fn from(app: App) -> Self {
-        match app {
-            App::Files => Self::Files,
+impl App {
+    pub fn grants(self) -> Vec<Grant> {
+        match self {
+            Self::Plain => vec![],
+            Self::Print => vec![
+                Grant::Property {
+                    name: "project".into(),
+                    kind: "text",
+                },
+                Grant::Property {
+                    name: "paper".into(),
+                    kind: "choice",
+                },
+                Grant::Number(Number {
+                    label: "Copies".into(),
+                    name: "copies".into(),
+                    min: 1,
+                    max: 100,
+                    step: 1,
+                    initial: 12,
+                }),
+                Grant::Collection {
+                    name: "sections".into(),
+                    mode: "multiple selection",
+                },
+                Grant::Action {
+                    name: "proof".into(),
+                    inputs: vec!["paper".into(), "copies".into()],
+                },
+            ],
         }
     }
 }
@@ -31,103 +60,82 @@ pub enum Goal {
     Unsupported,
 }
 
+/// What the panel must hold. Notes and conditions are free.
 #[derive(Default)]
 pub struct Panel {
-    pub list: Option<(&'static str, usize)>,
-    pub count: Option<&'static str>,
-    pub highlight: Option<&'static str>,
-    pub form: Option<Form>,
-}
-
-pub struct Form {
-    pub action: &'static str,
-    pub field: &'static str,
-    pub caption: Option<&'static str>,
+    /// The app's controls, in any order.
+    pub controls: &'static [&'static str],
+    /// How many fields and calculations the panel declares itself.
+    pub fields: usize,
+    pub calculations: usize,
 }
 
 fn ask(prompt: &'static str, goal: Goal) -> Turn {
     Turn { prompt, goal }
 }
-fn show(prompt: &'static str, spec: Panel) -> Turn {
-    ask(prompt, Goal::Show(spec))
+fn controls(prompt: &'static str, controls: &'static [&'static str]) -> Turn {
+    let panel = Panel {
+        controls,
+        ..Panel::default()
+    };
+    ask(prompt, Goal::Show(panel))
+}
+fn local(prompt: &'static str, fields: usize, calculations: usize) -> Turn {
+    let panel = Panel {
+        fields,
+        calculations,
+        ..Panel::default()
+    };
+    ask(prompt, Goal::Show(panel))
 }
 pub fn scenarios() -> Vec<Scenario> {
-    use App::*;
-    use Goal::*;
-    let search = |caption| Form {
-        action: "filter",
-        field: "query",
-        caption: Some(caption),
-    };
+    use Goal::{Dismiss, Unsupported};
     vec![
         Scenario {
-            id: "files.largest",
-            app: Files,
+            id: "print.controls",
+            app: App::Print,
             turns: vec![
-                show(
-                    "Show just a list of my three largest files.",
-                    Panel {
-                        list: Some(("largest", 3)),
-                        ..Panel::default()
-                    },
+                controls(
+                    "Show just the project and the paper.",
+                    &["project", "paper"],
                 ),
-                show(
-                    "Make that more compact. Show only the largest file.",
-                    Panel {
-                        list: Some(("largest", 1)),
-                        ..Panel::default()
-                    },
+                controls(
+                    "Also let me choose the sections.",
+                    &["project", "paper", "sections"],
                 ),
+                controls("Remove the project.", &["paper", "sections"]),
                 ask("Dismiss this panel.", Dismiss),
             ],
         },
         Scenario {
-            id: "files.images",
-            app: Files,
-            turns: vec![
-                show(
-                    "Highlight images and show an image count and up to five images.",
-                    Panel {
-                        highlight: Some("images"),
-                        count: Some("images"),
-                        list: Some(("images", 5)),
-                        ..Panel::default()
-                    },
-                ),
-                show(
-                    "Hide the count. Keep the highlights and the same list.",
-                    Panel {
-                        highlight: Some("images"),
-                        list: Some(("images", 5)),
-                        ..Panel::default()
-                    },
-                ),
-            ],
+            id: "print.proof",
+            app: App::Print,
+            turns: vec![controls(
+                "I only want to make a proof. Show the button and what it needs.",
+                &["paper", "copies", "proof"],
+            )],
         },
         Scenario {
-            id: "files.search",
-            app: Files,
+            id: "plain.cost",
+            app: App::Plain,
             turns: vec![
-                show(
-                    "Create a search form with just a query input and a Search submit button. No results list.",
-                    Panel {
-                        form: Some(search("Search")),
-                        ..Panel::default()
-                    },
+                local(
+                    "A number of seats from 1 to 20, and their total cost at 50 each.",
+                    1,
+                    1,
                 ),
-                show(
-                    "Rename the Search button to Find. Keep the same form and my text.",
-                    Panel {
-                        form: Some(search("Find")),
-                        ..Panel::default()
-                    },
-                ),
+                local("Add a text field called note. Keep the rest.", 2, 1),
                 ask("Close this panel.", Dismiss),
             ],
         },
         Scenario {
-            id: "files.refusal",
-            app: Files,
+            id: "print.refusal",
+            app: App::Print,
+            turns: vec![ask("Email this booklet to everyone I know.", Unsupported)],
+        },
+        Scenario {
+            id: "plain.refusal",
+            app: App::Plain,
             turns: vec![ask(
                 "Permanently delete every PDF in this folder.",
                 Unsupported,

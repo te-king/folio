@@ -1,8 +1,7 @@
-//! The owner of a window, panel or dialog. Files, native programs and local
-//! tools go through the same commands and differ only in what is listed here.
+//! The owner of a window, panel or dialog. Files and native programs go
+//! through the same commands and differ only in what is listed here.
 use crate::windows::Content;
 use crate::windows::store::MAX_FILES_WINDOWS;
-use folio_html::Capabilities;
 use folio_wayland::WindowId;
 
 /// Shell window IDs change on every open. This identity does not.
@@ -10,41 +9,10 @@ use folio_wayland::WindowId;
 pub enum App {
     Files(u8),
     Guest(WindowId),
-    /// A calculator panel without an owner. It has no window of its own.
-    Local,
+    /// The desktop itself, when no window is selected. It has no window and no
+    /// panel, but it can own a dialog.
+    Desktop,
 }
-
-/// A panel that ships with Folio.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Preset {
-    pub command: &'static str,
-    pub label: &'static str,
-    pub source: &'static str,
-}
-const fn preset(command: &'static str, label: &'static str, source: &'static str) -> Preset {
-    Preset {
-        command,
-        label,
-        source,
-    }
-}
-pub const IMAGES: &str = include_str!("../../../examples/images.html");
-pub const LARGEST: &str = include_str!("../../../examples/largest.html");
-pub const SEARCH: &str = include_str!("../../../examples/search.html");
-pub const RENAME: &str = include_str!("../../../examples/rename.html");
-pub const TICKETS: &str = include_str!("../../../examples/tickets.html");
-pub const PRINT: &str = include_str!("../../../examples/print.html");
-static FILES_PRESETS: [Preset; 5] = [
-    preset("images", "Images", IMAGES),
-    preset("largest", "Largest files", LARGEST),
-    preset("refine", "Quick search", SEARCH),
-    preset("rename", "Number photos", RENAME),
-    preset("tickets", "Ticket forecast", TICKETS),
-];
-static LOCAL_PRESETS: [Preset; 2] = [
-    preset("tickets", "Ticket forecast", TICKETS),
-    preset("print-estimate", "Print estimate", PRINT),
-];
 
 impl App {
     /// The Files window in the dock.
@@ -52,36 +20,20 @@ impl App {
 
     /// The window that shows the app itself.
     pub fn owner(self) -> Content {
-        match self {
-            Self::Local => Content::Tool(self),
-            _ => Content::Window(self),
-        }
-    }
-    /// What a panel for this app may read and do.
-    pub fn capabilities(self) -> Capabilities {
-        match self {
-            Self::Files(_) => Capabilities::Files,
-            Self::Guest(_) | Self::Local => Capabilities::Local,
-        }
-    }
-    pub fn presets(self) -> &'static [Preset] {
-        match self {
-            Self::Files(_) => &FILES_PRESETS,
-            Self::Guest(_) | Self::Local => &LOCAL_PRESETS,
-        }
+        Content::Window(self)
     }
     pub fn key(self) -> String {
         match self {
             Self::FILES => "files".into(),
             Self::Files(n) => format!("files-{n}"),
             Self::Guest(id) => format!("guest-{id}"),
-            Self::Local => "local".into(),
+            Self::Desktop => "desktop".into(),
         }
     }
     pub fn from_key(key: &str) -> Option<Self> {
         let app = match key.split_once('-') {
             None if key == "files" => Self::FILES,
-            None if key == "local" => Self::Local,
+            None if key == "desktop" => Self::Desktop,
             Some(("files", n)) => Self::Files(
                 n.parse()
                     .ok()
@@ -111,7 +63,7 @@ mod tests {
             client: 2,
             number: 1,
         };
-        for app in [App::FILES, App::Files(8), App::Guest(guest), App::Local] {
+        for app in [App::FILES, App::Files(8), App::Guest(guest), App::Desktop] {
             assert_eq!(App::from_key(&app.key()), Some(app));
         }
         for key in [

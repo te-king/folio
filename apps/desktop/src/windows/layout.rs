@@ -93,7 +93,7 @@ impl LayoutSession {
                     window: id.number,
                 })
             }
-            Content::Tool(_) | Content::Window(App::Local) => None,
+            Content::Tool(_) | Content::Window(App::Desktop) => None,
         }
     }
 

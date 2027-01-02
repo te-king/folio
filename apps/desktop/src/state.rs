@@ -5,8 +5,6 @@ pub use crate::panels::{Anchor, Presentation};
 pub mod actions;
 mod dispatch;
 mod quit;
-#[cfg(test)]
-pub use crate::app::{IMAGES, LARGEST, PRINT, RENAME, SEARCH, TICKETS};
 use crate::{
     App,
     files::{FilesDialog, FilesWindow, FilesWindows, Response},
@@ -188,7 +186,8 @@ impl Desktop {
     }
     pub fn install(&mut self, app: App, source: String) -> Result<()> {
         self.ensure_open(app)?;
-        let parsed = folio_html::parse(app.capabilities(), &source)?;
+        ensure!(app != App::Desktop, "Open a window first");
+        let parsed = folio_html::parse(&source, &[])?;
         self.publish(app, source, parsed);
         Ok(())
     }
@@ -203,9 +202,9 @@ impl Desktop {
         }
         self.cancel();
     }
-    pub fn edit(&mut self, app: App, value: String) {
+    pub fn edit(&mut self, app: App, field: &str, value: String) {
         if let Some(layer) = self.panels.get_mut(app) {
-            layer.draft = Some(value)
+            layer.values.set_text(field, value);
         }
     }
     fn cancel(&mut self) {
@@ -279,10 +278,7 @@ impl Desktop {
             .clone()
             .context("Use --model to enable local generation")?;
         let current = self.panels.get(app).map(|l| l.source.clone());
-        let guide = match self.binding(app) {
-            Some(binding) => folio_html::Instructions::for_grants(&binding.grants()),
-            _ => app.capabilities().instructions(),
-        };
+        let guide = folio_html::Instructions::new(&self.grants(app));
         let (outbox, id) = (self.outbox.clone(), self.next_request());
         self.assistant.service.submit(
             folio_assistant::Request {
@@ -328,7 +324,7 @@ impl Desktop {
                 n == 1 || self.files.get(n).is_some(),
                 "This window is closed"
             ),
-            App::Local => {}
+            App::Desktop => {}
         }
         Ok(())
     }
@@ -361,6 +357,11 @@ impl Desktop {
         id
     }
 }
+/// A panel with every kind of local element, and a small one.
+#[cfg(test)]
+pub const PANEL: &str = include_str!("../../../examples/panel.html");
+#[cfg(test)]
+pub const NOTE: &str = r#"<aside aria-label="Reminder"><p>Back up first</p></aside>"#;
 /// The sample folder shared by tests and documentation.
 #[cfg(test)]
 pub fn sample() -> Source {
@@ -411,27 +412,30 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_desktop_offers_local_tools() {
+    fn an_empty_desktop_has_no_window_to_act_on() {
         let mut d = desktop();
         d.command(App::FILES, "close", "").unwrap();
-        assert_eq!(d.target(), App::Local);
-        d.command(d.target(), "ask", "").unwrap();
-        let page = crate::view::page(&d);
-        assert!(page.contains("print-estimate") && !page.contains("Largest files"));
-        // Other windows cannot act until the dialog closes.
+        assert_eq!(d.target(), App::Desktop);
+        for command in ["ask", "maximize", "minimize", "close", "show:desktop"] {
+            assert!(d.command(d.target(), command, "").is_err(), "{command}");
+        }
+        assert!(d.install(App::Desktop, NOTE.into()).is_err());
+        assert!(d.dialog.is_none() && d.windows.active().is_none());
+        // Other windows cannot act until the list of programs closes.
+        d.command(d.target(), "programs", "").unwrap();
         d.command(App::FILES, "show:files", "").unwrap();
         assert!(d.windows.active().is_none());
-        d.command(App::Local, "tickets", "").unwrap();
-        assert!(d.dialog.is_none());
-        assert_eq!(d.windows.active(), Some(Content::Tool(App::Local)));
+        d.command(d.target(), "cancel", "").unwrap();
+        d.command(d.target(), "show:files", "").unwrap();
+        assert_eq!(d.target(), App::FILES);
     }
 
     #[test]
     fn stale_and_invalid_proposals_never_replace_user_work() {
         let mut d = desktop();
         let request = d.wait_for_model(App::FILES);
-        d.install(App::FILES, IMAGES.into()).unwrap();
-        d.receive(Message::Model(request, App::FILES, Ok(LARGEST.into())))
+        d.install(App::FILES, PANEL.into()).unwrap();
+        d.receive(Message::Model(request, App::FILES, Ok(NOTE.into())))
             .unwrap();
         assert!(d.dialog.is_none());
         let request = d.wait_for_model(App::FILES);
@@ -439,25 +443,25 @@ mod tests {
             d.receive(Message::Model(
                 request,
                 App::FILES,
-                Ok(LARGEST.replace("largest", "events"))
+                Ok(NOTE.replace("<p>", "<p onclick=x>"))
             ))
             .is_err()
         );
-        assert_eq!(d.panels.get(App::FILES).unwrap().source, IMAGES);
+        assert_eq!(d.panels.get(App::FILES).unwrap().source, PANEL);
     }
     #[test]
     fn valid_proposals_are_reviewed_and_bound_to_one_app() {
         let mut d = pair();
-        d.install(App::Files(2), IMAGES.into()).unwrap();
+        d.install(App::Files(2), PANEL.into()).unwrap();
         let request = d.wait_for_model(App::FILES);
-        d.receive(Message::Model(request, App::FILES, Ok(LARGEST.into())))
+        d.receive(Message::Model(request, App::FILES, Ok(NOTE.into())))
             .unwrap();
         assert!(d.panels.get(App::FILES).is_none());
         d.command(App::FILES, "accept", "").unwrap();
-        assert_eq!(d.panels.get(App::FILES).unwrap().source, LARGEST);
+        assert_eq!(d.panels.get(App::FILES).unwrap().source, NOTE);
         d.command(App::FILES, "dismiss", "").unwrap();
         assert!(d.panels.get(App::FILES).is_none());
-        assert_eq!(d.panels.get(App::Files(2)).unwrap().source, IMAGES);
+        assert_eq!(d.panels.get(App::Files(2)).unwrap().source, PANEL);
     }
     #[test]
     fn stale_entry_commands_are_rejected_after_navigation() {
@@ -481,9 +485,9 @@ mod tests {
         d.command(App::FILES, "new-files", "")?;
         let other = d.target();
         assert!(d.command(other, "save", "").is_err());
-        assert!(d.command(App::Local, "entry:0:1", "").is_err());
+        assert!(d.command(App::Desktop, "entry:0:1", "").is_err());
         assert!(
-            d.install(other, LARGEST.replace("largest", "events"))
+            d.install(other, NOTE.replace("<p>", "<p onclick=x>"))
                 .is_err()
         );
         d.command(other, "pin:0", "")?;
@@ -499,7 +503,7 @@ mod tests {
         d.command(App::FILES, "new-files", "")?;
         assert_eq!(other, d.target());
         assert_ne!(d.browser(other).opened(), instance);
-        d.receive(Message::Model(id, other, Ok(IMAGES.into())))?;
+        d.receive(Message::Model(id, other, Ok(PANEL.into())))?;
         assert!(d.dialog.is_none());
         assert!(d.panels.get(other).is_none());
         Ok(())

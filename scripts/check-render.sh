@@ -28,28 +28,17 @@ if same two desktop || same floating desktop; then
     exit 1
 fi
 render narrow --size 390x844
-render images --panel examples/images.html
-render search --panel examples/search.html --size 390x844
-render tickets --panel examples/tickets.html
-render rename --panel examples/rename.html
-render collection --panel examples/collection.html
-render popup --panel examples/rename.html --panel-placement popup
-render popup-mobile --panel examples/rename.html --panel-placement popup --size 390x844
-render detached --files --panel examples/tickets.html --panel-placement window
+render panel --panel examples/panel.html
+render panel-mobile --panel examples/panel.html --size 390x844
+render popup --panel examples/panel.html --panel-placement popup
+render popup-mobile --panel examples/panel.html --panel-placement popup --size 390x844
+render detached --panel examples/panel.html --panel-placement window
 grep -q "tool-files" "$out/detached.html"
-"$bin" --root "$root" --panel examples/tickets.html --panel-placement window --size 800x620 --snapshot "$out/standalone.png" --html "$out/standalone.html"
-grep -q "tool-local" "$out/standalone.html"
-test -s "$out/standalone.png"
-render cleared --panel examples/dismiss.html
-if ! same desktop cleared; then
-    echo 'Dismissing a panel changed the desktop' >&2
-    exit 1
-fi
-if same desktop images; then
-    echo 'A panel failed to change its application' >&2
+if same desktop panel; then
+    echo 'A panel did not change the desktop' >&2
     exit 1
 fi
 if "$bin" --root "$root" --panel examples/proof.html --snapshot "$out/invalid.png" 2>/dev/null; then
-    echo 'Files accepted a panel without its grants' >&2
+    echo 'A panel was accepted without its grants' >&2
     exit 1
 fi

@@ -517,22 +517,25 @@ impl Document for Client {
             panel,
         }) = self.html_input(event, click)
         {
-            let Trigger::Command(text) = trigger else {
-                if let Some(launcher) = self.state.launcher_mut() {
-                    launcher.search(&value);
-                    self.update();
-                    self.show_selected_program();
+            let text = match trigger {
+                Trigger::Command(text) => text,
+                Trigger::Edit(field) => {
+                    if let Some(launcher) = self.state.launcher_mut() {
+                        launcher.search(&value);
+                        self.update();
+                        self.show_selected_program();
+                        return;
+                    }
+                    if let Some(app) = app
+                        && self.state.dialog.is_none()
+                        && self.state.windows.active() == Some(self.state.panels.target(app))
+                    {
+                        self.previous.record_edit(app, &field, &value);
+                        self.state.edit(app, &field, value);
+                        self.update();
+                    }
                     return;
                 }
-                if let Some(app) = app
-                    && self.state.dialog.is_none()
-                    && self.state.windows.active() == Some(self.state.panels.target(app))
-                {
-                    self.previous.record_edit(app, &value);
-                    self.state.edit(app, value);
-                    self.update();
-                }
-                return;
             };
             let owner = app.unwrap_or_else(|| self.state.target());
             // A queued update can change where this command lands.

@@ -80,7 +80,7 @@ impl Desktop {
         } else {
             default.clone()
         };
-        let mut panel = folio_html::parse_granted(&source, &grants)?.context("Missing panel")?;
+        let mut panel = folio_html::parse(&source, &grants)?.context("Missing panel")?;
         if source == default {
             panel.title.clone_from(&binding.snapshot.title);
             for metric in &binding.snapshot.metrics {
@@ -95,11 +95,7 @@ impl Desktop {
         Ok(())
     }
     pub(in crate::state) fn parse_proposal(&self, app: App, html: &str) -> Result<Option<Panel>> {
-        if let Some(binding) = self.binding(app) {
-            folio_html::parse_granted(html, &binding.grants())
-        } else {
-            folio_html::parse(app.capabilities(), html)
-        }
+        folio_html::parse(html, &self.grants(app))
     }
     pub(in crate::state) fn accept_proposal(
         &mut self,

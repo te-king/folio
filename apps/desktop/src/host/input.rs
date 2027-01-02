@@ -45,8 +45,8 @@ impl Click {
 pub(super) enum Trigger {
     /// Decoded with the app it belongs to.
     Command(String),
-    /// Text changed in a panel field.
-    Edit,
+    /// Text changed in the panel field with this name.
+    Edit(String),
 }
 pub(super) struct Intent {
     pub(super) app: Option<App>,
@@ -93,7 +93,12 @@ impl EventHandler for Input<'_> {
         let attr = |name: &str| find(name).map(|(_, value)| value);
         let command = |text: &str| Trigger::Command(text.to_owned());
         let found = match &event.data {
-            DomEventData::Input(_) => find("data-field").map(|(id, _)| (id, Trigger::Edit)),
+            DomEventData::Input(_) => find("data-field").map(|(id, _)| {
+                (
+                    id,
+                    Trigger::Edit(attr("name").unwrap_or_default().to_owned()),
+                )
+            }),
             DomEventData::PointerDown(p) if !p.is_primary || p.button != MouseEventButton::Main => {
                 None
             }

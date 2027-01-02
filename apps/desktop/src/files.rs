@@ -5,25 +5,21 @@ pub mod view;
 use crate::windows::store::MAX_FILES_WINDOWS;
 use crate::{
     App,
-    panels::Layer,
     state::{Message, Outbox},
 };
 use anyhow::{Context, Result, ensure};
 use folio_files::{
     action::FilesAction as F,
-    model::{self, Browser, EntryId, Location, Place, Travel, View as FileView},
+    model::{Browser, EntryId, Location, Place, Travel, View as FileView},
     previews::Previews,
     reads::{Data, Read, Reads},
-    rename::RenamePlan,
     storage::{Kind, Source},
 };
-use folio_html::Block;
 use std::collections::BTreeMap;
 
 pub enum FilesDialog {
     Search,
     File(EntryId),
-    Names(RenamePlan),
 }
 
 /// What the desktop does after a Files action.
@@ -32,17 +28,6 @@ pub enum Response {
     Open(FilesDialog),
     /// Close the dialog the action came from.
     Finish,
-}
-
-pub fn feed(feed: folio_html::Feed) -> model::Feed {
-    use folio_html::Feed as F;
-    const { assert!(folio_html::MAX_ROWS <= model::MAX_ROWS) }
-    match feed {
-        F::Images => model::Feed::Images,
-        F::Folders => model::Feed::Folders,
-        F::Entries => model::Feed::Entries,
-        F::Largest => model::Feed::Largest,
-    }
 }
 
 /// The open Files windows, by number.
@@ -212,23 +197,6 @@ impl FilesWindow {
     pub fn opened(&self) -> u64 {
         self.opened
     }
-    /// The first images in the listing with the names this panel would give.
-    pub fn plan_names(&self, panel: &Layer) -> Result<RenamePlan> {
-        let (start, initial) = panel
-            .panel
-            .blocks
-            .iter()
-            .find_map(|b| match b {
-                Block::Rename { start, initial, .. } => Some((start, initial)),
-                _ => None,
-            })
-            .context("No rename control")?;
-        self.files.plan_names(
-            panel.draft.as_ref().unwrap_or(initial),
-            panel.values.get(start).context("Unknown starting number")?,
-            &panel.excluded,
-        )
-    }
     /// Drain completed jobs and request only images the next presentation needs.
     /// The templates themselves only read the resulting cache.
     pub fn prepare_previews(&mut self, shown: bool, dialog: Option<&FilesDialog>) {
@@ -252,12 +220,7 @@ impl FilesWindow {
     }
 
     /// `text` is the field the action was submitted from, if any.
-    pub fn dispatch(
-        &mut self,
-        action: F,
-        text: &str,
-        panel: Option<&mut Layer>,
-    ) -> Result<Response> {
+    pub fn dispatch(&mut self, action: F, text: &str) -> Result<Response> {
         match action {
             F::Back => {
                 if let Some(loc) = self.files.back.last() {
@@ -328,29 +291,8 @@ impl FilesWindow {
             F::Filter | F::Clear => {
                 let query = if action == F::Clear { "" } else { text.trim() };
                 ensure!(query.len() <= 512, "Search is too long");
-                if let Some(panel) = panel
-                    && panel.panel.field() == Some("query")
-                {
-                    panel.draft = None;
-                }
                 self.filter(query);
                 return Ok(Response::Finish);
-            }
-            F::ToggleName(id) => {
-                let panel = panel.context("Missing panel")?;
-                let plan = self.plan_names(panel)?;
-                ensure!(plan.rows().iter().any(|r| r.id == id), "Stale image");
-                panel.excluded.retain(|e| e.snapshot == id.snapshot);
-                if let Some(i) = panel.excluded.iter().position(|e| *e == id) {
-                    panel.excluded.remove(i);
-                } else {
-                    panel.excluded.push(id);
-                }
-            }
-            F::ReviewNames => {
-                let plan = self.plan_names(panel.context("Missing panel")?)?;
-                ensure!(plan.changes() > 0, "Choose a photo");
-                return Ok(Response::Open(FilesDialog::Names(plan)));
             }
         }
         Ok(Response::Done)
@@ -368,7 +310,7 @@ mod tests {
         let stale = desktop.rx.recv_timeout(std::time::Duration::from_secs(5))?;
         std::fs::write(root.path().join("new.txt"), "new")?;
         desktop.command(App::FILES, "close", "")?;
-        desktop.command(App::Local, "show:files", "")?;
+        desktop.command(App::Desktop, "show:files", "")?;
         desktop.receive(stale)?;
         assert!(desktop.browser(App::FILES).reads.busy());
         assert!(!desktop.browser(App::FILES).files.loaded());

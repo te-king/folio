@@ -62,7 +62,6 @@ pub struct Item {
     name: String,
     kind: Kind,
     image: Option<std::sync::Arc<str>>,
-    dim: bool,
     picked: bool,
     details: Option<(String, String)>,
 }
@@ -70,7 +69,7 @@ pub struct Item {
 impl Item {
     pub fn html(&self) -> Markup {
         html! {
-            button.item.faded[self.dim].picked[self.picked] data-action=(F::Entry(self.id)) title=(self.name){
+            button.item.picked[self.picked] data-action=(F::Entry(self.id)) title=(self.name){
                 div.art{
                     @if let Some(uri)=self.image.as_deref(){img src=(uri) alt=(self.name);}
                     @else{(file(self.kind))}
@@ -100,8 +99,7 @@ impl BrowserView {
         }}
     }
 
-    /// Keep the scroll container for thumbnail, selection and highlight
-    /// changes. A new page or listing starts at the top.
+    /// Keep the scroll container for thumbnail and selection changes. A new page or listing starts at the top.
     pub fn same_page(&self, other: &Self) -> bool {
         self.class == other.class
             && self.empty == other.empty
@@ -121,7 +119,6 @@ pub struct Page<'a> {
     pub page: usize,
     pub page_size: usize,
     pub busy: bool,
-    pub highlight: Option<folio_files::model::Feed>,
 }
 pub fn view(s: Page<'_>) -> BrowserView {
     let f = s.files;
@@ -133,14 +130,12 @@ pub fn view(s: Page<'_>) -> BrowserView {
         .iter()
         .map(|&i| {
             let e = &f.entries()[i];
-            let dim = s.highlight.is_some_and(|feed| !e.matches_feed(feed));
             Item {
                 id: f.id(i),
                 name: e.name.clone(),
                 kind: e.kind,
                 image: s.previews.get(&e.path).cloned(),
                 picked: f.selection == Some(i),
-                dim,
                 details: list.then(|| (e.date(), e.size())),
             }
         })

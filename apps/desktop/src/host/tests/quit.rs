@@ -1,5 +1,5 @@
 use super::*;
-use crate::state::TICKETS;
+use crate::state::PANEL;
 use folio_wayland::ParentChange;
 use keyboard_types::Modifiers;
 use std::sync::{
@@ -303,7 +303,7 @@ fn quit_can_stop_on_a_minimized_client_without_losing_focus_or_edits() -> Result
     c.state
         .windows
         .launch(["Editor".into(), "Terminal".into()], true);
-    c.state.install(owner, TICKETS.into())?;
+    c.state.install(owner, PANEL.into())?;
     c.state.panel_command(owner, "increase:price", "")?;
     c.state.windows.hide(owner.owner());
     c.state.windows.activate(App::FILES.owner());

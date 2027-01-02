@@ -44,7 +44,7 @@ struct Options {
     /// Browse this directory read-only in Files. Defaults to your home folder.
     #[arg(long)]
     root: Option<PathBuf>,
-    /// Start with a validated HTML aside. Use --panel-placement window alone for a local tool.
+    /// Start with a validated HTML aside.
     #[arg(long)]
     panel: Option<PathBuf>,
     /// Show a panel inline, over its owner, or in a separate shell window.
@@ -115,10 +115,6 @@ pub fn run() -> Result<()> {
     let registrations =
         state::interaction::Registrations::parse(options.plugins, options.inspect, clients.len())?;
     let embedding = !clients.is_empty();
-    let standalone = options.panel.is_some()
-        && options.panel_placement == state::Presentation::Window
-        && !options.files
-        && !embedding;
     let guest_target =
         embedding && !options.files && options.panel_placement != state::Presentation::Inline;
     let include_files = options.files || (options.panel.is_some() && !guest_target);
@@ -143,9 +139,6 @@ pub fn run() -> Result<()> {
     state.plugins.registrations = registrations;
     state.panels.placement = options.panel_placement;
     state.panels.anchor = options.anchor;
-    if standalone {
-        state.windows.launch([], false);
-    }
     if embedding {
         let titles = clients.iter().map(|args| {
             let program = &args[0];
@@ -168,9 +161,7 @@ pub fn run() -> Result<()> {
     }
     let area = windows::Area::new(w as i32, h as i32);
     state.windows.shell.resize(area);
-    let mut layout = if standalone {
-        None
-    } else if let Some(path) = options.layout {
+    let mut layout = if let Some(path) = options.layout {
         Some(windows::LayoutSession::open(
             path,
             &clients,
@@ -205,24 +196,16 @@ pub fn run() -> Result<()> {
             .read_to_string(&mut src)?;
         let app = if guest_target {
             App::Guest(folio_wayland::WindowId::first(0))
-        } else if standalone {
-            App::Local
         } else {
             App::FILES
         };
-        if !standalone {
-            state.windows.activate(app.owner());
-        }
+        state.windows.activate(app.owner());
         state.install(app, src)?;
     }
 
     if live {
         // Programs named on the command line replace the usual ones.
-        let startup = if embedding || standalone {
-            vec![]
-        } else {
-            config.startup
-        };
+        let startup = if embedding { vec![] } else { config.startup };
         return host::launch(state, w, h, &clients, &startup, layout);
     }
     state.prepare_previews();
